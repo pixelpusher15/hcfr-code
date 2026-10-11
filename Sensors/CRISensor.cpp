@@ -1,0 +1,224 @@
+/////////////////////////////////////////////////////////////////////////////
+//
+//  This file is subject to the terms of the GNU General Public License as
+//  published by the Free Software Foundation.  A copy of this license is
+//  included with this software distribution in the file COPYING.htm. If you
+//  do not have a copy, you may obtain a copy by writing to the Free
+//  Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
+//
+//  This software is distributed in the hope that it is useful,
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//  GNU General Public License for more details
+/////////////////////////////////////////////////////////////////////////////
+
+#include "stdafx.h"
+#include "ColorHCFR.h"
+#include "CRISensor.h"
+#include "../Tools/DeviceTranscript.h"
+#include "../Tools/UsbDeviceInfo.h"
+
+#include <string>
+
+#ifdef _DEBUG
+#undef THIS_FILE
+static char THIS_FILE[]=__FILE__;
+#define new DEBUG_NEW
+#endif
+
+namespace
+{
+	const char* const kDevice = "CRI";
+	const char* const kTitle  = "Colorimetry Research";
+
+	void Note(const CString& s) { DeviceTranscriptNote(kDevice, (LPCSTR)s); }
+}
+
+IMPLEMENT_SERIAL(CCRISensor, COneDeviceSensor, 1);
+
+CCRISensor::CCRISensor() : m_open(false), m_instrumentType(-1)
+{
+	SetName(_T("Colorimetry Research CR-100/250/300"));
+	m_port.m_bQuiet = TRUE;		// failures are reported here, not by CSerialCom message boxes
+}
+
+CCRISensor::~CCRISensor()
+{
+	ClosePort();
+}
+
+void CCRISensor::Copy(CSensor* p)
+{
+	COneDeviceSensor::Copy(p);
+	m_instrumentType = ((CCRISensor*)p)->m_instrumentType;
+}
+
+void CCRISensor::Serialize(CArchive& archive)
+{
+	COneDeviceSensor::Serialize(archive);
+	if (archive.IsStoring())
+	{
+		int version = 1;
+		archive << version;
+	}
+	else
+	{
+		int version;
+		archive >> version;
+		if (version > 1)
+			AfxThrowArchiveException(CArchiveException::badSchema);
+	}
+}
+
+void CCRISensor::ClosePort()
+{
+	if (m_open) { m_port.ClosePort(); m_open = false; }
+}
+
+bool CCRISensor::Command(const char* cmd, DWORD timeoutMs, CString& payload, CString& error)
+{
+	payload.Empty(); error.Empty();
+	if (!m_open) { error = _T("port not open"); return false; }
+
+	PurgeComm(m_port.hComm, PURGE_RXCLEAR);
+	std::string tx = std::string(cmd) + "\r\n";
+	DeviceTranscriptBytes(kDevice, "TX", tx);
+	for (size_t i = 0; i < tx.size(); ++i)
+		if (!m_port.WriteByte((BYTE)tx[i]))
+		{
+			ClosePort();
+			error.Format(_T("could not write to %s"), (LPCTSTR)m_portName);
+			Note(error);
+			return false;
+		}
+
+	// Read lines until one is an answer. An interactive prompt ('>') and the echo of the
+	// command are skipped: the echo setting is a toggle whose power-on state is unknown.
+	std::string rx, line;
+	CString answer;
+	DWORD start = GetTickCount();
+	while (answer.IsEmpty() && GetTickCount() - start < timeoutMs)
+	{
+		BYTE b;
+		if (!m_port.ReadByte(b)) continue;		// one read times out after ~100 ms
+		rx.push_back((char)b);
+		if (b != '\r' && b != '\n') { line.push_back((char)b); continue; }
+		size_t s = line.find_first_not_of("> \t");
+		if (s != std::string::npos && (line.compare(s, 3, "OK:") == 0 || line.compare(s, 3, "ER:") == 0))
+			answer = line.substr(s).c_str();
+		line.clear();
+	}
+	DeviceTranscriptBytes(kDevice, "RX", rx);
+	if (answer.IsEmpty())
+	{
+		error.Format(_T("no answer to \"%s\" within %lu ms"), (LPCTSTR)CString(cmd), (unsigned long)timeoutMs);
+		Note(error);
+		return false;
+	}
+
+	// OK:<code>:<echoed command>:<data>   or   ER:<code>:<description>:<message>
+	CString field[4];
+	int pos = 0;
+	for (int f = 0; f < 3; ++f)
+	{
+		int c = answer.Find(_T(':'), pos);
+		if (c < 0) { field[f] = answer.Mid(pos); pos = answer.GetLength(); break; }
+		field[f] = answer.Mid(pos, c - pos); pos = c + 1;
+	}
+	field[3] = answer.Mid(pos);
+	int code = _ttoi(field[1]);
+	if (field[0] == _T("OK") && code >= 0)
+	{
+		payload = field[3].IsEmpty() ? field[2] : field[3];
+		payload.Trim();
+		if (code > 0)		// positive codes are warnings (manual section 4.5)
+			Note(CString(_T("warning ")) + field[1] + _T(" on \"") + CString(cmd) + _T("\": ") + payload);
+		return true;
+	}
+	error.Format(_T("%s (code %d)"), (LPCTSTR)(field[2] + (field[3].IsEmpty() ? CString() : _T(": ") + field[3])), code);
+	Note(CString(_T("error on \"")) + CString(cmd) + _T("\": ") + error);
+	return false;
+}
+
+BOOL CCRISensor::Init(BOOL bForSimultaneousMeasures)
+{
+	if (m_open) return TRUE;
+
+	CString hw;
+	m_portName = GetConfig()->GetProfileString("CRISensor", "ComPort", "");
+	if (m_portName.IsEmpty())
+		m_portName = UsbFindComPort("VID_2799", &hw);
+	Note(m_portName.IsEmpty() ? CString(_T("no COM port with USB VID_2799 found"))
+	                          : _T("using ") + m_portName + (hw.IsEmpty() ? CString(_T(" (INI [CRISensor] ComPort)")) : _T(" (") + hw + _T(")")));
+	if (m_portName.IsEmpty())
+	{
+		GetColorApp()->InMeasureMessageBox(_T("No Colorimetry Research meter was found (USB VID 0x2799).\n")
+			_T("Check that it is connected and that CRI's driver installed it as a COM port, or set ")
+			_T("[CRISensor] ComPort=COMx in ColorHCFR.ini."), kTitle, MB_ICONERROR | MB_OK);
+		return FALSE;
+	}
+
+	// A USB virtual COM port ignores the line settings; 8N1 is set for completeness.
+	if (!m_port.OpenPort(m_portName) || !m_port.ConfigurePort(115200, 8, FALSE, NOPARITY, ONESTOPBIT) ||
+		!m_port.SetCommunicationTimeouts(0, 0, 100, 0, 1000))
+	{
+		CString msg; msg.Format(_T("Could not open %s for the Colorimetry Research meter (Windows error %lu)."),
+			(LPCTSTR)m_portName, (unsigned long)GetLastError());
+		Note(msg);
+		GetColorApp()->InMeasureMessageBox(msg, kTitle, MB_ICONERROR | MB_OK);
+		return FALSE;
+	}
+	m_open = true;
+
+	// Identify. Each answer goes to the transcript; only a meter that answers at all is used.
+	CString model, err, value;
+	if (!Command("RM Model", 3000, model, err))
+	{
+		ClosePort();
+		GetColorApp()->InMeasureMessageBox(_T("The device on ") + m_portName + _T(" did not answer as a Colorimetry Research meter:\n") + err,
+			kTitle, MB_ICONERROR | MB_OK);
+		return FALSE;
+	}
+	Note(_T("model ") + model);
+	if (Command("RM ID", 3000, value, err)) Note(_T("serial ") + value);
+	if (Command("RC InstrumentType", 3000, value, err))		// firmware 1.17 and later
+	{
+		m_instrumentType = _ttoi(value);
+		Note(_T("instrument type ") + value);
+	}
+	return TRUE;
+}
+
+BOOL CCRISensor::Release()
+{
+	ClosePort();
+	return COneDeviceSensor::Release();
+}
+
+CColor CCRISensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue)
+{
+	if (!m_open && !Init(FALSE))
+		return noDataColor;
+
+	// M returns only when the capture is finished, so its timeout must cover the longest
+	// exposure the meter may choose in the dark (manual section 2.2.2).
+	DWORD measureMs = (DWORD)GetConfig()->GetProfileInt("CRISensor", "MeasureTimeoutMs", 60000);
+	CString payload, err;
+	if (!Command("M", measureMs, payload, err) || !Command("RM XYZ", 5000, payload, err))
+	{
+		GetColorApp()->InMeasureMessageBox(_T("The Colorimetry Research meter did not return a measurement:\n") + err,
+			kTitle, MB_ICONERROR | MB_OK);
+		return noDataColor;
+	}
+	double X = 0., Y = 0., Z = 0.;
+	if (sscanf_s((LPCSTR)payload, "%lf,%lf,%lf", &X, &Y, &Z) != 3)
+	{
+		Note(_T("could not read XYZ from \"") + payload + _T("\""));
+		GetColorApp()->InMeasureMessageBox(_T("The Colorimetry Research meter answered with something that is not XYZ:\n") + payload,
+			kTitle, MB_ICONERROR | MB_OK);
+		return noDataColor;
+	}
+	CString s; s.Format(_T("XYZ %.6g %.6g %.6g"), X, Y, Z);
+	Note(s);
+	return CColor(X, Y, Z);
+}
