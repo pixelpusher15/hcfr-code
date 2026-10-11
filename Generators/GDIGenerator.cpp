@@ -1773,6 +1773,7 @@ namespace {
 	int			s_muriTcpPort = 23;				// raw-TCP API port (config MuriTcpPort; device default = 23 / telnet)
 	CString		s_muriDiag;
 	int			s_muriModel   = 0;				// 0 = Seven-G, 1 = SIX-G (serial only, 8-bit 0x006C patches, acknowledged commands)
+	int			s_sixgLastAck = -1;				// status of the last SIX-G acknowledgment; -1 = none received
 	const DWORD	MURI_BAUD = 115200;				// 115200 8N1, no flow control - per the official UART document
 
 	// ---- HTTP transport ----
@@ -2460,6 +2461,7 @@ namespace {
 			if ((BYTE)reply[k] == 0xAB && (BYTE)reply[k + 7] == 0xFF && (BYTE)reply[k + 8] == 0xFF &&
 				(BYTE)reply[k + 9] == lo && (BYTE)reply[k + 10] == hi)
 			{ status = (BYTE)reply[k + 11]; break; }
+		s_sixgLastAck = status;
 		CString note;
 		if (status < 0) note.Format(_T("0x%04X: no acknowledgment (%d bytes back)"), keyword, (int)reply.size());
 		else note.Format(_T("0x%04X: acknowledged, status %d"), keyword, status);
@@ -3016,6 +3018,26 @@ bool CGDIGenerator_SixGHdrSlots(const CString& comPort, int eotfOut[8])
 	if (!wasOpen)
 		MuriClose();
 	return any;
+}
+
+// SIX-G pattern survey: show one built-in pattern by id and report what the device said.
+// ack: 0 accepted, > 0 the device's refusal status, -1 no acknowledgment; readBack: the
+// current-pattern id from 0x8062, -1 when it did not answer. False only when the port
+// cannot be used. The port stays open between steps, as after Show.
+bool CGDIGenerator_SixGSurveyStep(const CString& comPort, int id, int& ack, int& readBack)
+{
+	CSingleLock lock ( &s_genSerialLock, TRUE );
+	ack = -1; readBack = -1;
+	if (s_muriModel != 1 || id < 0 || id > 255) return false;
+	if (!MuriConnect(false, CString(), comPort)) return false;
+	s_sixgLastAck = -1;
+	SixGSendAcked(0x62, std::vector<BYTE>(1, (BYTE)id));
+	if (!s_muriOpen) return false;		// the write failed and the port was released
+	ack = s_sixgLastAck;
+	readBack = MuriSerialReadValue(0x8062);
+	CString note; note.Format(_T("survey id %d: ack %d, read-back %d"), id, ack, readBack);
+	MuriTraceNote(note);
+	return true;
 }
 
 bool CGDIGenerator_MuriQueryReadoutSerial(const CString& comPort, CString& readoutOut)

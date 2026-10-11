@@ -80,6 +80,13 @@ static char THIS_FILE[] = __FILE__;
 #define IDC_MURI_EDID_REFRESH_BTN 1743
 #define IDC_MURI_EDID_COPY_BTN    1744
 #define IDC_MURI_EDID_CLOSE_BTN   1745
+#define IDC_SIXG_SURVEY_BTN       1746		// main-panel "Pattern survey" button (SIX-G only)
+#define IDC_SIXG_SURVEY_STATUS    1760
+#define IDC_SIXG_SURVEY_NAME      1761
+#define IDC_SIXG_SURVEY_SKIP      1762
+#define IDC_SIXG_SURVEY_BACK      1763
+#define IDC_SIXG_SURVEY_RECORD    1764
+#define IDC_SIXG_SURVEY_CLOSE     1765
 
 // Implemented in GDIGenerator.cpp: open the port, run output setup, then close.
 extern bool CGDIGenerator_DvdoTestConnection(const CString& comPort, CString& fwOut);
@@ -131,6 +138,7 @@ extern const char* CGDIGenerator_MuriModelName();
 extern CString     CGDIGenerator_MuriKey(LPCSTR muriKey);
 #define MURIKEY(key) ((LPCSTR)CGDIGenerator_MuriKey(key))
 extern bool        CGDIGenerator_SixGHdrSlots(const CString& comPort, int eotfOut[8]);
+extern bool        CGDIGenerator_SixGSurveyStep(const CString& comPort, int id, int& ack, int& readBack);
 
 IMPLEMENT_DYNCREATE(CGDIGenePropPage, CPropertyPageWithHelp)
 
@@ -237,6 +245,7 @@ BEGIN_MESSAGE_MAP(CGDIGenePropPage, CPropertyPageWithHelp)
 	ON_BN_CLICKED(IDC_MURI_REFRESH_BTN, OnMuriRefresh)
 	ON_BN_CLICKED(IDC_MURI_SETTINGS_BTN, OnMuriSettings)
 	ON_BN_CLICKED(IDC_MURI_EDID_BTN, OnMuriEdid)
+	ON_BN_CLICKED(IDC_SIXG_SURVEY_BTN, OnSixGSurvey)
 	ON_CBN_SELCHANGE(IDC_MURI_PGRP_COMBO, OnMuriPatGrpChange)
 	ON_MESSAGE(WM_PGEN_QUERY_DONE, OnPgenQueryDone)
 	ON_MESSAGE(WM_DVDO_QUERY_DONE, OnDvdoQueryDone)
@@ -574,6 +583,7 @@ void CGDIGenePropPage::BuildRuntimeLayout()
 	if (!m_muriRefreshBtn.GetSafeHwnd())   { m_muriRefreshBtn.Create(LS(IDS_GEN_REFRESH), WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, CRect(0,0,M.w(44),M.ht(14)), this, IDC_MURI_REFRESH_BTN); m_muriRefreshBtn.SetFont(font); }
 	if (!m_muriSettingsBtn.GetSafeHwnd())  { m_muriSettingsBtn.Create(LS(IDS_GEN_MURI_SETTINGS_BTN), WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, CRect(0,0,M.w(100),M.ht(14)), this, IDC_MURI_SETTINGS_BTN); m_muriSettingsBtn.SetFont(font); }
 	if (!m_muriEdidBtn.GetSafeHwnd())       { m_muriEdidBtn.Create(LS(IDS_GEN_MURI_EDID_BTN), WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, CRect(0,0,M.w(70),M.ht(14)), this, IDC_MURI_EDID_BTN); m_muriEdidBtn.SetFont(font); }
+	if (!m_sixgSurveyBtn.GetSafeHwnd()) { m_sixgSurveyBtn.Create(LS(IDS_GEN_SIXG_SURVEY_BTN), WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, CRect(0,0,M.w(90),M.ht(14)), this, IDC_SIXG_SURVEY_BTN); m_sixgSurveyBtn.SetFont(font); }
 	if (!m_muriPatGrpCombo.GetSafeHwnd())  { m_muriPatGrpCombo.Create(WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(0,0,M.w(90),M.ht(120)), this, IDC_MURI_PGRP_COMBO); m_muriPatGrpCombo.SetFont(font);
 		for (int i = 0; i < CGDIGenerator_MuriPatGroups(); ++i) m_muriPatGrpCombo.AddString(CString(CGDIGenerator_MuriPatGroupName(i))); }
 	if (!m_muriPatCombo.GetSafeHwnd())     { m_muriPatCombo.Create(WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(0,0,M.w(120),M.ht(200)), this, IDC_MURI_PAT_COMBO); m_muriPatCombo.SetFont(font); }
@@ -642,7 +652,7 @@ void CGDIGenePropPage::Relayout()
 	{ CWnd* dv[] = { &m_dvdoStatus, &m_dvdoPatCatCombo, &m_dvdoPatCombo, &m_dvdoShowBtn, &m_dvdoOffBtn, &m_dvdoReadout, &m_dvdoRefreshBtn, &m_dvdoSettingsBtn };
 	  for (int i = 0; i < (int)(sizeof(dv)/sizeof(dv[0])); i++) if (dv[i]->GetSafeHwnd()) dv[i]->ShowWindow(SW_HIDE); }
 	{ CWnd* mu[] = { &m_muriPatGrpCombo, &m_muriPatCombo, &m_muriShowBtn, &m_muriStatus,
-	                 &m_muriReadout, &m_muriRefreshBtn, &m_muriSettingsBtn, &m_muriEdidBtn };
+	                 &m_muriReadout, &m_muriRefreshBtn, &m_muriSettingsBtn, &m_muriEdidBtn, &m_sixgSurveyBtn };
 	  for (int i = 0; i < (int)(sizeof(mu)/sizeof(mu[0])); i++) if (mu[i]->GetSafeHwnd()) mu[i]->ShowWindow(SW_HIDE); }
 	CWnd* labels[] = { m_lblScreen, m_lblSize, m_lblApl, m_lblIntensity, m_lblXoff, m_lblYoff, m_lblCastDev, m_lblRange, m_lblOffset,
 	                   m_lblDvdoPatCat, m_lblDvdoPat,
@@ -750,6 +760,7 @@ void CGDIGenePropPage::Relayout()
 		{ CPoint p = M.at(LBL_X, cy); m_muriRefreshBtn.MoveWindow(grpRightPx - M.w(4) - M.w(44), p.y, M.w(44), M.ht(14)); m_muriRefreshBtn.ShowWindow(SW_SHOW); }
 		cy += ROW_F;
 		{ CPoint p = M.at(LBL_X, cy); m_muriEdidBtn.MoveWindow(p.x, p.y, M.w(80), M.ht(14)); m_muriEdidBtn.ShowWindow(SW_SHOW); }
+		if (model == 1) { CPoint p = M.at(LBL_X + 86, cy); m_sixgSurveyBtn.MoveWindow(p.x, p.y, M.w(90), M.ht(14)); m_sixgSurveyBtn.ShowWindow(SW_SHOW); }
 		cy += ROW_F + 4;
 		// Pattern picker: group -> pattern -> Show.
 		MoveWnd(m_lblMuriPatGrp, M, LBL_X, cy + 2, 60, 9); m_lblMuriPatGrp->ShowWindow(SW_SHOW);
@@ -2143,6 +2154,164 @@ void CGDIGenePropPage::OnMuriEdid()
 	CMuriEdidDlg dlg(this);
 	dlg.DoModal();
 }
+
+void CGDIGenePropPage::OnSixGSurvey()
+{
+	CSixGSurveyDlg dlg(this);
+	dlg.DoModal();
+}
+
+// ---- SIX-G pattern survey dialog ---------------------------------------------
+namespace
+{
+	const int kSurveyLastId = 127;		// the catalog's Unlisted range ends here
+
+	CString SurveyCsvField(CString s)
+	{
+		s.Replace(_T("\""), _T("\"\""));
+		return _T("\"") + s + _T("\"");
+	}
+}
+
+CSixGSurveyDlg::CSixGSurveyDlg(CWnd* pParent) : CDialog(CSixGSurveyDlg::IDD, pParent), m_id(0), m_ack(-1), m_readBack(-1) {}
+
+BEGIN_MESSAGE_MAP(CSixGSurveyDlg, CDialog)
+	ON_BN_CLICKED(IDC_SIXG_SURVEY_BACK, OnBack)
+	ON_BN_CLICKED(IDC_SIXG_SURVEY_RECORD, OnRecord)
+	ON_BN_CLICKED(IDC_SIXG_SURVEY_CLOSE, OnClose2)
+END_MESSAGE_MAP()
+
+BOOL CSixGSurveyDlg::OnInitDialog()
+{
+	CDialog::OnInitDialog();
+	SetWindowText(LS(IDS_GEN_SIXG_SURVEY_TITLE));
+	DlgMap M; M.h = GetSafeHwnd();
+	CFont* font = GetParent() ? GetParent()->GetFont() : GetFont();
+
+	// The rows land beside ColorHCFR.log, one file per survey.
+	CString log(GetConfig()->m_logFileName);
+	int slash = log.ReverseFind('\\');
+	m_csvPath = (slash >= 0 ? log.Left(slash + 1) : CString()) + CTime::GetCurrentTime().Format(_T("SixG-pattern-survey-%Y%m%d-%H%M%S.csv"));
+	m_com = GetConfig()->GetProfileString("GDIGenerator", MURIKEY("MuriComPort"), "");
+
+	const int X = 8, W = 236;
+	int y = 8;
+	CString help; help.Format(LS(IDS_GEN_SIXG_SURVEY_HELP), (LPCTSTR)m_csvPath);
+	{ CPoint p = M.at(X, y); m_help.Create(help, WS_CHILD | WS_VISIBLE | SS_LEFT, CRect(p.x, p.y, p.x + M.w(W), p.y + M.ht(40)), this); m_help.SetFont(font); }
+	y += 44;
+	{ CPoint p = M.at(X, y); m_status.Create(_T(""), WS_CHILD | WS_VISIBLE | SS_LEFT, CRect(p.x, p.y, p.x + M.w(W), p.y + M.ht(18)), this, IDC_SIXG_SURVEY_STATUS); m_status.SetFont(font); }
+	y += 22;
+	{ CPoint p = M.at(X, y + 2); m_lblName.Create(LS(IDS_GEN_SIXG_SURVEY_ONSCREEN), WS_CHILD | WS_VISIBLE, CRect(p.x, p.y, p.x + M.w(56), p.y + M.ht(9)), this); m_lblName.SetFont(font); }
+	{ CPoint p = M.at(X + 60, y); m_name.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, CRect(p.x, p.y, p.x + M.w(W - 60), p.y + M.ht(12)), this, IDC_SIXG_SURVEY_NAME); m_name.SetFont(font); }
+	y += 18;
+	{ CPoint p = M.at(X, y); m_skipCheck.Create(LS(IDS_GEN_SIXG_SURVEY_SKIP), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, CRect(p.x, p.y, p.x + M.w(W), p.y + M.ht(10)), this, IDC_SIXG_SURVEY_SKIP); m_skipCheck.SetFont(font); m_skipCheck.SetCheck(BST_CHECKED); }
+	y += 18;
+	{ CPoint p = M.at(X, y); m_backBtn.Create(LS(IDS_GEN_SIXG_SURVEY_BACK), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, CRect(p.x, p.y, p.x + M.w(54), p.y + M.ht(14)), this, IDC_SIXG_SURVEY_BACK); m_backBtn.SetFont(font); }
+	{ CPoint p = M.at(X + 60, y); m_recordBtn.Create(LS(IDS_GEN_SIXG_SURVEY_RECORD), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, CRect(p.x, p.y, p.x + M.w(90), p.y + M.ht(14)), this, IDC_SIXG_SURVEY_RECORD); m_recordBtn.SetFont(font); }
+	{ CPoint p = M.at(X + W - 54, y); m_closeBtn.Create(LS(IDS_GEN_CLOSE), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, CRect(p.x, p.y, p.x + M.w(54), p.y + M.ht(14)), this, IDC_SIXG_SURVEY_CLOSE); m_closeBtn.SetFont(font); }
+	int bottomY = y + 22;
+
+	// Hide the reused IDD_PGEN_SETTINGS shell buttons (this dialog has its own).
+	if (GetDlgItem(IDOK))     GetDlgItem(IDOK)->ShowWindow(SW_HIDE);
+	if (GetDlgItem(IDCANCEL)) GetDlgItem(IDCANCEL)->ShowWindow(SW_HIDE);
+	if (GetDlgItem(IDHELP))   GetDlgItem(IDHELP)->ShowWindow(SW_HIDE);
+	{
+		CRect wr, cr; GetWindowRect(&wr); GetClientRect(&cr);
+		int bW = wr.Width() - cr.Width(), bH = wr.Height() - cr.Height();
+		SetWindowPos(NULL, 0, 0, M.w(X + W + 8) + bW, M.ht(bottomY) + bH, SWP_NOMOVE | SWP_NOZORDER);
+		CenterWindow();
+	}
+
+	if (m_com.IsEmpty())
+	{
+		m_status.SetWindowText(LS(IDS_GEN_SELECT_COM_FIRST));
+		m_backBtn.EnableWindow(FALSE); m_recordBtn.EnableWindow(FALSE);
+		return TRUE;
+	}
+	ShowId(0, false);
+	m_name.SetFocus();
+	return FALSE;		// focus set explicitly
+}
+
+// The catalog's name for an id, empty for the by-number Unlisted rows.
+CString CSixGSurveyDlg::CatalogName(int id)
+{
+	int gi = 0, ii = 0;
+	if (!CGDIGenerator_MuriFindPat(id, 0, gi, ii)) return CString();
+	if (CString(CGDIGenerator_MuriPatGroupName(gi)) == _T("Unlisted")) return CString();
+	return CString(CGDIGenerator_MuriPatName(gi, ii));
+}
+
+void CSixGSurveyDlg::AppendRow(const CString& observed)
+{
+	bool fresh = (GetFileAttributes(m_csvPath) == INVALID_FILE_ATTRIBUTES);
+	FILE* f = NULL;
+	if (fopen_s(&f, (LPCSTR)m_csvPath, "ab") != 0 || !f) return;
+	if (fresh) fputs("id,hex,ack,readback,catalog_name,observed\r\n", f);
+	CString line;
+	line.Format(_T("%d,0x%02X,%d,%d,%s,%s\r\n"), m_id, m_id, m_ack, m_readBack,
+		(LPCTSTR)SurveyCsvField(CatalogName(m_id)), (LPCTSTR)SurveyCsvField(observed));
+	fputs((LPCSTR)line, f);
+	fclose(f);
+}
+
+// Shows id; walking forward with the skip box ticked, ids the device refuses are recorded
+// as rejected and passed over, so the tester is only asked about patterns that exist.
+void CSixGSurveyDlg::ShowId(int id, bool skipRejectedForward)
+{
+	CWaitCursor wait;
+	for (;;)
+	{
+		m_id = id;
+		if (!CGDIGenerator_SixGSurveyStep(m_com, id, m_ack, m_readBack))
+		{
+			CString s; s.Format(LS(IDS_GEN_MURI_NO_RESPOND), (LPCTSTR)m_com);
+			m_status.SetWindowText(s);
+			return;
+		}
+		if (skipRejectedForward && m_ack > 0 && m_skipCheck.GetCheck() == BST_CHECKED && id < kSurveyLastId)
+		{
+			AppendRow(_T("(rejected)"));
+			id++;
+			continue;
+		}
+		break;
+	}
+	CString ackText;
+	if (m_ack == 0) ackText = LS(IDS_GEN_SIXG_SURVEY_ACCEPTED);
+	else if (m_ack > 0) ackText.Format(LS(IDS_GEN_SIXG_SURVEY_REJECTED), m_ack);
+	else ackText = LS(IDS_GEN_SIXG_SURVEY_NOACK);
+	CString rb; if (m_readBack >= 0) rb.Format(_T("%d"), m_readBack); else rb = _T("?");
+	CString s; s.Format(LS(IDS_GEN_SIXG_SURVEY_STATUS), m_id, m_id, (LPCTSTR)ackText, (LPCTSTR)rb);
+	m_status.SetWindowText(s);
+	m_name.SetWindowText(CatalogName(m_id));		// confirm or correct the documented name
+	m_name.SetSel(0, -1);
+	m_backBtn.EnableWindow(m_id > 0);
+}
+
+void CSixGSurveyDlg::OnRecord()
+{
+	CString observed; m_name.GetWindowText(observed); observed.Trim();
+	AppendRow(observed);
+	if (m_id >= kSurveyLastId)
+	{
+		CString s; s.Format(LS(IDS_GEN_SIXG_SURVEY_DONE), (LPCTSTR)m_csvPath);
+		m_status.SetWindowText(s);
+		m_recordBtn.EnableWindow(FALSE);
+		return;
+	}
+	ShowId(m_id + 1, true);
+	m_name.SetFocus();
+}
+
+void CSixGSurveyDlg::OnBack()
+{
+	if (m_id > 0) ShowId(m_id - 1, false);
+	m_name.SetFocus();
+}
+
+void CSixGSurveyDlg::OnOK() { OnRecord(); }
+void CSixGSurveyDlg::OnClose2() { EndDialog(IDOK); }
 
 
 

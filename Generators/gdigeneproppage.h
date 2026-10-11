@@ -108,6 +108,7 @@ public:
 	CButton		m_muriShowBtn, m_muriRefreshBtn, m_muriSettingsBtn, m_muriEdidBtn;
 	CStatic		m_muriStatus;
 	int			m_muriPickerModel;	// which Murideo model's catalog the pattern picker holds (-1 = not built)
+	CButton		m_sixgSurveyBtn;		// SIX-G only: opens the pattern survey
 	BOOL m_pgenQuerying;
 	BOOL m_dvdoQuerying;
 	BOOL m_muriQuerying;
@@ -152,6 +153,7 @@ protected:
 	afx_msg void OnMuriRefresh();
 	afx_msg void OnMuriSettings();
 	afx_msg void OnMuriEdid();
+	afx_msg void OnSixGSurvey();
 	void RefreshMuriStatus();
 	afx_msg void OnMuriPatGrpChange();
 	void PopulateMuriPatCombo(int grp);
@@ -299,6 +301,32 @@ protected:
 	virtual void OnOK();		// Enter reads as Apply - see the implementation
 	afx_msg void OnClose2();
 	afx_msg void OnFmtChange();	// YCbCr is limited-range only - see the implementation
+	DECLARE_MESSAGE_MAP()
+};
+
+// SIX-G pattern survey, opened from the generator panel. Steps the built-in patterns by id;
+// for each one the device's acknowledgment and read-back are shown and the tester describes
+// what the display shows. Every row goes to a CSV beside ColorHCFR.log and to the device
+// transcript. Programmatic controls over the shared IDD_PGEN_SETTINGS shell.
+class CSixGSurveyDlg : public CDialog
+{
+public:
+	CSixGSurveyDlg(CWnd* pParent = NULL);
+	enum { IDD = IDD_PGEN_SETTINGS };
+protected:
+	CStatic   m_help, m_status, m_lblName;
+	CEdit     m_name;
+	CButton   m_backBtn, m_recordBtn, m_skipCheck, m_closeBtn;
+	CString   m_com, m_csvPath;
+	int       m_id, m_ack, m_readBack;
+	void ShowId(int id, bool skipRejectedForward);
+	CString CatalogName(int id);
+	void AppendRow(const CString& observed);
+	virtual BOOL OnInitDialog();
+	virtual void OnOK();		// Enter records, like the Record button
+	afx_msg void OnBack();
+	afx_msg void OnRecord();
+	afx_msg void OnClose2();
 	DECLARE_MESSAGE_MAP()
 };
 
