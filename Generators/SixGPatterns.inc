@@ -1,88 +1,155 @@
-// SixGPatterns.inc - Murideo SIX-G (GEN2, 8K metal "SGH20") built-in pattern catalog.
-//
-// SCAFFOLD - PRE-HARDWARE. Every id below is a CANDIDATE, not a confirmed wire value.
-// Nothing #includes this file yet; it is the seed of the SIX-G generator integration and
-// exists so the hardware bring-up session only has to fill in / confirm the id column.
+// SixGPatterns.inc - Murideo SIX-G (GEN2 8K) built-in pattern catalog.
 //
 // Row format matches the SEVEN-G table (Generators/GDIGenerator.cpp): { group, name, id, ber }.
-// The SIX-G addresses a built-in pattern with the 1-byte command 0x0062 (Change Pattern),
-// so the wire id is a plain byte (no BER bank composition - ber stays 0). Read it back with
-// 0x8062. See the SIX-G UART command doc, Table-5, and the GEN2 8K manual, menu 02.
+// The SIX-G selects a built-in pattern with the 1-byte command 0x0062 (Change Pattern), so
+// the wire id is a plain byte and ber stays 0. 0x8062 reads the current id back.
 //
-// Provenance / confidence, by group:
-//   FPGA 0-35   - HIGH. The SEVEN-G v2.04 spec's FPGA ids (hardware-verified, in
-//                 MuriPatterns.inc) and the GEN2 8K manual's front-panel FPGA menu (02-1)
-//                 agree position-for-position. Names below follow the MANUAL (it corrects
-//                 three stale names in the SEVEN inc: id 8 Magenta not "Cyan", id 12
-//                 "Vertical Split" not "Vertical Screen", id 35 "Moving Ball" not "Ramp").
-//   ISF  36-47  - MEDIUM. Same 12 patterns (3 UHD ISF + 9 HD ISF) as the SEVEN's ISF block
-//                 at ids 36-47; confirm the ids and the manual's spelling on hardware.
-//   HDR         - UNKNOWN. The manual lists 3 HDR test patterns + 1 reference image; it
-//                 gives no ids. id = -1 until read off hardware.
-//   Dolby Vision- UNKNOWN. Manual lists 2; no ids. id = -1 until hardware.
+// Source: Murideo "SG01H-40G-S04 UART CMD V0.33" (the SIX-G-8KM command document),
+// Table-5, ids 0x00-0x35. Groups are the SEVEN-G's buckets, which the SIX-G shares: FPGA
+// 0-35 are the SEVEN-G's FPGA ids exactly; the document's HD and UHD rows are the twelve
+// SEVEN-G ISF patterns at SIX-G ids; the clipping patterns and Indian Market are DVS HDR
+// items. Not yet confirmed on hardware.
 //
-// VERIFY ON HARDWARE (rig: scratchpad sixg_patternrig): sweep 0x0062 0..N, read back 0x8062,
-// and record what the panel actually shows. Do NOT trust the old SGH20 V1.11 Table-5 ordering
-// - that is an earlier firmware and disagrees with this GEN2 set.
+// The device has more patterns than Table-5 lists (over 80, Kyle 2026-10-11, in the same
+// buckets). Their ids are not in any document here, so the "Unlisted" group offers ids
+// 54-127 by number: Show sends the id, and the transcript records the device's
+// acknowledgment (status 0 = a pattern exists there, 2 = invalid id) and the 0x8062
+// read-back. A field report of what each id shows turns these rows into named entries.
 
-// ---- FPGA (0x0062 ids 0-35; candidate, corroborated) ----
-	{ "FPGA", "100% Color Bars",    0, 0 },
-	{ "FPGA", "75% Color Bars",     1, 0 },
-	{ "FPGA", "8 Step Gray Bars",   2, 0 },
-	{ "FPGA", "16 Step Gray Bars",  3, 0 },
-	{ "FPGA", "Red Screen",         4, 0 },
-	{ "FPGA", "Green Screen",       5, 0 },
-	{ "FPGA", "Blue Screen",        6, 0 },
-	{ "FPGA", "Cyan Screen",        7, 0 },
-	{ "FPGA", "Magenta Screen",     8, 0 },
-	{ "FPGA", "Yellow Screen",      9, 0 },
-	{ "FPGA", "Black Screen",      10, 0 },
-	{ "FPGA", "White Screen",      11, 0 },
-	{ "FPGA", "Vertical Split",    12, 0 },
-	{ "FPGA", "Horizontal Split",  13, 0 },
-	{ "FPGA", "Multiburst Ver",    14, 0 },
-	{ "FPGA", "Multiburst Hor",    15, 0 },
-	{ "FPGA", "Quarter Block 1",   16, 0 },
-	{ "FPGA", "Quarter Block 2",   17, 0 },
-	{ "FPGA", "Alternate W.B.",    18, 0 },
-	{ "FPGA", "RGB CMY Ramps",     19, 0 },
-	{ "FPGA", "Black Pluge",       20, 0 },
-	{ "FPGA", "White Pluge",       21, 0 },
-	{ "FPGA", "Still Gray Ramps 1",22, 0 },
-	{ "FPGA", "Still Gray Ramps 2",23, 0 },
-	{ "FPGA", "SMPTE Bars",        24, 0 },
-	{ "FPGA", "Border Lines",      25, 0 },
-	{ "FPGA", "Window",            26, 0 },
-	{ "FPGA", "3D Boxes",          27, 0 },
-	{ "FPGA", "Lines V. Scroll",   28, 0 },
-	{ "FPGA", "Lines H. Scroll",   29, 0 },
-	{ "FPGA", "A/V Sync",          30, 0 },
-	{ "FPGA", "Gray Ramp",         31, 0 },
-	{ "FPGA", "Red Ramp",          32, 0 },
-	{ "FPGA", "Green Ramp",        33, 0 },
-	{ "FPGA", "Blue Ramp",         34, 0 },
-	{ "FPGA", "Moving Ball",       35, 0 },
+// ---- FPGA ----
+	{ "FPGA", "100% Color Bars", 0, 0 },
+	{ "FPGA", "75% Color Bars", 1, 0 },
+	{ "FPGA", "8 Step Gray Bars", 2, 0 },
+	{ "FPGA", "16 Step Gray Bars", 3, 0 },
+	{ "FPGA", "Red Screen", 4, 0 },
+	{ "FPGA", "Green Screen", 5, 0 },
+	{ "FPGA", "Blue Screen", 6, 0 },
+	{ "FPGA", "Cyan Screen", 7, 0 },
+	{ "FPGA", "Magenta Screen", 8, 0 },
+	{ "FPGA", "Yellow Screen", 9, 0 },
+	{ "FPGA", "Black Screen", 10, 0 },
+	{ "FPGA", "White Screen", 11, 0 },
+	{ "FPGA", "Vertical Split", 12, 0 },
+	{ "FPGA", "Horizontal Split", 13, 0 },
+	{ "FPGA", "Multiburst Vertical", 14, 0 },
+	{ "FPGA", "Multiburst Horizontal", 15, 0 },
+	{ "FPGA", "Quarter Block 1", 16, 0 },
+	{ "FPGA", "Quarter Block 2", 17, 0 },
+	{ "FPGA", "Alternate White/Black", 18, 0 },
+	{ "FPGA", "RGB CMY Ramps", 19, 0 },
+	{ "FPGA", "Black PLUGE", 20, 0 },
+	{ "FPGA", "White PLUGE", 21, 0 },
+	{ "FPGA", "Still Gray Ramp 1", 22, 0 },
+	{ "FPGA", "Still Gray Ramp 2", 23, 0 },
+	{ "FPGA", "SMPTE Bars", 24, 0 },
+	{ "FPGA", "Border Lines", 25, 0 },
+	{ "FPGA", "Window", 26, 0 },
+	{ "FPGA", "3D Boxes", 27, 0 },
+	{ "FPGA", "Line V-Scroll", 28, 0 },
+	{ "FPGA", "Line H-Scroll", 29, 0 },
+	{ "FPGA", "A/V Sync", 30, 0 },
+	{ "FPGA", "Gray Ramp", 31, 0 },
+	{ "FPGA", "Red Ramp", 32, 0 },
+	{ "FPGA", "Green Ramp", 33, 0 },
+	{ "FPGA", "Blue Ramp", 34, 0 },
+	{ "FPGA", "Moving Ball", 35, 0 },
 
-// ---- ISF (0x0062 ids 36-47; candidate, confirm on HW) ----
-	{ "ISF", "Black Pluge UHD",    37, 0 },  // manual: UHD ISF (2160p30)
-	{ "ISF", "White Pluge UHD",    36, 0 },
-	{ "ISF", "Geometry UHD",       38, 0 },
-	{ "ISF", "Black Pluge HD",     40, 0 },  // manual: HD ISF (1080p60)
-	{ "ISF", "White Pluge HD",     39, 0 },
-	{ "ISF", "Geometry 178 HD",    41, 0 },
-	{ "ISF", "Geometry 240 HD",    42, 0 },
-	{ "ISF", "Cone Gradiants",     46, 0 },
-	{ "ISF", "ISF Color Girls",    43, 0 },
-	{ "ISF", "PD Family",          44, 0 },
-	{ "ISF", "ISF Dob",            47, 0 },
-	{ "ISF", "Red Blue MTB",       45, 0 },
+// ---- ISF ----
+	{ "ISF", "Black PLUGE HD", 36, 0 },
+	{ "ISF", "White PLUGE HD", 37, 0 },
+	{ "ISF", "Geometry 1.78 HD", 38, 0 },
+	{ "ISF", "Geometry 2.40 HD", 39, 0 },
+	{ "ISF", "Cone Gradient", 40, 0 },
+	{ "ISF", "ISF Color Girls", 41, 0 },
+	{ "ISF", "PD Family", 42, 0 },
+	{ "ISF", "ISF Dog", 43, 0 },
+	{ "ISF", "Red Blue MTB", 44, 0 },
+	{ "ISF", "White PLUGE UHD", 47, 0 },
+	{ "ISF", "Black PLUGE UHD", 48, 0 },
+	{ "ISF", "Geometry UHD", 49, 0 },
 
-// ---- HDR (native 1920x1080@60 4:2:2 12bit 1000nits; ids UNKNOWN - read on HW) ----
-	{ "HDR", "Black Clipping",     -1, 0 },
-	{ "HDR", "White Clipping",     -1, 0 },
-	{ "HDR", "Color Clipping",     -1, 0 },
-	{ "HDR", "Indian Market (ref)",-1, 0 },
+// ---- DVS HDR ----
+	{ "DVS HDR", "Black Clipping", 50, 0 },
+	{ "DVS HDR", "White Clipping", 51, 0 },
+	{ "DVS HDR", "Color Clipping", 52, 0 },
+	{ "DVS HDR", "Indian Market (reference)", 53, 0 },
 
-// ---- Dolby Vision (ids UNKNOWN - read on HW) ----
-	{ "Dolby Vision", "Dolby Vision FHD", -1, 0 },
-	{ "Dolby Vision", "Dolby Vision UHD", -1, 0 },
+// ---- Dolby Vision ----
+	{ "Dolby Vision", "Dolby Vision FHD", 45, 0 },
+	{ "Dolby Vision", "Dolby Vision UHD", 46, 0 },
+
+// ---- Unlisted: ids past Table-5, by number, for discovery ----
+	{ "Unlisted", "Pattern id 54 (0x36)", 54, 0 },
+	{ "Unlisted", "Pattern id 55 (0x37)", 55, 0 },
+	{ "Unlisted", "Pattern id 56 (0x38)", 56, 0 },
+	{ "Unlisted", "Pattern id 57 (0x39)", 57, 0 },
+	{ "Unlisted", "Pattern id 58 (0x3A)", 58, 0 },
+	{ "Unlisted", "Pattern id 59 (0x3B)", 59, 0 },
+	{ "Unlisted", "Pattern id 60 (0x3C)", 60, 0 },
+	{ "Unlisted", "Pattern id 61 (0x3D)", 61, 0 },
+	{ "Unlisted", "Pattern id 62 (0x3E)", 62, 0 },
+	{ "Unlisted", "Pattern id 63 (0x3F)", 63, 0 },
+	{ "Unlisted", "Pattern id 64 (0x40)", 64, 0 },
+	{ "Unlisted", "Pattern id 65 (0x41)", 65, 0 },
+	{ "Unlisted", "Pattern id 66 (0x42)", 66, 0 },
+	{ "Unlisted", "Pattern id 67 (0x43)", 67, 0 },
+	{ "Unlisted", "Pattern id 68 (0x44)", 68, 0 },
+	{ "Unlisted", "Pattern id 69 (0x45)", 69, 0 },
+	{ "Unlisted", "Pattern id 70 (0x46)", 70, 0 },
+	{ "Unlisted", "Pattern id 71 (0x47)", 71, 0 },
+	{ "Unlisted", "Pattern id 72 (0x48)", 72, 0 },
+	{ "Unlisted", "Pattern id 73 (0x49)", 73, 0 },
+	{ "Unlisted", "Pattern id 74 (0x4A)", 74, 0 },
+	{ "Unlisted", "Pattern id 75 (0x4B)", 75, 0 },
+	{ "Unlisted", "Pattern id 76 (0x4C)", 76, 0 },
+	{ "Unlisted", "Pattern id 77 (0x4D)", 77, 0 },
+	{ "Unlisted", "Pattern id 78 (0x4E)", 78, 0 },
+	{ "Unlisted", "Pattern id 79 (0x4F)", 79, 0 },
+	{ "Unlisted", "Pattern id 80 (0x50)", 80, 0 },
+	{ "Unlisted", "Pattern id 81 (0x51)", 81, 0 },
+	{ "Unlisted", "Pattern id 82 (0x52)", 82, 0 },
+	{ "Unlisted", "Pattern id 83 (0x53)", 83, 0 },
+	{ "Unlisted", "Pattern id 84 (0x54)", 84, 0 },
+	{ "Unlisted", "Pattern id 85 (0x55)", 85, 0 },
+	{ "Unlisted", "Pattern id 86 (0x56)", 86, 0 },
+	{ "Unlisted", "Pattern id 87 (0x57)", 87, 0 },
+	{ "Unlisted", "Pattern id 88 (0x58)", 88, 0 },
+	{ "Unlisted", "Pattern id 89 (0x59)", 89, 0 },
+	{ "Unlisted", "Pattern id 90 (0x5A)", 90, 0 },
+	{ "Unlisted", "Pattern id 91 (0x5B)", 91, 0 },
+	{ "Unlisted", "Pattern id 92 (0x5C)", 92, 0 },
+	{ "Unlisted", "Pattern id 93 (0x5D)", 93, 0 },
+	{ "Unlisted", "Pattern id 94 (0x5E)", 94, 0 },
+	{ "Unlisted", "Pattern id 95 (0x5F)", 95, 0 },
+	{ "Unlisted", "Pattern id 96 (0x60)", 96, 0 },
+	{ "Unlisted", "Pattern id 97 (0x61)", 97, 0 },
+	{ "Unlisted", "Pattern id 98 (0x62)", 98, 0 },
+	{ "Unlisted", "Pattern id 99 (0x63)", 99, 0 },
+	{ "Unlisted", "Pattern id 100 (0x64)", 100, 0 },
+	{ "Unlisted", "Pattern id 101 (0x65)", 101, 0 },
+	{ "Unlisted", "Pattern id 102 (0x66)", 102, 0 },
+	{ "Unlisted", "Pattern id 103 (0x67)", 103, 0 },
+	{ "Unlisted", "Pattern id 104 (0x68)", 104, 0 },
+	{ "Unlisted", "Pattern id 105 (0x69)", 105, 0 },
+	{ "Unlisted", "Pattern id 106 (0x6A)", 106, 0 },
+	{ "Unlisted", "Pattern id 107 (0x6B)", 107, 0 },
+	{ "Unlisted", "Pattern id 108 (0x6C)", 108, 0 },
+	{ "Unlisted", "Pattern id 109 (0x6D)", 109, 0 },
+	{ "Unlisted", "Pattern id 110 (0x6E)", 110, 0 },
+	{ "Unlisted", "Pattern id 111 (0x6F)", 111, 0 },
+	{ "Unlisted", "Pattern id 112 (0x70)", 112, 0 },
+	{ "Unlisted", "Pattern id 113 (0x71)", 113, 0 },
+	{ "Unlisted", "Pattern id 114 (0x72)", 114, 0 },
+	{ "Unlisted", "Pattern id 115 (0x73)", 115, 0 },
+	{ "Unlisted", "Pattern id 116 (0x74)", 116, 0 },
+	{ "Unlisted", "Pattern id 117 (0x75)", 117, 0 },
+	{ "Unlisted", "Pattern id 118 (0x76)", 118, 0 },
+	{ "Unlisted", "Pattern id 119 (0x77)", 119, 0 },
+	{ "Unlisted", "Pattern id 120 (0x78)", 120, 0 },
+	{ "Unlisted", "Pattern id 121 (0x79)", 121, 0 },
+	{ "Unlisted", "Pattern id 122 (0x7A)", 122, 0 },
+	{ "Unlisted", "Pattern id 123 (0x7B)", 123, 0 },
+	{ "Unlisted", "Pattern id 124 (0x7C)", 124, 0 },
+	{ "Unlisted", "Pattern id 125 (0x7D)", 125, 0 },
+	{ "Unlisted", "Pattern id 126 (0x7E)", 126, 0 },
+	{ "Unlisted", "Pattern id 127 (0x7F)", 127, 0 },

@@ -123,6 +123,14 @@ extern bool        CGDIGenerator_MuriReadSinkInfo(bool useNet, const CString& ip
 extern bool        CGDIGenerator_MuriShowPattern(bool useNet, const CString& ip, const CString& comPort, int patternId, int patternBer, CString& msgOut);
 extern bool        CGDIGenerator_MuriQueryReadout(const CString& ip, CString& readoutOut);
 extern bool        CGDIGenerator_MuriQueryReadoutSerial(const CString& comPort, CString& readoutOut);
+// The SIX-G shares the Seven-G's panel and dialogs; the selected model picks the tables,
+// the transport and the config keys (GDIGenerator.cpp).
+extern int         CGDIGenerator_MuriModel();
+extern void        CGDIGenerator_MuriSetModel(int model);
+extern const char* CGDIGenerator_MuriModelName();
+extern CString     CGDIGenerator_MuriKey(LPCSTR muriKey);
+#define MURIKEY(key) ((LPCSTR)CGDIGenerator_MuriKey(key))
+extern bool        CGDIGenerator_SixGHdrSlots(const CString& comPort, int eotfOut[8]);
 
 IMPLEMENT_DYNCREATE(CGDIGenePropPage, CPropertyPageWithHelp)
 
@@ -132,6 +140,7 @@ CGDIGenePropPage::CGDIGenePropPage() : CPropertyPageWithHelp(CGDIGenePropPage::I
 	m_rectSizePercent = 0;
 	m_offsetx = 0;
 	m_pgenQuerying = FALSE;
+	m_muriPickerModel = -1;
 	m_dvdoQuerying = FALSE;
 	m_muriQuerying = FALSE;
 	m_pgenQuerySettle = FALSE;
@@ -394,19 +403,19 @@ static void PlaceGroup(CButton* g, DlgMap& M, int top, int h, int rightPx)
 }
 
 // Pattern-output dropdown order <-> stored DISPLAY_* mode.
-static const int kComboToMode[8] = { DISPLAY_GDI, DISPLAY_GDI_nBG, DISPLAY_GDI_Hide, DISPLAY_madVR, DISPLAY_ccast, DISPLAY_rPI, DISPLAY_DVDO, DISPLAY_MURIDEO };
+static const int kComboToMode[9] = { DISPLAY_GDI, DISPLAY_GDI_nBG, DISPLAY_GDI_Hide, DISPLAY_madVR, DISPLAY_ccast, DISPLAY_rPI, DISPLAY_DVDO, DISPLAY_MURIDEO, DISPLAY_SIXG };
 
 } // namespace
 
 int CGDIGenePropPage::ComboToMode(int sel)
 {
-    if (sel < 0 || sel > 7) return DISPLAY_GDI;
+    if (sel < 0 || sel > 8) return DISPLAY_GDI;
     return kComboToMode[sel];
 }
 
 int CGDIGenePropPage::ModeToCombo(int mode)
 {
-    for (int i = 0; i < 8; i++) if (kComboToMode[i] == mode) return i;
+    for (int i = 0; i < 9; i++) if (kComboToMode[i] == mode) return i;
     return 0;
 }
 
@@ -478,6 +487,7 @@ void CGDIGenePropPage::BuildRuntimeLayout()
 		m_outputCombo.AddString(LS(IDS_GEN_OUT_PGEN));
 		m_outputCombo.AddString(_T("DVDO AVLab TPG"));
 		m_outputCombo.AddString(_T("Murideo Seven-G"));
+		m_outputCombo.AddString(_T("Murideo SIX-G"));
 	}
 	m_outputCombo.SetCurSel(ModeToCombo(m_nDisplayMode));
 
@@ -571,9 +581,10 @@ void CGDIGenePropPage::BuildRuntimeLayout()
 	if (!m_muriStatus.GetSafeHwnd())       { m_muriStatus.Create(_T(""), WS_CHILD | SS_LEFT, CRect(0,0,M.w(150),M.ht(9)), this, IDC_MURI_STATUS); m_muriStatus.SetFont(font); }
 	{
 		int gi = 0, ii = 0;
-		if (CGDIGenerator_MuriFindPat(GetConfig()->GetProfileInt("GDIGenerator","MuriPatternId",-1), GetConfig()->GetProfileInt("GDIGenerator","MuriPatternBer",0), gi, ii)) { m_muriPatGrpCombo.SetCurSel(gi); PopulateMuriPatCombo(gi); m_muriPatCombo.SetCurSel(ii); }
+		if (CGDIGenerator_MuriFindPat(GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriPatternId"),-1), GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriPatternBer"),0), gi, ii)) { m_muriPatGrpCombo.SetCurSel(gi); PopulateMuriPatCombo(gi); m_muriPatCombo.SetCurSel(ii); }
 		else { m_muriPatGrpCombo.SetCurSel(0); PopulateMuriPatCombo(0); }
 	}
+	m_muriPickerModel = CGDIGenerator_MuriModel();
 
 	m_lblScreen    = AddText(this, m_dynAll, font, M, LS(IDS_GEN_TARGET_SCREEN), LBL_X, 0, 62, 9);
 	m_lblSize      = AddText(this, m_dynAll, font, M, LS(IDS_GEN_PATTERN_SIZE),  LBL_X, 0, 84, 9);
@@ -599,7 +610,7 @@ void CGDIGenePropPage::Relayout()
 	BOOL isCast    = (mode == DISPLAY_ccast);
 	BOOL isPgen    = (mode == DISPLAY_rPI);
 	BOOL isDvdo    = (mode == DISPLAY_DVDO);
-	BOOL isMuri    = (mode == DISPLAY_MURIDEO);
+	BOOL isMuri    = (mode == DISPLAY_MURIDEO || mode == DISPLAY_SIXG);	// one panel serves both models
 	// The 0-255 / 16-235 radios are HCFR's ENCODING choice - which triplet values it computes -
 	// and every generator uses it (PiPercentToCode / ConvertPercentToBYTE / GetColorRef). It is
 	// independent of the range the DEVICE is set to, which each generator's own settings dialog
@@ -714,6 +725,23 @@ void CGDIGenePropPage::Relayout()
 	}
 	if (isMuri)
 	{
+		// Selecting the model switches the tables, the config keys and the transport; the
+		// pattern picker is rebuilt from that model's own catalog when it changes.
+		int model = (mode == DISPLAY_SIXG) ? 1 : 0;
+		CGDIGenerator_MuriSetModel(model);
+		if (m_grpMuri) m_grpMuri->SetWindowText(CString(CGDIGenerator_MuriModelName()));
+		if (model != m_muriPickerModel && m_muriPatGrpCombo.GetSafeHwnd())
+		{
+			m_muriPickerModel = model;
+			m_muriPatGrpCombo.ResetContent();
+			for (int i = 0; i < CGDIGenerator_MuriPatGroups(); ++i) m_muriPatGrpCombo.AddString(CString(CGDIGenerator_MuriPatGroupName(i)));
+			int gi = 0, ii = 0;
+			if (CGDIGenerator_MuriFindPat(GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriPatternId"),-1), GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriPatternBer"),0), gi, ii))
+			{ m_muriPatGrpCombo.SetCurSel(gi); PopulateMuriPatCombo(gi); m_muriPatCombo.SetCurSel(ii); }
+			else { m_muriPatGrpCombo.SetCurSel(0); PopulateMuriPatCombo(0); }
+			if (m_muriReadout.GetSafeHwnd()) m_muriReadout.SetWindowText(_T(""));
+			if (m_muriStatus.GetSafeHwnd()) m_muriStatus.SetWindowText(_T(""));
+		}
 		int top = y, cy = top + TOP_INSET;
 		// Live status readout (PGenerator-style), with Refresh + Settings... beneath.
 		{ CPoint rp = M.at(LBL_X, cy); int rw = grpRightPx - M.w(4) - rp.x; m_muriReadout.MoveWindow(rp.x, rp.y, rw, M.ht(86)); m_muriReadout.ShowWindow(SW_SHOW); }
@@ -1244,7 +1272,7 @@ static void PopulateComPortCombo(CComboBox& combo, const char* configKey)
 
 void CMuriSettingsDlg::PopulateComPorts()
 {
-	PopulateComPortCombo(m_comCombo, "MuriComPort");
+	PopulateComPortCombo(m_comCombo, MURIKEY("MuriComPort"));
 }
 
 void CMuriSettingsDlg::PopulateTimingCombo(int grp)
@@ -1290,7 +1318,7 @@ void CMuriSettingsDlg::OnNetToggle() { UpdateTransportEnable(); }
 BOOL CMuriSettingsDlg::OnInitDialog()
 {
 	CDialog::OnInitDialog();
-	SetWindowText(LS(IDS_GEN_MURI_SETTINGS_TITLE));
+	SetWindowText(LS(CGDIGenerator_MuriModel() == 1 ? IDS_GEN_SIXG_SETTINGS_TITLE : IDS_GEN_MURI_SETTINGS_TITLE));
 	DlgMap M; M.h = GetSafeHwnd();
 	CFont* font = GetParent() ? GetParent()->GetFont() : GetFont();
 
@@ -1331,11 +1359,23 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	// first three keep their existing values (an INI written by an older build still
 	// selects the same mode). The device accepts 0-10; the eight Custom slots were
 	// unreachable from HCFR entirely.
-	m_hdrCombo.AddString(_T("SDR")); m_hdrCombo.AddString(_T("HDR10")); m_hdrCombo.AddString(_T("HLG"));
-	for (int hc = 1; hc <= 8; ++hc) { CString s; s.Format(_T("Custom %d"), hc); m_hdrCombo.AddString(s); }
+	const bool sixG = (CGDIGenerator_MuriModel() == 1);
+	if (sixG)
+	{
+		// SIX-G 0x6F: 0 = off, 1-8 = HDR with the stored DRM InfoFrame 1-8 (Table-32); it has
+		// no HLG value. The index is again the value sent.
+		m_hdrCombo.AddString(_T("SDR (HDR off)"));
+		for (int hc = 1; hc <= 8; ++hc) { CString s; s.Format(_T("HDR (DRM %d)"), hc); m_hdrCombo.AddString(s); }
+	}
+	else
+	{
+		m_hdrCombo.AddString(_T("SDR")); m_hdrCombo.AddString(_T("HDR10")); m_hdrCombo.AddString(_T("HLG"));
+		for (int hc = 1; hc <= 8; ++hc) { CString s; s.Format(_T("Custom %d"), hc); m_hdrCombo.AddString(s); }
+	}
 	y += 15;
 	MK_LBL(m_lblDepth, LS(IDS_GEN_BIT_DEPTH)); MK_CB(m_depthCombo, IDC_MURI_DEPTH_COMBO, 60);
 	m_depthCombo.AddString(_T("8 bit")); m_depthCombo.AddString(_T("10 bit"));
+	if (sixG) { m_depthCombo.AddString(_T("12 bit")); m_depthCombo.AddString(_T("16 bit")); }	// SIX-G output deep colour (Table-8)
 	y += 20;
 	{ CPoint p = M.at(CX, y); m_applyBtn.Create(LS(IDS_GEN_APPLY), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, CRect(p.x, p.y, p.x + M.w(58), p.y + M.ht(14)), this, IDC_MURI_APPLY_BTN); m_applyBtn.SetFont(font); }
 	{ CPoint p = M.at(CX + 66, y); m_closeBtn.Create(LS(IDS_GEN_CLOSE), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, CRect(p.x, p.y, p.x + M.w(58), p.y + M.ht(14)), this, IDC_MURI_CLOSE_BTN); m_closeBtn.SetFont(font); }
@@ -1357,19 +1397,19 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	}
 
 	// Load current values from config.
-	m_netCheck.SetCheck(GetConfig()->GetProfileInt("GDIGenerator","MuriUseNetwork",1) ? BST_CHECKED : BST_UNCHECKED);
-	m_ipEdit.SetWindowText(GetConfig()->GetProfileString("GDIGenerator","MuriIp",""));
+	m_netCheck.SetCheck(GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriUseNetwork"),1) ? BST_CHECKED : BST_UNCHECKED);
+	m_ipEdit.SetWindowText(GetConfig()->GetProfileString("GDIGenerator",MURIKEY("MuriIp"),""));
 	PopulateComPorts();
 	// Read with a -1 default so an ABSENT key is distinguishable from a stored 0. What the
 	// configuration holds is the last thing this dialog told the device; where it holds
 	// nothing, the device's state is unknown and Apply must send the value rather than
 	// assume it already matches. Without this, on a fresh configuration the value a combo
 	// happens to default to could never be applied - it always compared equal.
-	int iFmt   = GetConfig()->GetProfileInt("GDIGenerator","MuriColorFormat",-1);
-	int iRange = GetConfig()->GetProfileInt("GDIGenerator","MuriRange",-1);
-	int iGamut = GetConfig()->GetProfileInt("GDIGenerator","MuriBt2020",-1);
-	int iHdr   = GetConfig()->GetProfileInt("GDIGenerator","MuriHdrMode",-1);
-	int iDepth = GetConfig()->GetProfileInt("GDIGenerator","MuriBitDepth",-1);
+	int iFmt   = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriColorFormat"),-1);
+	int iRange = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriRange"),-1);
+	int iGamut = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriBt2020"),-1);
+	int iHdr   = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriHdrMode"),-1);
+	int iDepth = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriBitDepth"),-1);
 	m_fmtCombo.SetCurSel(iFmt     < 0 ? 0 : iFmt);
 	m_rangeCombo.SetCurSel(iRange < 0 ? 0 : iRange);
 	m_gamutCombo.SetCurSel(iGamut < 0 ? 0 : iGamut);
@@ -1378,12 +1418,42 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	bool haveTiming = false;
 	{
 		int gi = 0, ii = 0;
-		if (CGDIGenerator_MuriFindTiming(GetConfig()->GetProfileInt("GDIGenerator","MuriTimingId",-1), gi, ii))
+		if (CGDIGenerator_MuriFindTiming(GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriTimingId"),-1), gi, ii))
 		{ m_tgrpCombo.SetCurSel(gi); PopulateTimingCombo(gi); m_timingCombo.SetCurSel(ii); haveTiming = true; }
 		else { m_tgrpCombo.SetCurSel(0); PopulateTimingCombo(0); }
 	}
 	OnFmtChange();
 	UpdateTransportEnable();
+	if (sixG)
+	{
+		// The SIX-G is a USB virtual COM port only.
+		m_netCheck.SetCheck(BST_UNCHECKED);
+		m_netCheck.ShowWindow(SW_HIDE); m_lblIp.ShowWindow(SW_HIDE); m_ipEdit.ShowWindow(SW_HIDE);
+		UpdateTransportEnable();
+		// The SIX-G's HDR modes are stored InfoFrame slots; label each with the EOTF it holds,
+		// so the HDR10 and HLG slots can be told apart. Read-only: nothing is written to a slot.
+		CString com; m_comCombo.GetWindowText(com); com.Trim();
+		int eotf[8];
+		if (!com.IsEmpty())
+		{
+			CWaitCursor wait;
+			if (CGDIGenerator_SixGHdrSlots(com, eotf))
+			{
+				int sel = m_hdrCombo.GetCurSel();
+				for (int s = 0; s < 8; ++s)
+				{
+					if (eotf[s] < 0) continue;
+					CString label;
+					label.Format(_T("HDR (DRM %d): %s"), s + 1,
+						eotf[s] == 2 ? _T("HDR10 (PQ)") : eotf[s] == 3 ? _T("HLG") :
+						eotf[s] == 0 ? _T("SDR gamma") : eotf[s] == 1 ? _T("HDR gamma") : _T("other EOTF"));
+					m_hdrCombo.DeleteString(s + 1);
+					m_hdrCombo.InsertString(s + 1, label);
+				}
+				m_hdrCombo.SetCurSel(sel);
+			}
+		}
+	}
 	// Baselines, taken after the controls are loaded: Apply sends only what the user
 	// actually changed. Five commands to an unreachable device cost five timeouts.
 	// -1 = unknown, which never compares equal, so the setting is always sent.
@@ -1464,14 +1534,14 @@ void CMuriSettingsDlg::PersistTransport()
 	if (useNet)
 	{
 		CString ip; m_ipEdit.GetWindowText(ip); ip.Trim();
-		GetConfig()->WriteProfileString("GDIGenerator","MuriIp",ip);
+		GetConfig()->WriteProfileString("GDIGenerator",MURIKEY("MuriIp"),ip);
 	}
 	else
 	{
 		CString com; m_comCombo.GetWindowText(com); com.Trim();
-		GetConfig()->WriteProfileString("GDIGenerator","MuriComPort",com);
+		GetConfig()->WriteProfileString("GDIGenerator",MURIKEY("MuriComPort"),com);
 	}
-	GetConfig()->WriteProfileInt("GDIGenerator","MuriUseNetwork", useNet ? 1 : 0);
+	GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriUseNetwork"), useNet ? 1 : 0);
 }
 
 // One setting, by its index in the Apply batch. Called only for the ones the device
@@ -1487,17 +1557,17 @@ void CMuriSettingsDlg::PersistSetting(int idx)
 	{
 	case 0:
 		if (m_tgrpCombo.GetCurSel() >= 0 && m_timingCombo.GetCurSel() >= 0)
-			GetConfig()->WriteProfileInt("GDIGenerator","MuriTimingId",
+			GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriTimingId"),
 				CGDIGenerator_MuriTimingId(m_tgrpCombo.GetCurSel(), m_timingCombo.GetCurSel()));
 		break;
 	case 1:	// cat 99 carries colour format AND the device's range together
-		GetConfig()->WriteProfileInt("GDIGenerator","MuriColorSpaceId", ComboCsId());
-		GetConfig()->WriteProfileInt("GDIGenerator","MuriColorFormat", m_fmtCombo.GetCurSel() < 0 ? 0 : m_fmtCombo.GetCurSel());
-		GetConfig()->WriteProfileInt("GDIGenerator","MuriRange",       m_rangeCombo.GetCurSel() < 0 ? 0 : m_rangeCombo.GetCurSel());
+		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriColorSpaceId"), ComboCsId());
+		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriColorFormat"), m_fmtCombo.GetCurSel() < 0 ? 0 : m_fmtCombo.GetCurSel());
+		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriRange"),       m_rangeCombo.GetCurSel() < 0 ? 0 : m_rangeCombo.GetCurSel());
 		break;
-	case 2: GetConfig()->WriteProfileInt("GDIGenerator","MuriBt2020",  m_gamutCombo.GetCurSel() < 0 ? 0 : m_gamutCombo.GetCurSel()); break;
-	case 3: GetConfig()->WriteProfileInt("GDIGenerator","MuriHdrMode", m_hdrCombo.GetCurSel()   < 0 ? 0 : m_hdrCombo.GetCurSel());   break;
-	case 4: GetConfig()->WriteProfileInt("GDIGenerator","MuriBitDepth",m_depthCombo.GetCurSel() < 0 ? 0 : m_depthCombo.GetCurSel()); break;
+	case 2: GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriBt2020"),  m_gamutCombo.GetCurSel() < 0 ? 0 : m_gamutCombo.GetCurSel()); break;
+	case 3: GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriHdrMode"), m_hdrCombo.GetCurSel()   < 0 ? 0 : m_hdrCombo.GetCurSel());   break;
+	case 4: GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriBitDepth"),m_depthCombo.GetCurSel() < 0 ? 0 : m_depthCombo.GetCurSel()); break;
 	}
 }
 
@@ -1523,7 +1593,7 @@ END_MESSAGE_MAP()
 BOOL CMuriEdidDlg::OnInitDialog()
 {
 	CDialog::OnInitDialog();
-	SetWindowText(LS(IDS_GEN_MURI_EDID_TITLE));
+	SetWindowText(LS(CGDIGenerator_MuriModel() == 1 ? IDS_GEN_SIXG_EDID_TITLE : IDS_GEN_MURI_EDID_TITLE));
 	DlgMap M; M.h = GetSafeHwnd();
 	CFont* font = GetParent() ? GetParent()->GetFont() : GetFont();
 	m_mono.CreatePointFont(90, _T("Consolas"));		// fixed pitch so the columns line up
@@ -1550,10 +1620,10 @@ BOOL CMuriEdidDlg::OnInitDialog()
 
 void CMuriEdidDlg::LoadEdid()
 {
-	bool net = GetConfig()->GetProfileInt("GDIGenerator", "MuriUseNetwork", 1) != 0;
-	CString ip = GetConfig()->GetProfileString("GDIGenerator", "MuriIp", "");
-	CString com = GetConfig()->GetProfileString("GDIGenerator", "MuriComPort", "");
-	int port = GetConfig()->GetProfileInt("GDIGenerator", "MuriTcpPort", 23);
+	bool net = CGDIGenerator_MuriModel() == 0 && GetConfig()->GetProfileInt("GDIGenerator", MURIKEY("MuriUseNetwork"), 1) != 0;	// the SIX-G is serial only
+	CString ip = GetConfig()->GetProfileString("GDIGenerator", MURIKEY("MuriIp"), "");
+	CString com = GetConfig()->GetProfileString("GDIGenerator", MURIKEY("MuriComPort"), "");
+	int port = GetConfig()->GetProfileInt("GDIGenerator", MURIKEY("MuriTcpPort"), 23);
 	if (net && ip.IsEmpty()) { m_readout.SetWindowText(LS(IDS_GEN_SET_MURI_IP_SETTINGS)); return; }
 	if (!net && com.IsEmpty()) { m_readout.SetWindowText(LS(IDS_GEN_SET_MURI_COM_SETTINGS)); return; }
 	m_readout.SetWindowText(LS(IDS_GEN_READING_EDID));
@@ -1864,8 +1934,8 @@ void CGDIGenePropPage::OnOK()
 	if (m_muriPatGrpCombo.GetSafeHwnd() && m_muriPatCombo.GetSafeHwnd() && m_muriPatGrpCombo.GetCurSel() >= 0 && m_muriPatCombo.GetCurSel() >= 0)
 	{
 		int pg = m_muriPatGrpCombo.GetCurSel(), pi = m_muriPatCombo.GetCurSel();
-		GetConfig()->WriteProfileInt("GDIGenerator","MuriPatternId", CGDIGenerator_MuriPatId(pg, pi));
-		GetConfig()->WriteProfileInt("GDIGenerator","MuriPatternBer", CGDIGenerator_MuriPatBer(pg, pi));	// bank, so restore/Show pick the right one (ids collide across banks)
+		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriPatternId"), CGDIGenerator_MuriPatId(pg, pi));
+		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriPatternBer"), CGDIGenerator_MuriPatBer(pg, pi));	// bank, so restore/Show pick the right one (ids collide across banks)
 	}
 
 	if (GetConfig()->m_GammaOffsetType == 5)
@@ -2048,9 +2118,9 @@ void CGDIGenePropPage::OnMuriPatGrpChange()
 // Transport now lives in the Settings dialog; read it from config so Show/Refresh use it.
 void CGDIGenePropPage::MuriXport(bool& useNet, CString& ip, CString& com)
 {
-	useNet = GetConfig()->GetProfileInt("GDIGenerator","MuriUseNetwork",1) != 0;
-	ip = GetConfig()->GetProfileString("GDIGenerator","MuriIp","");
-	com = GetConfig()->GetProfileString("GDIGenerator","MuriComPort","");
+	useNet = CGDIGenerator_MuriModel() == 0 && GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriUseNetwork"),1) != 0;	// the SIX-G is serial only
+	ip = GetConfig()->GetProfileString("GDIGenerator",MURIKEY("MuriIp"),"");
+	com = GetConfig()->GetProfileString("GDIGenerator",MURIKEY("MuriComPort"),"");
 }
 
 // Open the Murideo output-settings dialog; on OK reflect the new range + status.

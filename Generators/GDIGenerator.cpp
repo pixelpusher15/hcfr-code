@@ -34,6 +34,7 @@
 #include "../libccast/ccast.h"
 #include "../MainFrm.h"
 #include "../Tools/SerialCom.h"
+#include "../Tools/DeviceTranscript.h"
 #include <wininet.h>
 #pragma comment(lib, "wininet.lib")
 #include <winsock2.h>				// raw-TCP transport for the binary UART protocol
@@ -42,6 +43,7 @@
 
 #include <string>
 #include <vector>
+#include <algorithm>
 #include <float.h>
 #include <afxmt.h>					// CCriticalSection/CSingleLock for the generator serial lock
 
@@ -578,6 +580,9 @@ namespace
 }
 namespace { bool DvdoOpen(const CString& comPort, int outputFormat, CString* fwOut, bool sendSetup); void DvdoClose(); }
 namespace { bool MuriConnect(bool useNet, const CString& ip, const CString& com, bool establish = false); void MuriDisconnect(); void MuriSetTcpPort(int port); void MuriClose(); }
+void CGDIGenerator_MuriSetModel(int model);		// 0 = Seven-G, 1 = SIX-G - defined with the Murideo tables below
+CString CGDIGenerator_MuriKey(LPCSTR muriKey);
+const char* CGDIGenerator_MuriModelName();
 
 BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 {
@@ -677,7 +682,7 @@ BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 	
 	bOnOtherMonitor = IsOnOtherMonitor ();
 
-	BOOL bExternalSurface = ( m_nDisplayMode == DISPLAY_rPI || m_nDisplayMode == DISPLAY_ccast || m_nDisplayMode == DISPLAY_DVDO || m_nDisplayMode == DISPLAY_MURIDEO );
+	BOOL bExternalSurface = ( m_nDisplayMode == DISPLAY_rPI || m_nDisplayMode == DISPLAY_ccast || m_nDisplayMode == DISPLAY_DVDO || m_nDisplayMode == DISPLAY_MURIDEO || m_nDisplayMode == DISPLAY_SIXG );
 
 	if ( ! bOnOtherMonitor && ! bExternalSurface )
 	{
@@ -698,19 +703,25 @@ BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 	// madVR measurement - those share nothing with the serial transports. The re-read and the
 	// open still happen atomically with respect to a status worker that a closing property
 	// sheet may have orphaned mid-transaction, which is the ordering the lock exists for.
-	if ( m_nDisplayMode == DISPLAY_DVDO || m_nDisplayMode == DISPLAY_MURIDEO )
+	if ( m_nDisplayMode == DISPLAY_DVDO || m_nDisplayMode == DISPLAY_MURIDEO || m_nDisplayMode == DISPLAY_SIXG )
 	{
 		CSingleLock lock ( &s_genSerialLock, TRUE );
+
+		// The SIX-G runs on the Seven-G's transport code and keeps its own settings under
+		// SixG* keys; selecting the model first makes the key reads below resolve to them.
+		if ( m_nDisplayMode != DISPLAY_DVDO )
+			CGDIGenerator_MuriSetModel( m_nDisplayMode == DISPLAY_SIXG ? 1 : 0 );
 
 		m_dvdoComPort      = GetConfig()->GetProfileString("GDIGenerator","DvdoComPort","");
 		m_dvdoColorSpace   = GetConfig()->GetProfileInt("GDIGenerator","DvdoColorSpace",0);
 		m_dvdoOutputFormat = GetConfig()->GetProfileInt("GDIGenerator","DvdoOutputFormat",0);
 		m_dvdoOutputRange  = GetConfig()->GetProfileInt("GDIGenerator","DvdoOutputRange",
 			GetConfig()->GetProfileInt("GDIGenerator","RGB_16_235",1) ? 1 : 0);
-		m_muriComPort      = GetConfig()->GetProfileString("GDIGenerator","MuriComPort","");
-		m_muriIp           = GetConfig()->GetProfileString("GDIGenerator","MuriIp","");
-		m_muriUseNetwork   = GetConfig()->GetProfileInt("GDIGenerator","MuriUseNetwork",1);
-		m_muriColorSpaceId = GetConfig()->GetProfileInt("GDIGenerator","MuriColorSpaceId",0);
+		m_muriComPort      = GetConfig()->GetProfileString("GDIGenerator",CGDIGenerator_MuriKey("MuriComPort"),"");
+		m_muriIp           = GetConfig()->GetProfileString("GDIGenerator",CGDIGenerator_MuriKey("MuriIp"),"");
+		// The SIX-G has no network interface.
+		m_muriUseNetwork   = ( m_nDisplayMode == DISPLAY_SIXG ) ? 0 : GetConfig()->GetProfileInt("GDIGenerator","MuriUseNetwork",1);
+		m_muriColorSpaceId = GetConfig()->GetProfileInt("GDIGenerator",CGDIGenerator_MuriKey("MuriColorSpaceId"),0);
 		m_muriTcpPort      = GetConfig()->GetProfileInt("GDIGenerator","MuriTcpPort",23);
 
 		if ( m_nDisplayMode == DISPLAY_DVDO )
@@ -729,7 +740,7 @@ BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 			bOk = bOk && opened;	// combine with the base CGenerator::Init result, don't mask its failure
 		}
 
-		if ( m_nDisplayMode == DISPLAY_MURIDEO )
+		if ( m_nDisplayMode == DISPLAY_MURIDEO || m_nDisplayMode == DISPLAY_SIXG )
 		{
 			// Same default as the config read above (23 = the device's telnet / raw-TCP port);
 			// the guard now only catches a hand-edited 0 in the INI.
@@ -738,7 +749,8 @@ BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 			if ( ! connected )
 			{
 				if ( ! m_initShowedError )
-					GetColorApp()->InMeasureMessageBox(LS(IDS_GEN_MURI_INIT_FAIL), "Murideo Seven-G", MB_ICONERROR);
+					GetColorApp()->InMeasureMessageBox(LS(m_nDisplayMode == DISPLAY_SIXG ? IDS_GEN_SIXG_INIT_FAIL : IDS_GEN_MURI_INIT_FAIL),
+						CGDIGenerator_MuriModelName(), MB_ICONERROR);
 				m_initShowedError = TRUE;
 			}
 			bOk = bOk && connected;	// combine with the base CGenerator::Init result, don't mask its failure
@@ -1760,6 +1772,7 @@ namespace {
 	CString		s_muriIp;
 	int			s_muriTcpPort = 23;				// raw-TCP API port (config MuriTcpPort; device default = 23 / telnet)
 	CString		s_muriDiag;
+	int			s_muriModel   = 0;				// 0 = Seven-G, 1 = SIX-G (serial only, 8-bit 0x006C patches, acknowledged commands)
 	const DWORD	MURI_BAUD = 115200;				// 115200 8N1, no flow control - per the official UART document
 
 	// ---- HTTP transport ----
@@ -1982,6 +1995,17 @@ namespace {
 
 	void MuriClose() { CSingleLock lock ( &s_genSerialLock, TRUE ); if (s_muriOpen) { FlushFileBuffers(s_muriPort.hComm); Sleep(40); s_muriPort.ClosePort(); s_muriOpen = false; s_muriOpenPort.Empty(); } }
 
+	// SIX-G traffic is recorded in the device transcript: the field-test build's account of
+	// what was sent and answered on a protocol not yet confirmed on hardware.
+	void MuriTrace(const char* dir, const std::string& bytes)
+	{
+		if (s_muriModel == 1) DeviceTranscriptBytes("SIX-G", dir, bytes);
+	}
+	void MuriTraceNote(const CString& text)
+	{
+		if (s_muriModel == 1) DeviceTranscriptNote("SIX-G", (LPCSTR)text);
+	}
+
 	// ---- binary UART protocol (official SEVEN-G UART API) --------------------
 	// Frame:  AA 00 00 <LEN> 00 00 00 <KWlo> <KWhi> <data...> <CKSUM>
 	//   LEN   = 5 + data length (3 reserved bytes + 2 keyword bytes + data)
@@ -2007,6 +2031,7 @@ namespace {
 	bool MuriSerialWriteRaw(const std::string& bytes)
 	{
 		if (!s_muriOpen) return false;
+		MuriTrace("TX", bytes);
 		for (size_t i = 0; i < bytes.size(); ++i)
 			if (!s_muriPort.WriteByte((BYTE)bytes[i]))
 			{
@@ -2036,6 +2061,7 @@ namespace {
 		replyOut.clear();
 		if (!s_muriOpen) return false;
 		PurgeComm(s_muriPort.hComm, PURGE_RXCLEAR);
+		MuriTrace("TX", sendBytes);
 		for (size_t i = 0; i < sendBytes.size(); ++i)
 			if (!s_muriPort.WriteByte((BYTE)sendBytes[i]))
 				{ MuriClose(); return false; }	// see MuriSerialWriteRaw
@@ -2049,6 +2075,7 @@ namespace {
 			replyOut.push_back((char)b);
 		if (!s_muriPort.SetCommunicationTimeouts(20, 0, 80, 0, 300))	// restore send-oriented timeouts
 		{ s_muriOpen = false; return false; }
+		MuriTrace("RX", replyOut);
 		return !replyOut.empty();
 	}
 
@@ -2415,11 +2442,108 @@ namespace {
 		return MuriSendFrame(0x008C, d);
 	}
 
+	// SIX-G (Murideo SG01H-40G-S04 UART CMD V0.33). Every settings command (keyword < 0x8000)
+	// is acknowledged with  AB 00 00 08 00 00 00 FF FF <kwlo> <kwhi> <status> <cksum>,  status
+	// 0 = executed, 1 = checksum error, 2 = invalid command, 3 = failed to execute, 4 = invalid
+	// in the current working mode (Table-3). A refusal fails the send. A missing acknowledgment
+	// is recorded but not treated as a failure: nothing yet shows that every firmware answers,
+	// and refusing every patch on that guess would make the generator unusable where the rest
+	// of the protocol is right.
+	bool SixGSendAcked(int keyword, const std::vector<BYTE>& data)
+	{
+		std::string reply;
+		MuriSerialXfer(MuriBuildFrame(keyword, data), reply, 13);
+		if (!s_muriOpen) return false;		// the write failed and MuriSerialXfer released the port
+		const BYTE lo = (BYTE)(keyword & 0xFF), hi = (BYTE)((keyword >> 8) & 0xFF);
+		int status = -1;
+		for (size_t k = 0; k + 12 <= reply.size(); ++k)
+			if ((BYTE)reply[k] == 0xAB && (BYTE)reply[k + 7] == 0xFF && (BYTE)reply[k + 8] == 0xFF &&
+				(BYTE)reply[k + 9] == lo && (BYTE)reply[k + 10] == hi)
+			{ status = (BYTE)reply[k + 11]; break; }
+		CString note;
+		if (status < 0) note.Format(_T("0x%04X: no acknowledgment (%d bytes back)"), keyword, (int)reply.size());
+		else note.Format(_T("0x%04X: acknowledged, status %d"), keyword, status);
+		MuriTraceNote(note);
+		if (status > 0)
+		{
+			s_muriDiag.Format(LS(IDS_GEN_SIXG_REJECTED), keyword, status);
+			return false;
+		}
+		// The same render pacing the Seven-G's write path gives every command.
+		static DWORD lingerMs = (DWORD)GetConfig()->GetProfileInt("Debug", "MuriSendLingerMs", 300);
+		Sleep(lingerMs);
+		return true;
+	}
+
+	// 0x006C RGB triplet (Table-29): R G B, background R G B, window size 0-100 %, move
+	// (0 = static). 8-bit input only; the device expands it to its configured output depth.
+	bool SixGCmdRgbTriplet(int r, int g, int b, int bgR, int bgG, int bgB, int size)
+	{
+		std::vector<BYTE> d;
+		const int v[7] = { r, g, b, bgR, bgG, bgB, size };
+		for (int i = 0; i < 7; ++i) d.push_back((BYTE)max(0, min(255, v[i])));
+		d.push_back(0);
+		if (!SixGSendAcked(0x006C, d)) return false;
+		// Field-test evidence: read the triplet back (0x806C) and record whether the device
+		// holds what was sent. Never fails the send; the raw reply is in the transcript too.
+		if (GetConfig()->GetProfileInt("Debug", "SixGVerifyPatch", 1))
+		{
+			std::string reply;
+			MuriSerialXfer(MuriBuildFrame(0x806C, std::vector<BYTE>()), reply, 32);
+			CString note = _T("0x806C read-back: no frame echoing 0x806C");
+			for (size_t k = 0; k + 9 + d.size() <= reply.size(); ++k)
+				if ((BYTE)reply[k] == 0xAB && (BYTE)reply[k + 7] == 0x6C && (BYTE)reply[k + 8] == 0x80)
+				{
+					bool same = std::equal(d.begin(), d.end(), (const BYTE*)reply.data() + k + 9);
+					note = same ? _T("0x806C read-back matches what was sent")
+								: _T("0x806C read-back DIFFERS from what was sent");
+					break;
+				}
+			MuriTraceNote(note);
+		}
+		return true;
+	}
+
+	// The SIX-G's eight stored HDR slots. Each holds a CTA-861 Dynamic Range and Mastering
+	// InfoFrame (Table-33: slot index, then the packet - type 0x87, version, length, checksum,
+	// Data Byte 1 = EOTF). The EOTF is what makes a slot HDR10 or HLG: CTA-861-G codes it
+	// 0 = SDR gamma, 1 = HDR gamma, 2 = SMPTE ST 2084 (PQ), 3 = HLG. 0x00A2/0x80A2 number the
+	// slots from 0; 0x006F selects the same slots as 1-8.
+	CString SixGEotfName(int eotf)
+	{
+		switch (eotf)
+		{
+		case 0: return _T("SDR gamma");
+		case 1: return _T("HDR gamma");
+		case 2: return _T("HDR10 (PQ)");
+		case 3: return _T("HLG");
+		case -1: return _T("no InfoFrame");
+		}
+		CString s; s.Format(_T("EOTF %d"), eotf); return s;
+	}
+
+	// EOTF of one slot; -1 when the slot answered without an InfoFrame, -2 when nothing answered.
+	int SixGReadSlotEotf(int slot)
+	{
+		std::string reply;
+		MuriSerialXfer(MuriBuildFrame(0x80A2, std::vector<BYTE>(1, (BYTE)slot)), reply, 48);
+		for (size_t k = 0; k + 15 <= reply.size(); ++k)
+			if ((BYTE)reply[k] == 0xAB && (BYTE)reply[k + 7] == 0xA2 && (BYTE)reply[k + 8] == 0x80)
+			{
+				int eotf = ((BYTE)reply[k + 10] == 0x87) ? (BYTE)reply[k + 14] : -1;
+				CString note; note.Format(_T("HDR slot %d: %s"), slot + 1, (LPCTSTR)SixGEotfName(eotf));
+				MuriTraceNote(note);
+				return eotf;
+			}
+		return reply.empty() ? -2 : -1;
+	}
+
 	// ---- transport-routed commands ----
 	// Network path uses the proven HTTP CGI; serial uses the binary UART frame.
 	// The 'cat' value is the command keyword (97=0x61 timing, 99=0x63 colourspace, ...).
 	bool MuriCmdSingle(int cat, int id)
 	{
+		if (s_muriModel == 1) return SixGSendAcked(cat, std::vector<BYTE>(1, (BYTE)id));
 		if (s_muriUseNet) { char b[64]; sprintf(b, "HEX%02XNUM%d", cat, id); return MuriHttpGet("BtnSendCmd.CGI", b); }
 		return MuriSerialWriteRaw(MuriBuildFrame(cat, std::vector<BYTE>(1, (BYTE)id)));
 	}
@@ -2427,6 +2551,8 @@ namespace {
 	// (low byte), b the HTTP BER (high byte). Both encodings resolve to the same id.
 	bool MuriCmdDouble(int cat, int a, int b2)
 	{
+		// The SIX-G's 0x0062 takes the pattern index as ONE byte and has no banks (Table-5).
+		if (s_muriModel == 1) return SixGSendAcked(cat, std::vector<BYTE>(1, (BYTE)a));
 		if (s_muriUseNet) { char b[64]; sprintf(b, "HEX%02XNUM%dBER%d", cat, a, b2); return MuriHttpGet("AudSendCmd.CGI", b); }
 		// Serial carries the pattern as one little-endian 2-byte id = num + bank*256,
 		// matching the NUM/BER split the HTTP form sends. Banks 0, 1 and 2 are all in
@@ -2447,6 +2573,7 @@ namespace {
 	bool MuriConnect(bool useNet, const CString& ip, const CString& com, bool establish)
 	{
 		CSingleLock lock ( &s_genSerialLock, TRUE );	// guards the s_muri* transport statics too
+		if (s_muriModel == 1) useNet = false;		// the SIX-G is serial only (a USB virtual COM port)
 		s_muriUseNet = useNet;
 		if (useNet)
 		{
@@ -2494,6 +2621,19 @@ namespace {
 		bool got = MuriSerialXfer(MuriBuildFrame(0x8061, std::vector<BYTE>()), reply, 32);
 		bool isMuri = false;
 		for (size_t k = 0; k < reply.size(); ++k) if ((BYTE)reply[k] == 0xAB) { isMuri = true; break; }
+		if (isMuri && s_muriModel == 1)
+		{
+			// The firmware revision is the first thing a field report needs. 0xF858 with module
+			// 0x01 (main MCU) answers  AB .. 58 F8 01 <three version bytes>  per the document's
+			// firmware-read example.
+			std::string fw;
+			MuriSerialXfer(MuriBuildFrame(0xF858, std::vector<BYTE>(1, (BYTE)0x01)), fw, 32);
+			CString note = _T("firmware (main MCU): no reply");
+			for (size_t k = 0; k + 13 <= fw.size(); ++k)
+				if ((BYTE)fw[k] == 0xAB && (BYTE)fw[k + 7] == 0x58 && (BYTE)fw[k + 8] == 0xF8)
+				{ note.Format(_T("firmware (main MCU): %d.%d.%d"), (BYTE)fw[k + 10], (BYTE)fw[k + 11], (BYTE)fw[k + 12]); break; }
+			MuriTraceNote(note);
+		}
 		if (isMuri)      msgOut.Format(LS(IDS_GEN_MURI_CONNECTED_SERIAL), (LPCTSTR)comPort, (int)reply.size());
 		else if (got)    msgOut.Format(LS(IDS_GEN_MURI_WRONG_DEVICE), (LPCTSTR)comPort, (int)reply.size());
 		else             msgOut.Format(LS(IDS_GEN_MURI_NO_RESPOND), (LPCTSTR)comPort);
@@ -2591,31 +2731,48 @@ template<class T> static int MuriItemsInGroup(const T* t, int n, int gi, int idx
 	return c;
 }
 
+// SIX-G tables (Murideo SG01H-40G-S04 UART CMD V0.33). Same row types as the Seven-G's,
+// so every accessor below serves whichever model is selected.
+static const MuriItem kSixGTimings[] =
+{
+#include "SixGTimings.inc"
+};
+static const int kSixGTimingN = sizeof(kSixGTimings) / sizeof(kSixGTimings[0]);
+static const MuriPat kSixGPatterns[] =
+{
+#include "SixGPatterns.inc"
+};
+static const int kSixGPatternN = sizeof(kSixGPatterns) / sizeof(kSixGPatterns[0]);
+#define MURI_TIMINGS  (s_muriModel == 1 ? kSixGTimings  : kMuriTimings)
+#define MURI_TIMING_N (s_muriModel == 1 ? kSixGTimingN  : kMuriTimingN)
+#define MURI_PATS     (s_muriModel == 1 ? kSixGPatterns : kMuriPatterns)
+#define MURI_PAT_N    (s_muriModel == 1 ? kSixGPatternN : kMuriPatternN)
+
 // --- Externs for the prop page ------------------------------------------------
-int         CGDIGenerator_MuriTimingGroups()          { const char* g[16]; return MuriGroups(kMuriTimings, kMuriTimingN, g, 16); }
-const char* CGDIGenerator_MuriTimingGroupName(int gi) { const char* g[16]; int n = MuriGroups(kMuriTimings, kMuriTimingN, g, 16); return (gi>=0&&gi<n)?g[gi]:""; }
-int         CGDIGenerator_MuriTimingCount(int gi)     { int idx[80]; return MuriItemsInGroup(kMuriTimings, kMuriTimingN, gi, idx, 80); }
-const char* CGDIGenerator_MuriTimingName(int gi,int i){ int idx[80]; int n=MuriItemsInGroup(kMuriTimings,kMuriTimingN,gi,idx,80); return (i>=0&&i<n)?kMuriTimings[idx[i]].name:""; }
-int         CGDIGenerator_MuriTimingId(int gi,int i)  { int idx[80]; int n=MuriItemsInGroup(kMuriTimings,kMuriTimingN,gi,idx,80); return (i>=0&&i<n)?kMuriTimings[idx[i]].id:-1; }
+int         CGDIGenerator_MuriTimingGroups()          { const char* g[16]; return MuriGroups(MURI_TIMINGS, MURI_TIMING_N, g, 16); }
+const char* CGDIGenerator_MuriTimingGroupName(int gi) { const char* g[16]; int n = MuriGroups(MURI_TIMINGS, MURI_TIMING_N, g, 16); return (gi>=0&&gi<n)?g[gi]:""; }
+int         CGDIGenerator_MuriTimingCount(int gi)     { int idx[80]; return MuriItemsInGroup(MURI_TIMINGS, MURI_TIMING_N, gi, idx, 80); }
+const char* CGDIGenerator_MuriTimingName(int gi,int i){ int idx[80]; int n=MuriItemsInGroup(MURI_TIMINGS,MURI_TIMING_N,gi,idx,80); return (i>=0&&i<n)?MURI_TIMINGS[idx[i]].name:""; }
+int         CGDIGenerator_MuriTimingId(int gi,int i)  { int idx[80]; int n=MuriItemsInGroup(MURI_TIMINGS,MURI_TIMING_N,gi,idx,80); return (i>=0&&i<n)?MURI_TIMINGS[idx[i]].id:-1; }
 bool        CGDIGenerator_MuriFindTiming(int id,int& gi,int& ii)
 {
-	const char* g[16]; int ng=MuriGroups(kMuriTimings,kMuriTimingN,g,16);
-	for (int a=0;a<ng;++a){int idx[80];int n=MuriItemsInGroup(kMuriTimings,kMuriTimingN,a,idx,80);for(int b=0;b<n;++b)if(kMuriTimings[idx[b]].id==id){gi=a;ii=b;return true;}}
+	const char* g[16]; int ng=MuriGroups(MURI_TIMINGS,MURI_TIMING_N,g,16);
+	for (int a=0;a<ng;++a){int idx[80];int n=MuriItemsInGroup(MURI_TIMINGS,MURI_TIMING_N,a,idx,80);for(int b=0;b<n;++b)if(MURI_TIMINGS[idx[b]].id==id){gi=a;ii=b;return true;}}
 	return false;
 }
 
-int         CGDIGenerator_MuriPatGroups()          { const char* g[24]; return MuriGroups(kMuriPatterns, kMuriPatternN, g, 24); }
-const char* CGDIGenerator_MuriPatGroupName(int gi) { const char* g[24]; int n = MuriGroups(kMuriPatterns, kMuriPatternN, g, 24); return (gi>=0&&gi<n)?g[gi]:""; }
-int         CGDIGenerator_MuriPatCount(int gi)     { int idx[256]; return MuriItemsInGroup(kMuriPatterns, kMuriPatternN, gi, idx, 256); }
-const char* CGDIGenerator_MuriPatName(int gi,int i){ int idx[256]; int n=MuriItemsInGroup(kMuriPatterns,kMuriPatternN,gi,idx,256); return (i>=0&&i<n)?kMuriPatterns[idx[i]].name:""; }
-int         CGDIGenerator_MuriPatId(int gi,int i)  { int idx[256]; int n=MuriItemsInGroup(kMuriPatterns,kMuriPatternN,gi,idx,256); return (i>=0&&i<n)?kMuriPatterns[idx[i]].id:-1; }
-int         CGDIGenerator_MuriPatBer(int gi,int i) { int idx[256]; int n=MuriItemsInGroup(kMuriPatterns,kMuriPatternN,gi,idx,256); return (i>=0&&i<n)?kMuriPatterns[idx[i]].ber:0; }
+int         CGDIGenerator_MuriPatGroups()          { const char* g[24]; return MuriGroups(MURI_PATS, MURI_PAT_N, g, 24); }
+const char* CGDIGenerator_MuriPatGroupName(int gi) { const char* g[24]; int n = MuriGroups(MURI_PATS, MURI_PAT_N, g, 24); return (gi>=0&&gi<n)?g[gi]:""; }
+int         CGDIGenerator_MuriPatCount(int gi)     { int idx[256]; return MuriItemsInGroup(MURI_PATS, MURI_PAT_N, gi, idx, 256); }
+const char* CGDIGenerator_MuriPatName(int gi,int i){ int idx[256]; int n=MuriItemsInGroup(MURI_PATS,MURI_PAT_N,gi,idx,256); return (i>=0&&i<n)?MURI_PATS[idx[i]].name:""; }
+int         CGDIGenerator_MuriPatId(int gi,int i)  { int idx[256]; int n=MuriItemsInGroup(MURI_PATS,MURI_PAT_N,gi,idx,256); return (i>=0&&i<n)?MURI_PATS[idx[i]].id:-1; }
+int         CGDIGenerator_MuriPatBer(int gi,int i) { int idx[256]; int n=MuriItemsInGroup(MURI_PATS,MURI_PAT_N,gi,idx,256); return (i>=0&&i<n)?MURI_PATS[idx[i]].ber:0; }
 bool        CGDIGenerator_MuriFindPat(int id,int ber,int& gi,int& ii)
 {
 	// Match id AND bank: 111 of the 459 ids collide across bank 0 / bank 1, so id alone would
 	// resolve to whichever bank sorts first and restore the wrong group/pattern.
-	const char* g[24]; int ng=MuriGroups(kMuriPatterns,kMuriPatternN,g,24);
-	for (int a=0;a<ng;++a){int idx[256];int n=MuriItemsInGroup(kMuriPatterns,kMuriPatternN,a,idx,256);for(int b=0;b<n;++b)if(kMuriPatterns[idx[b]].id==id&&kMuriPatterns[idx[b]].ber==ber){gi=a;ii=b;return true;}}
+	const char* g[24]; int ng=MuriGroups(MURI_PATS,MURI_PAT_N,g,24);
+	for (int a=0;a<ng;++a){int idx[256];int n=MuriItemsInGroup(MURI_PATS,MURI_PAT_N,a,idx,256);for(int b=0;b<n;++b)if(MURI_PATS[idx[b]].id==id&&MURI_PATS[idx[b]].ber==ber){gi=a;ii=b;return true;}}
 	return false;
 }
 
@@ -2629,7 +2786,7 @@ int         CGDIGenerator_MuriCsIndexForId(int id) { for(int i=0;i<kMuriCsN;++i)
 bool CGDIGenerator_MuriTestConnection(bool useNet, const CString& ip, const CString& comPort, CString& msgOut)
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
-	if (useNet)
+	if (useNet && s_muriModel == 0)
 	{
 		if (s_muriOpen) MuriClose();		// switching transports releases the COM handle
 		s_muriUseNet = true; s_muriIp = ip;	// Detect/Test adopts the address it is testing
@@ -2665,6 +2822,24 @@ bool CGDIGenerator_MuriTestConnection(bool useNet, const CString& ip, const CStr
 CString CGDIGenerator_MuriActivePort() { CSingleLock lock ( &s_genSerialLock, TRUE ); return MuriActivePort(); }
 CString CGDIGenerator_MuriActiveIp()   { CSingleLock lock ( &s_genSerialLock, TRUE ); return MuriActiveIp(); }
 
+// Model selection for the shared Murideo code: 0 = Seven-G, 1 = SIX-G. Changing model
+// releases the serial port, which belongs to the other device.
+int  CGDIGenerator_MuriModel() { return s_muriModel; }
+void CGDIGenerator_MuriSetModel(int model)
+{
+	CSingleLock lock ( &s_genSerialLock, TRUE );
+	model = (model == 1) ? 1 : 0;
+	if (model != s_muriModel) { MuriDisconnect(); s_muriModel = model; }
+}
+const char* CGDIGenerator_MuriModelName() { return (s_muriModel == 1) ? "Murideo SIX-G" : "Murideo Seven-G"; }
+// The config key for the selected model: the Seven-G's Muri* keys, or the same names with
+// a SixG prefix, so the two devices never share a port or a setting.
+CString CGDIGenerator_MuriKey(LPCSTR muriKey)
+{
+	if (s_muriModel == 1 && strncmp(muriKey, "Muri", 4) == 0) return CString("SixG") + (muriKey + 4);
+	return CString(muriKey);
+}
+
 bool CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString& comPort,
 	int timingId, int csId, int bt2020, int hdrMode, int bitDepth, CString& msgOut, DWORD* appliedOut)
 {
@@ -2676,7 +2851,7 @@ bool CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString
 	// port says nothing about what is on the other end. Without this, an unreachable
 	// address costs five timeouts, and the wrong COM port reports "Applied" having sent
 	// the settings into a void. Apply now fails the same way Detect does.
-	if (useNet)
+	if (s_muriUseNet)		// as MuriConnect resolved it - the SIX-G is always serial
 	{
 		DWORD e = 0;
 		if (!MuriHttpReachable(e))
@@ -2709,7 +2884,7 @@ bool CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString
 		if (!MuriCmdSingle(cmds[i].cat, cmds[i].val)) { msgOut = s_muriDiag; return false; }
 		if (appliedOut) *appliedOut |= (1u << i);	// the device took this one; it is now state
 	}
-	msgOut.Format(LS(IDS_GEN_MURI_APPLIED), useNet ? _T("HTTP") : _T("serial"), (LPCTSTR)s_muriDiag);
+	msgOut.Format(LS(IDS_GEN_MURI_APPLIED), s_muriUseNet ? _T("HTTP") : _T("serial"), (LPCTSTR)s_muriDiag);
 	return true;
 }
 
@@ -2732,7 +2907,7 @@ bool CGDIGenerator_MuriShowPattern(bool useNet, const CString& ip, const CString
 	if (!MuriConnect(useNet, ip, comPort)) { msgOut = s_muriDiag; return false; }
 	bool ok = MuriCmdDouble(98, patternId, patternBer);
 	msgOut.Format(LS(IDS_GEN_MURI_SENT_PATTERN),
-		patternId, patternBer, useNet ? _T("HTTP") : _T("serial"), (LPCTSTR)s_muriDiag);
+		patternId, patternBer, s_muriUseNet ? _T("HTTP") : _T("serial"), (LPCTSTR)s_muriDiag);
 	return ok;
 }
 
@@ -2748,8 +2923,8 @@ bool CGDIGenerator_MuriQueryReadout(const CString& ip, CString& readoutOut)
 // timing id -> resolution name (kMuriTimings command-id table); "id N" if unknown.
 static CString MuriTimingNameForId(int id)
 {
-	for (int i = 0; i < kMuriTimingN; ++i)
-		if (kMuriTimings[i].id == id) return CString(kMuriTimings[i].name);
+	for (int i = 0; i < MURI_TIMING_N; ++i)
+		if (MURI_TIMINGS[i].id == id) return CString(MURI_TIMINGS[i].name);
 	CString s; s.Format(_T("id %d"), id); return s;
 }
 
@@ -2783,12 +2958,24 @@ static bool MuriSerialStatusReadout(CString& out)
 
 	CString res   = (timing >= 0) ? MuriTimingNameForId(timing) : CString(_T("?"));
 	CString dyn;
-	if      (hdr == 0) dyn = _T("SDR");
+	if (s_muriModel == 1)		// SIX-G 0x6F: 0 = off, 1-8 = HDR with stored DRM InfoFrame 1-8 (Table-32)
+	{
+		if (hdr == 0) dyn = _T("SDR");
+		else if (hdr >= 1 && hdr <= 8)
+		{
+			int eotf = SixGReadSlotEotf(hdr - 1);		// the slot's EOTF says HDR10 or HLG
+			if (eotf == 2 || eotf == 3) dyn.Format(_T("%s (DRM %d)"), eotf == 3 ? _T("HLG") : _T("HDR10"), hdr);
+			else dyn.Format(_T("HDR (DRM %d)"), hdr);
+		}
+		else dyn = _T("?");
+	}
+	else if (hdr == 0) dyn = _T("SDR");
 	else if (hdr == 1) dyn = _T("HDR10");
 	else if (hdr == 2) dyn = _T("HLG");
 	else if (hdr >= 3 && hdr <= 10) dyn.Format(_T("Custom %d"), hdr - 2);
 	else dyn = _T("?");
-	CString dep   = (depth == 0) ? _T("8Bit") : (depth == 1) ? _T("10Bit") : (depth == 2) ? _T("12Bit") : _T("?");
+	CString dep   = (depth == 0) ? _T("8Bit") : (depth == 1) ? _T("10Bit") : (depth == 2) ? _T("12Bit")
+				  : (depth == 3 && s_muriModel == 1) ? _T("16Bit") : _T("?");	// SIX-G Table-8: 24/30/36/48-bit
 	CString gamut = (bt2020 == 0) ? _T("BT.709") : (bt2020 == 1) ? _T("BT.2020") : _T("?");
 	CString fmt   = (cs == 0 || cs == 1) ? _T("RGB") : (cs == 2) ? _T("YCbCr 4:4:4")
 	              : (cs == 3) ? _T("YCbCr 4:2:2") : (cs == 4) ? _T("YCbCr 4:2:0") : _T("?");
@@ -2810,6 +2997,27 @@ static bool MuriSerialStatusReadout(CString& out)
 
 // Serial status readout: open the port, query the read keywords, close (mirrors the
 // Detect lifecycle). Used when the panel is in serial (non-network) transport mode.
+// SIX-G: the EOTF held by each of the eight HDR slots (see SixGReadSlotEotf), for the
+// settings dialog's labels. Stops at the first silent slot rather than spend eight timeouts.
+bool CGDIGenerator_SixGHdrSlots(const CString& comPort, int eotfOut[8])
+{
+	CSingleLock lock ( &s_genSerialLock, TRUE );
+	for (int i = 0; i < 8; ++i) eotfOut[i] = -2;
+	if (s_muriModel != 1) return false;
+	bool wasOpen = s_muriOpen;	// only close what this read opened
+	if (!MuriConnect(false, CString(), comPort)) return false;
+	bool any = false;
+	for (int i = 0; i < 8; ++i)
+	{
+		eotfOut[i] = SixGReadSlotEotf(i);
+		if (eotfOut[i] == -2) break;
+		any = true;
+	}
+	if (!wasOpen)
+		MuriClose();
+	return any;
+}
+
 bool CGDIGenerator_MuriQueryReadoutSerial(const CString& comPort, CString& readoutOut)
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
@@ -2981,7 +3189,8 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 		G1 = min(255., max(0., (bgstim * 255 - clr[1] * rect / 100.) / (1 - rect / 100.)));
 		B1 = min(255., max(0., (bgstim * 255 - clr[2] * rect / 100.) / (1 - rect / 100.)));
 	}
-	int bits = GetConfig()->GetUse10bitLevels() ? 10 : 8;
+	// The SIX-G takes 8-bit triplets only (0x006C); its output depth is a device setting.
+	int bits = (s_muriModel == 1) ? 8 : (GetConfig()->GetUse10bitLevels() ? 10 : 8);
 	int r   = PiPercentToCode(clr[0], lim, bits);
 	int g   = PiPercentToCode(clr[1], lim, bits);
 	int b   = PiPercentToCode(clr[2], lim, bits);
@@ -3008,13 +3217,16 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 				connected = MuriConnect(m_muriUseNetwork != 0, m_muriIp, m_muriComPort);
 			}
 			if (!connected) continue;
-			sent = MuriCmdRgbTriplet(r, g, b, bgR, bgG, bgB, win, (bits == 10) ? 1 : 0, devCs);
+			if (s_muriModel == 1)
+				sent = SixGCmdRgbTriplet(r, g, b, bgR, bgG, bgB, win);
+			else
+				sent = MuriCmdRgbTriplet(r, g, b, bgR, bgG, bgB, win, (bits == 10) ? 1 : 0, devCs);
 		}
 		if (sent) break;
 		// Same message pair serves every wired generator; the caption names the device. The
 		// Seven-G reaches both arms of this depending on the transport it is configured for.
 		UINT nLostMsg = m_muriUseNetwork ? IDS_GEN_NETWORK_LINK_LOST : IDS_GEN_SERIAL_LINK_LOST;
-		if (GetColorApp()->InMeasureMessageBox(LS(nLostMsg), "Murideo Seven-G",
+		if (GetColorApp()->InMeasureMessageBox(LS(nLostMsg), CGDIGenerator_MuriModelName(),
 			MB_RETRYCANCEL | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND) != IDRETRY)
 			break;
 		// Retry is the user saying they have reconnected the device. MuriCmdRgbTriplet
@@ -3083,7 +3295,7 @@ BOOL CGDIGenerator::DisplayRGBColor( const ColorRGBDisplay& clr , MeasureType nP
 			DisplayRGBColorrPI (do_Intensity?p_clr:clr, GetConfig()->m_isSettling, nPatternInfo );
 		else if ( m_GDIGenePropertiesPage.m_nDisplayMode == DISPLAY_DVDO)
 			bDisplayOk = DisplayRGBColorDVDO (do_Intensity?p_clr:clr, GetConfig()->m_isSettling, nPatternInfo );
-		else if ( m_GDIGenePropertiesPage.m_nDisplayMode == DISPLAY_MURIDEO)
+		else if ( m_GDIGenePropertiesPage.m_nDisplayMode == DISPLAY_MURIDEO || m_GDIGenePropertiesPage.m_nDisplayMode == DISPLAY_SIXG )
 			bDisplayOk = DisplayRGBColorMurideo (do_Intensity?p_clr:clr, GetConfig()->m_isSettling, nPatternInfo );
 		else
 			m_displayWindow.DisplayRGBColor(do_Intensity?p_clr:clr, nPatternInfo);
@@ -3095,15 +3307,15 @@ BOOL CGDIGenerator::DisplayRGBColor( const ColorRGBDisplay& clr , MeasureType nP
 
 BOOL CGDIGenerator::CanDisplayAnsiBWRects()
 {
-	return ((m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_madVR) && (m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_DVDO) && (m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_MURIDEO));
+	return ((m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_madVR) && (m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_DVDO) && (m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_MURIDEO) && (m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_SIXG));
 }
 
 BOOL CGDIGenerator::CanDisplayAnimatedPatterns(BOOL isSpecialty)
 {
-	if (isSpecialty && m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_madVR && m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_DVDO && m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_MURIDEO)
+	if (isSpecialty && m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_madVR && m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_DVDO && m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_MURIDEO && m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_SIXG)
 		return TRUE;
 
-	return ((m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_madVR) && (m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_ccast) && (m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_rPI) && (m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_DVDO) && (m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_MURIDEO) ? TRUE:FALSE);
+	return ((m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_madVR) && (m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_ccast) && (m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_rPI) && (m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_DVDO) && (m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_MURIDEO) && (m_GDIGenePropertiesPage.m_nDisplayMode != DISPLAY_SIXG) ? TRUE:FALSE);
 }
 
 BOOL CGDIGenerator::DisplayAnsiBWRects(BOOL bInvert)

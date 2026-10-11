@@ -2087,6 +2087,10 @@
 #define IDS_GEN_DVDO_NO_RESPOND           59719
 #define IDS_GEN_DVDO_NO_STATUS            59720
 #define IDS_GEN_MURI_BAD_IP             59721
+#define IDS_GEN_SIXG_SETTINGS_TITLE       59970
+#define IDS_GEN_SIXG_EDID_TITLE           59971
+#define IDS_GEN_SIXG_INIT_FAIL            59972
+#define IDS_GEN_SIXG_REJECTED             59973
 #define IDS_CSV_FILE_NOT_FOUND          59630
 #define IDS_CSV_RANGE_EXTENDED_WARN     59631
 #define IDC_PROFILE_PANE                1558

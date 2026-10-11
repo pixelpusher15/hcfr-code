@@ -107,6 +107,7 @@ public:
 	CEdit		m_muriReadout;
 	CButton		m_muriShowBtn, m_muriRefreshBtn, m_muriSettingsBtn, m_muriEdidBtn;
 	CStatic		m_muriStatus;
+	int			m_muriPickerModel;	// which Murideo model's catalog the pattern picker holds (-1 = not built)
 	BOOL m_pgenQuerying;
 	BOOL m_dvdoQuerying;
 	BOOL m_muriQuerying;

@@ -167,6 +167,11 @@ void ArgyllExcludeActiveGeneratorComPorts()
         CString muriCom = GetConfig()->GetProfileString("GDIGenerator", "MuriComPort", "");
         if (!muriCom.IsEmpty()) genPorts.push_back((LPCSTR)muriCom);
     }
+    else if (genMode == DISPLAY_SIXG)		// serial only, under its own key
+    {
+        CString sixCom = GetConfig()->GetProfileString("GDIGenerator", "SixGComPort", "");
+        if (!sixCom.IsEmpty()) genPorts.push_back((LPCSTR)sixCom);
+    }
     // Plus anything actually open right now. The config gate above reflects the mode the
     // user has selected; it does not know about a port a Show or Apply left open under a
     // mode they have since changed away from.
