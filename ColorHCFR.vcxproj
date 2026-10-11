@@ -497,6 +497,8 @@
       <AdditionalIncludeDirectories Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
+    <ClCompile Include="Tools\DeviceTranscript.cpp" />
+    <ClCompile Include="Tools\UsbDeviceInfo.cpp" />
     <ClCompile Include="Tools\Subclass.cpp">
       <AdditionalIncludeDirectories Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -952,6 +954,8 @@
     <ClInclude Include="Tools\fxcolor.h" />
     <ClInclude Include="Tools\HyperLink.h" />
     <ClInclude Include="Tools\SerialCom.h" />
+    <ClInclude Include="Tools\DeviceTranscript.h" />
+    <ClInclude Include="Tools\UsbDeviceInfo.h" />
     <ClInclude Include="Tools\Subclass.h" />
     <ClInclude Include="HcfrUpdate.h" />
     <ClInclude Include="HcfrUpdateUI.h" />
