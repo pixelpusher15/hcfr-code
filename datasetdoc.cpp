@@ -54,6 +54,7 @@
 #include "Spyder3Sensor.h"
 #include "ArgyllSensor.h"
 #include "CRISensor.h"
+#include "AdmesySensor.h"
 #include "SpectralSampleDlg.h"
 
 #include "Matrix.h"
@@ -720,8 +721,11 @@ void CDataSetDoc::CreateSensor(int aID)
 				m_pSensor=new CSpyder3Sensor();
 				break;
 #endif
-		case 7:		// 7 must be matched here: default reads aID >= 7 as an Argyll meter pointer
+		case 7:		// 7 and 8 must be matched here: default reads aID >= 7 as an Argyll meter pointer
 				m_pSensor=new CCRISensor();
+				break;
+		case 8:
+				m_pSensor=new CAdmesySensor();
 				break;
 		default:
             if(aID >= 7 || aID < 0)
@@ -801,6 +805,8 @@ void CDataSetDoc::DuplicateSensor(CDataSetDoc* pDoc)
 								    m_pSensor=new CArgyllSensor();
 							    else if (type == typeid(CCRISensor).name())
 								    m_pSensor=new CCRISensor();
+							    else if (type == typeid(CAdmesySensor).name())
+								    m_pSensor=new CAdmesySensor();
 							    else
 							    {
 								    Msg.LoadString ( IDS_UNKNOWNSENSOR1 );

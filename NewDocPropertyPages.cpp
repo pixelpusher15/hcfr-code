@@ -151,6 +151,7 @@ void CSensorSelectionPropPage::DoDataExchange(CDataExchange* pDX)
         }
         AddSensor(_T("Simulated sensor"), 1);
         AddSensor(_T("Colorimetry Research CR-100/250/300"), 7);
+        AddSensor(_T("Admesy PCM2X / Prometheus"), 8);
 #ifdef USE_NON_FREE_CODE //all should run under ArgyllCMS license
         AddSensor(_T("Spyder II"), 2);
         AddSensor(_T("Eye One"), 4);
@@ -272,6 +273,9 @@ LPCSTR CSensorSelectionPropPage::GetThcFileSubDir ( int nSensorID )
 
 		case 7:
 			 return "Etalon_CRI";
+
+		case 8:
+			 return "Etalon_Admesy";
 
 		default:
             return "Etalon_Argyll";

@@ -773,6 +773,7 @@
       <PreprocessorDefinitions Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ClCompile Include="Sensors\CRISensor.cpp" />
+    <ClCompile Include="Sensors\AdmesySensor.cpp" />
     <ClCompile Include="Sensors\DTPsensorproppage.cpp">
       <AdditionalIncludeDirectories Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -1013,6 +1014,7 @@
     <ClInclude Include="Sensors\Argyllsensorproppage.h" />
     <ClInclude Include="Sensors\DTPSensor.h" />
     <ClInclude Include="Sensors\CRISensor.h" />
+    <ClInclude Include="Sensors\AdmesySensor.h" />
     <ClInclude Include="Sensors\DTPsensorproppage.h" />
     <ClInclude Include="Sensors\EyeOneSensor.h" />
     <ClInclude Include="Sensors\EyeOnesensorproppage.h" />
