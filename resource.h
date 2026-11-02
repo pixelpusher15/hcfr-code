@@ -2130,6 +2130,11 @@
 #define IDS_GEN_DVDO_NO_RESPOND           59719
 #define IDS_GEN_DVDO_NO_STATUS            59720
 #define IDS_GEN_MURI_BAD_IP             59721
+#define IDS_CRI_NOT_FOUND                 60070
+#define IDS_CRI_OPEN_FAIL                 60071
+#define IDS_CRI_NO_IDENTIFY               60072
+#define IDS_CRI_NO_MEASUREMENT            60073
+#define IDS_CRI_NOT_XYZ                   60074
 #define IDS_CSV_FILE_NOT_FOUND          59630
 #define IDS_CSV_RANGE_EXTENDED_WARN     59631
 #define IDS_PP_MEASURINGREFS            59634

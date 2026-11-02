@@ -28,6 +28,8 @@ static char THIS_FILE[]=__FILE__;
 
 namespace
 {
+	CString LS(UINT id) { CString s; s.LoadString(id); return s; }
+
 	const char* const kDevice = "CRI";
 	const char* const kTitle  = "Colorimetry Research";
 
@@ -152,9 +154,7 @@ BOOL CCRISensor::Init(BOOL bForSimultaneousMeasures)
 	                          : _T("using ") + m_portName + (hw.IsEmpty() ? CString(_T(" (INI [CRISensor] ComPort)")) : _T(" (") + hw + _T(")")));
 	if (m_portName.IsEmpty())
 	{
-		GetColorApp()->InMeasureMessageBox(_T("No Colorimetry Research meter was found (USB VID 0x2799).\n")
-			_T("Check that it is connected and that CRI's driver installed it as a COM port, or set ")
-			_T("[CRISensor] ComPort=COMx in ColorHCFR.ini."), kTitle, MB_ICONERROR | MB_OK);
+		GetColorApp()->InMeasureMessageBox(LS(IDS_CRI_NOT_FOUND), kTitle, MB_ICONERROR | MB_OK);
 		return FALSE;
 	}
 
@@ -162,9 +162,10 @@ BOOL CCRISensor::Init(BOOL bForSimultaneousMeasures)
 	if (!m_port.OpenPort(m_portName) || !m_port.ConfigurePort(115200, 8, FALSE, NOPARITY, ONESTOPBIT) ||
 		!m_port.SetCommunicationTimeouts(0, 0, 100, 0, 1000))
 	{
-		CString msg; msg.Format(_T("Could not open %s for the Colorimetry Research meter (Windows error %lu)."),
-			(LPCTSTR)m_portName, (unsigned long)GetLastError());
-		Note(msg);
+		DWORD e = GetLastError();
+		CString note; note.Format(_T("could not open %s (Windows error %lu)"), (LPCTSTR)m_portName, (unsigned long)e);
+		Note(note);
+		CString msg; msg.Format(LS(IDS_CRI_OPEN_FAIL), (LPCTSTR)m_portName, (unsigned long)e);
 		GetColorApp()->InMeasureMessageBox(msg, kTitle, MB_ICONERROR | MB_OK);
 		return FALSE;
 	}
@@ -178,8 +179,8 @@ BOOL CCRISensor::Init(BOOL bForSimultaneousMeasures)
 	if (!Command("RC Model", 3000, model, err))		// 4.3.2.2, firmware 1.04 and later
 	{
 		ClosePort();
-		GetColorApp()->InMeasureMessageBox(_T("The device on ") + m_portName + _T(" did not answer as a Colorimetry Research meter:\n") + err,
-			kTitle, MB_ICONERROR | MB_OK);
+		CString msg; msg.Format(LS(IDS_CRI_NO_IDENTIFY), (LPCTSTR)m_portName, (LPCTSTR)err);
+		GetColorApp()->InMeasureMessageBox(msg, kTitle, MB_ICONERROR | MB_OK);
 		return FALSE;
 	}
 	Note(_T("model ") + model);
@@ -209,16 +210,16 @@ CColor CCRISensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int /*
 	CString payload, err;
 	if (!Command("M", measureMs, payload, err) || !Command("RM XYZ", 5000, payload, err))
 	{
-		GetColorApp()->InMeasureMessageBox(_T("The Colorimetry Research meter did not return a measurement:\n") + err,
-			kTitle, MB_ICONERROR | MB_OK);
+		CString msg; msg.Format(LS(IDS_CRI_NO_MEASUREMENT), (LPCTSTR)err);
+		GetColorApp()->InMeasureMessageBox(msg, kTitle, MB_ICONERROR | MB_OK);
 		return noDataColor;
 	}
 	double X = 0., Y = 0., Z = 0.;
 	if (sscanf_s((LPCSTR)payload, "%lf,%lf,%lf", &X, &Y, &Z) != 3)
 	{
 		Note(_T("could not read XYZ from \"") + payload + _T("\""));
-		GetColorApp()->InMeasureMessageBox(_T("The Colorimetry Research meter answered with something that is not XYZ:\n") + payload,
-			kTitle, MB_ICONERROR | MB_OK);
+		CString msg; msg.Format(LS(IDS_CRI_NOT_XYZ), (LPCTSTR)payload);
+		GetColorApp()->InMeasureMessageBox(msg, kTitle, MB_ICONERROR | MB_OK);
 		return noDataColor;
 	}
 	CString s; s.Format(_T("XYZ %.6g %.6g %.6g"), X, Y, Z);
