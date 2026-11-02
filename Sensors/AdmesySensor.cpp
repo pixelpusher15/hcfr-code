@@ -131,7 +131,7 @@ namespace
 IMPLEMENT_SERIAL(CAdmesySensor, COneDeviceSensor, 1);
 
 CAdmesySensor::CAdmesySensor() : m_transport(kNone), m_visaRm(0), m_visaVi(0),
-	m_usbFile(INVALID_HANDLE_VALUE), m_usbIf(NULL), m_epIn(0), m_epOut(0), m_tag(0)
+	m_usbFile(INVALID_HANDLE_VALUE), m_usbIf(NULL), m_epIn(0), m_epOut(0), m_tag(0), m_inMaxPacket(64)
 {
 	SetName(_T("Admesy PCM2X / Prometheus"));
 	m_port.m_bQuiet = TRUE;
@@ -209,7 +209,7 @@ bool CAdmesySensor::OpenWinUsb()
 	{
 		WINUSB_PIPE_INFORMATION pi;
 		if (!WinUsb_QueryPipe(wi, 0, i, &pi) || pi.PipeType != UsbdPipeTypeBulk) continue;
-		if (USB_ENDPOINT_DIRECTION_IN(pi.PipeId)) { if (!m_epIn) m_epIn = pi.PipeId; }
+		if (USB_ENDPOINT_DIRECTION_IN(pi.PipeId)) { if (!m_epIn) { m_epIn = pi.PipeId; if (pi.MaximumPacketSize) m_inMaxPacket = pi.MaximumPacketSize; } }
 		else if (!m_epOut) m_epOut = pi.PipeId;
 	}
 	CString s;
@@ -224,6 +224,67 @@ bool CAdmesySensor::OpenWinUsb()
 	}
 	m_transport = kWinUsb;
 	return true;
+}
+
+// Read and log whatever is waiting on Bulk-IN until a short or empty packet ends it, or
+// nothing arrives for 200 ms. Used after an abort, so a reply that arrives late cannot be
+// read as the answer to the next request and leave every later reading one message behind.
+void CAdmesySensor::UsbTmcDrainBulkIn()
+{
+	WINUSB_INTERFACE_HANDLE wi = (WINUSB_INTERFACE_HANDLE)m_usbIf;
+	ULONG ms = 200;
+	WinUsb_SetPipePolicy(wi, m_epIn, PIPE_TRANSFER_TIMEOUT, sizeof(ms), &ms);
+	std::vector<BYTE> buf(12 + kMaxIn + 64);
+	std::string stale;
+	for (int i = 0; i < 64; ++i)
+	{
+		ULONG got = 0;
+		if (!WinUsb_ReadPipe(wi, m_epIn, &buf[0], (ULONG)buf.size(), &got, NULL)) break;
+		stale.append((const char*)&buf[0], got);
+		if (got == 0 || (got % m_inMaxPacket) != 0) break;		// short packet: transfer complete
+	}
+	if (!stale.empty())
+	{
+		DeviceTranscriptBytes(kDevice, "RX", stale);
+		Note(_T("USBTMC: discarded the Bulk-IN bytes above after the abort"));
+	}
+}
+
+// Abort a Bulk-IN transfer that timed out, per USB-IF USBTMC 1.0 section 4.2.1.4
+// (INITIATE_ABORT_BULK_IN) and 4.2.1.5 (CHECK_ABORT_BULK_IN_STATUS). Both are class
+// requests to the Bulk-IN endpoint (bmRequestType 0xA2). INITIATE carries the bTag of the
+// transfer and answers USBTMC_status + bTag; on STATUS_SUCCESS (0x01) the host reads Bulk-IN
+// until a short packet, then asks CHECK until it stops answering STATUS_PENDING (0x02),
+// reading Bulk-IN again whenever bmAbortBulkIn.D0 says data is still queued.
+// STATUS_TRANSFER_NOT_IN_PROGRESS (0x81) means the transfer had already ended: whatever it
+// sent is still drained. This changes no instrument setting.
+void CAdmesySensor::UsbTmcAbortBulkIn(unsigned char tag)
+{
+	WINUSB_INTERFACE_HANDLE wi = (WINUSB_INTERFACE_HANDLE)m_usbIf;
+	WinUsb_AbortPipe(wi, m_epIn);		// cancel the host side first
+	WINUSB_SETUP_PACKET sp;
+	sp.RequestType = 0xA2; sp.Request = 3 /*INITIATE_ABORT_BULK_IN*/; sp.Value = tag; sp.Index = m_epIn; sp.Length = 2;
+	BYTE r[8] = { 0 };
+	ULONG n = 0;
+	BOOL ok = WinUsb_ControlTransfer(wi, sp, r, 2, &n, NULL);
+	CString s;
+	s.Format(_T("USBTMC: INITIATE_ABORT_BULK_IN tag %u -> %s status 0x%02X"), (unsigned)tag, ok ? _T("ok") : _T("failed"), (unsigned)r[0]);
+	Note(s);
+	UsbTmcDrainBulkIn();
+	if (ok && n >= 1 && r[0] == 0x01)
+	{
+		for (int i = 0; i < 20; ++i)
+		{
+			sp.Request = 4 /*CHECK_ABORT_BULK_IN_STATUS*/; sp.Value = 0; sp.Length = 8;
+			memset(r, 0, sizeof(r)); n = 0;
+			if (!WinUsb_ControlTransfer(wi, sp, r, 8, &n, NULL) || n < 2) break;
+			if (r[0] != 0x02) break;			// no longer pending
+			if (r[1] & 0x01) UsbTmcDrainBulkIn();	// the device still holds data for the host
+			else Sleep(50);
+		}
+		s.Format(_T("USBTMC: CHECK_ABORT_BULK_IN_STATUS -> status 0x%02X"), (unsigned)r[0]);
+		Note(s);
+	}
 }
 
 bool CAdmesySensor::UsbTmcQuery(const std::string& tx, DWORD timeoutMs, std::string& rx, CString& error)
@@ -266,8 +327,7 @@ bool CAdmesySensor::UsbTmcQuery(const std::string& tx, DWORD timeoutMs, std::str
 		{
 			error.Format(_T("WinUSB read failed or timed out after %lu ms (Windows error %lu)"),
 				(unsigned long)timeoutMs, (unsigned long)GetLastError());
-			WinUsb_AbortPipe(wi, m_epIn);
-			WinUsb_ResetPipe(wi, m_epIn);
+			UsbTmcAbortBulkIn(m_tag);		// so a late reply cannot answer the next request
 			return false;
 		}
 		if (got < 12 || buf[0] != kDevDepMsgIn || buf[1] != m_tag || buf[2] != (BYTE)~m_tag)

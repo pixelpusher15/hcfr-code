@@ -65,6 +65,8 @@ private:
 	bool Query(const char* cmd, DWORD timeoutMs, CString& reply, CString& error);
 	bool OpenWinUsb();
 	bool UsbTmcQuery(const std::string& tx, DWORD timeoutMs, std::string& rx, CString& error);
+	void UsbTmcAbortBulkIn(unsigned char tag);
+	void UsbTmcDrainBulkIn();
 	void Close();
 
 	enum Transport { kNone, kSerial, kWinUsb, kVisa };
@@ -74,4 +76,5 @@ private:
 	HANDLE			m_usbFile;				// WinUSB: the device file and its interface handle
 	void*			m_usbIf;
 	unsigned char	m_epIn, m_epOut, m_tag;	// bulk pipes and the USBTMC bTag (1-255)
+	unsigned short	m_inMaxPacket;			// Bulk-IN wMaxPacketSize: a shorter packet ends a transfer
 };
