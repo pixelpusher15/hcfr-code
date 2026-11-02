@@ -201,8 +201,16 @@ BOOL CCRISensor::Release()
 
 CColor CCRISensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int /*displaymode*/)
 {
+	// A failed read reports itself through the measure validity and the error string, which
+	// the sweep turns into its Abort/Retry/Ignore box ("An error occurred:" + this text).
+	// A box from here as well would stack a second modal box on every failed patch.
+	SetMeasureValidity(TRUE);
+	SetErrorString(CString());
 	if (!m_open && !Init(FALSE))
+	{
+		SetMeasureValidity(FALSE);
 		return noDataColor;
+	}
 
 	// M returns only when the capture is finished, so its timeout must cover the longest
 	// exposure the meter may choose in the dark (manual section 2.2.2).
@@ -211,7 +219,8 @@ CColor CCRISensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int /*
 	if (!Command("M", measureMs, payload, err) || !Command("RM XYZ", 5000, payload, err))
 	{
 		CString msg; msg.Format(LS(IDS_CRI_NO_MEASUREMENT), (LPCTSTR)err);
-		GetColorApp()->InMeasureMessageBox(msg, kTitle, MB_ICONERROR | MB_OK);
+		SetMeasureValidity(FALSE);
+		SetErrorString(msg);
 		return noDataColor;
 	}
 	double X = 0., Y = 0., Z = 0.;
@@ -219,7 +228,8 @@ CColor CCRISensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int /*
 	{
 		Note(_T("could not read XYZ from \"") + payload + _T("\""));
 		CString msg; msg.Format(LS(IDS_CRI_NOT_XYZ), (LPCTSTR)payload);
-		GetColorApp()->InMeasureMessageBox(msg, kTitle, MB_ICONERROR | MB_OK);
+		SetMeasureValidity(FALSE);
+		SetErrorString(msg);
 		return noDataColor;
 	}
 	CString s; s.Format(_T("XYZ %.6g %.6g %.6g"), X, Y, Z);
