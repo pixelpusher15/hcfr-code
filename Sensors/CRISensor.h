@@ -38,21 +38,21 @@ public:
 	DECLARE_SERIAL(CCRISensor);
 
 	CCRISensor();
-	virtual ~CCRISensor();
+	virtual ~CCRISensor() override;
 
-	virtual void Copy(CSensor* p);
-	virtual void Serialize(CArchive& archive);
+	virtual void Copy(CSensor* p) override;
+	virtual void Serialize(CArchive& archive) override;
 
-	virtual BOOL Init(BOOL bForSimultaneousMeasures);
-	virtual BOOL Release();
+	virtual BOOL Init(BOOL bForSimultaneousMeasures) override;
+	virtual BOOL Release() override;
 	// The base's exact signature: CSensor::MeasureColor calls MeasureColorInternal(aRGBValue),
 	// which binds to the two-parameter virtual through its default argument. A one-parameter
 	// declaration only hid it, so the base's noDataColor came back for every reading.
 	// 'override' makes that mistake a compile error.
 	virtual CColor MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int displaymode = 0) override;
 
-	virtual LPCSTR GetStandardSubDir() { return "Etalon_CRI"; }
-	virtual bool isColorimeter() const { return m_instrumentType != 2; }	// 2 = spectroradiometer
+	virtual LPCSTR GetStandardSubDir() override { return "Etalon_CRI"; }
+	virtual bool isColorimeter() const override { return m_instrumentType != 2; }	// 2 = spectroradiometer
 
 private:
 	// Sends one command and waits up to timeoutMs for its OK:/ER: line. On OK, payload

@@ -387,6 +387,9 @@ void ArgyllExcludeActiveGeneratorComPorts()
     // A Colorimetry Research meter is a COM port HCFR's own driver speaks to (CRISensor):
     // Argyll's serial scan must not write its probe strings to it. Its port is the INI one,
     // or the one Windows gave its USB vendor id - the same lookup CCRISensor::Init makes.
+    // Gated like the generators above: only while it is the configured sensor (the new-
+    // document wizard's remembered choice), so a stale key cannot hide a real meter.
+    if (GetConfig()->GetProfileString("Defaults", "Sensor", "") == _T("Colorimetry Research CR-100/250/300"))
     {
         CString criCom = GetConfig()->GetProfileString("CRISensor", "ComPort", "");
         if (criCom.IsEmpty()) criCom = UsbFindComPort("VID_2799");
