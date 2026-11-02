@@ -4545,8 +4545,8 @@ static bool MuriSerialStatusReadout(CString& out)
 		else if (hdr >= 1 && hdr <= 8)
 		{
 			int eotf = SixGReadSlotEotf(hdr - 1);		// the slot's EOTF says HDR10 or HLG
-			if (eotf == 2 || eotf == 3) dyn.Format(_T("%s (DRM %d)"), eotf == 3 ? _T("HLG") : _T("HDR10"), hdr);
-			else dyn.Format(_T("HDR (DRM %d)"), hdr);
+			if (eotf == 2 || eotf == 3) dyn.Format(LS(IDS_GEN_SIXG_STATUS_HDR_NAMED), eotf == 3 ? _T("HLG") : _T("HDR10"), hdr);
+			else dyn.Format(LS(IDS_GEN_SIXG_HDR_SLOT), hdr);
 		}
 		else dyn = _T("?");
 	}

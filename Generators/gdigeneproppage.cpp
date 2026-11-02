@@ -1562,8 +1562,8 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	{
 		// SIX-G 0x6F: 0 = off, 1-8 = HDR with the stored DRM InfoFrame 1-8 (Table-32); it has
 		// no HLG value. The index is again the value sent.
-		m_hdrCombo.AddString(_T("SDR (HDR off)"));
-		for (int hc = 1; hc <= 8; ++hc) { CString s; s.Format(_T("HDR (DRM %d)"), hc); m_hdrCombo.AddString(s); }
+		m_hdrCombo.AddString(LS(IDS_GEN_SIXG_HDR_OFF));
+		for (int hc = 1; hc <= 8; ++hc) { CString s; s.Format(LS(IDS_GEN_SIXG_HDR_SLOT), hc); m_hdrCombo.AddString(s); }
 	}
 	else
 	{
@@ -1573,7 +1573,7 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	y += 15;
 	MK_LBL(m_lblDepth, LS(IDS_GEN_BIT_DEPTH)); MK_CB(m_depthCombo, IDC_MURI_DEPTH_COMBO, 60);
 	m_depthCombo.AddString(_T("8 bit")); m_depthCombo.AddString(_T("10 bit"));
-	if (sixG) { m_depthCombo.AddString(_T("12 bit")); m_depthCombo.AddString(_T("16 bit")); }	// SIX-G output deep colour (Table-8)
+	if (sixG) { m_depthCombo.AddString(LS(IDS_GEN_SIXG_DEPTH_12)); m_depthCombo.AddString(LS(IDS_GEN_SIXG_DEPTH_16)); }	// SIX-G output deep colour (Table-8)
 	y += 15;
 	// Dolby Vision: Off, or the map mode, worded as the PGenerator dialog words it. The index
 	// is the stored setting (libHCFR/DolbyVisionTunnel.h, RunModeForSetting).
@@ -1676,9 +1676,9 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 				{
 					if (eotf[s] < 0) continue;
 					CString label;
-					label.Format(_T("HDR (DRM %d): %s"), s + 1,
-						eotf[s] == 2 ? _T("HDR10 (PQ)") : eotf[s] == 3 ? _T("HLG") :
-						eotf[s] == 0 ? _T("SDR gamma") : eotf[s] == 1 ? _T("HDR gamma") : _T("other EOTF"));
+					label.Format(LS(IDS_GEN_SIXG_HDR_SLOT_EOTF), s + 1, (LPCTSTR)LS(
+						eotf[s] == 2 ? IDS_GEN_SIXG_EOTF_PQ : eotf[s] == 3 ? IDS_GEN_SIXG_EOTF_HLG :
+						eotf[s] == 0 ? IDS_GEN_SIXG_EOTF_SDR : eotf[s] == 1 ? IDS_GEN_SIXG_EOTF_HDRGAMMA : IDS_GEN_SIXG_EOTF_OTHER));
 					m_hdrCombo.DeleteString(first + s);
 					m_hdrCombo.InsertString(first + s, label);
 				}
