@@ -124,12 +124,18 @@ bool CCRISensor::Command(const char* cmd, DWORD timeoutMs, CString& payload, CSt
 
 	// Read lines until one is the answer to THIS command. An interactive prompt ('>') and the
 	// echo of the command are skipped: the echo setting is a toggle whose power-on state is
-	// unknown (manual 4.1). Both answer forms carry the command as their third field
-	// (OK:<code>:<command>:<data>, ER:<code>:<command>:<message>, manual 2.2.1), so an answer
-	// to another command - a late one - is skipped rather than taken for this one.
+	// unknown (manual 4.1). Manual 2.2.1 gives the forms as OK:code:response and
+	// ER:code:description:message; in its examples the third field of an OK is the full
+	// command ("OK:0:RM XYZ:...") or only its key ("OK:0:Accessory:No errors"), and that of an
+	// ER may be the key or a description ("ER:-500:Invalid command:Accessory1"). So an OK
+	// counts when its third field is the command or the command's last word, and any ER
+	// counts: DrainInput already removed whatever was left from an earlier command, and an
+	// error answer must end the wait at once rather than run out the timeout.
 	std::string rx, line;
 	CString answer;
-	const std::string want = std::string(":") + cmd + ":";
+	const std::string full(cmd);
+	const size_t sp = full.find_last_of(' ');
+	const std::string key = (sp == std::string::npos) ? full : full.substr(sp + 1);
 	DWORD start = GetTickCount();
 	while (answer.IsEmpty() && GetTickCount() - start < timeoutMs)
 	{
@@ -152,7 +158,13 @@ bool CCRISensor::Command(const char* cmd, DWORD timeoutMs, CString& payload, CSt
 		if (s != std::string::npos && (line.compare(s, 3, "OK:") == 0 || line.compare(s, 3, "ER:") == 0))
 		{
 			size_t c = line.find(':', s + 3);		// end of the code field
-			if (c != std::string::npos && line.compare(c, want.size(), want) == 0)
+			std::string third;
+			if (c != std::string::npos)
+			{
+				size_t e = line.find(':', c + 1);
+				third = line.substr(c + 1, (e == std::string::npos) ? std::string::npos : e - c - 1);
+			}
+			if (line.compare(s, 3, "ER:") == 0 || third == full || third == key)
 				answer = line.substr(s).c_str();
 			else
 				Note(CString(_T("skipped an answer to another command: ")) + line.substr(s).c_str());
