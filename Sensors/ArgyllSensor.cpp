@@ -397,6 +397,11 @@ void ArgyllExcludeActiveGeneratorComPorts()
         if (criCom.IsEmpty()) criCom = UsbFindComPort("VID_2799");
         if (!criCom.IsEmpty()) genPorts.push_back((LPCSTR)criCom);
     }
+    // Likewise an Admesy probe on RS-232 (AdmesySensor). Over USB it is not a COM port.
+    {
+        CString admCom = GetConfig()->GetProfileString("AdmesySensor", "ComPort", "");
+        if (!admCom.IsEmpty()) genPorts.push_back((LPCSTR)admCom);
+    }
     // Plus anything actually open right now. The config gate above reflects the mode the
     // user has selected; it does not know about a port a Show or Apply left open under a
     // mode they have since changed away from.
