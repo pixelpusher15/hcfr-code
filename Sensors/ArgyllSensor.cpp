@@ -33,6 +33,7 @@
 #include "SpectralSample.h"
 #include "../Generators/GDIGenerator.h"
 #include "../MainFrm.h"
+#include "../Tools/UsbDeviceInfo.h"
 #include <math.h>
 
 #ifdef _DEBUG
@@ -382,6 +383,14 @@ void ArgyllExcludeActiveGeneratorComPorts()
     {
         CString muriCom = GetConfig()->GetProfileString("GDIGenerator", "MuriComPort", "");
         if (!muriCom.IsEmpty()) genPorts.push_back((LPCSTR)muriCom);
+    }
+    // A Colorimetry Research meter is a COM port HCFR's own driver speaks to (CRISensor):
+    // Argyll's serial scan must not write its probe strings to it. Its port is the INI one,
+    // or the one Windows gave its USB vendor id - the same lookup CCRISensor::Init makes.
+    {
+        CString criCom = GetConfig()->GetProfileString("CRISensor", "ComPort", "");
+        if (criCom.IsEmpty()) criCom = UsbFindComPort("VID_2799");
+        if (!criCom.IsEmpty()) genPorts.push_back((LPCSTR)criCom);
     }
     // Plus anything actually open right now. The config gate above reflects the mode the
     // user has selected; it does not know about a port a Show or Apply left open under a
