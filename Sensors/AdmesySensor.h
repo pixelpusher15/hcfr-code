@@ -16,8 +16,8 @@
 // family), read as tristimulus XYZ.
 //
 // Clean-room implementation from Admesy's published SCPI command set (IEEE 488.2), as given
-// in the "PCM2X Operating manual" (Admesy, document version 1.0.0, 2025-05-08):
-//   *IDN?          -> Manufacturer,Model,Serial,Firmware              (section 8.1.1)
+// in the "PCM2X Operating Manual" 1.0.1 (Admesy, 2025-10-27):
+//   *IDN?          -> {manufacturer_name} {model_name}, e.g. "Admesy B.V. pcm2x" (section 8.1.1)
 //   :MEASure:XYZ   -> X,Y,Z,Clip,Noise   (Clip 1 = saturated, Noise 1 = low light; 8.4.2)
 // No vendor source is used.
 //
@@ -47,20 +47,20 @@ public:
 	DECLARE_SERIAL(CAdmesySensor);
 
 	CAdmesySensor();
-	virtual ~CAdmesySensor();
+	virtual ~CAdmesySensor() override;
 
-	virtual void Copy(CSensor* p);
-	virtual void Serialize(CArchive& archive);
+	virtual void Copy(CSensor* p) override;
+	virtual void Serialize(CArchive& archive) override;
 
-	virtual BOOL Init(BOOL bForSimultaneousMeasures);
-	virtual BOOL Release();
+	virtual BOOL Init(BOOL bForSimultaneousMeasures) override;
+	virtual BOOL Release() override;
 	// The base's exact signature: CSensor::MeasureColor calls MeasureColorInternal(aRGBValue),
 	// which binds to the two-parameter virtual through its default argument. A one-parameter
 	// declaration only hid it, so the base's noDataColor came back for every reading.
 	// 'override' makes that mistake a compile error.
 	virtual CColor MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int displaymode = 0) override;
 
-	virtual LPCSTR GetStandardSubDir() { return "Etalon_Admesy"; }
+	virtual LPCSTR GetStandardSubDir() override { return "Etalon_Admesy"; }
 
 private:
 	bool Query(const char* cmd, DWORD timeoutMs, CString& reply, CString& error);

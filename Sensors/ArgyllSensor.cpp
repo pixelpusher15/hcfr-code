@@ -397,7 +397,9 @@ void ArgyllExcludeActiveGeneratorComPorts()
         if (criCom.IsEmpty()) criCom = UsbFindComPort("VID_2799");
         if (!criCom.IsEmpty()) genPorts.push_back((LPCSTR)criCom);
     }
-    // Likewise an Admesy probe on RS-232 (AdmesySensor). Over USB it is not a COM port.
+    // Likewise an Admesy probe on RS-232 (AdmesySensor), while it is the configured sensor.
+    // Over USB it is not a COM port.
+    if (GetConfig()->GetProfileString("Defaults", "Sensor", "") == _T("Admesy PCM2X / Prometheus"))
     {
         CString admCom = GetConfig()->GetProfileString("AdmesySensor", "ComPort", "");
         if (!admCom.IsEmpty()) genPorts.push_back((LPCSTR)admCom);
