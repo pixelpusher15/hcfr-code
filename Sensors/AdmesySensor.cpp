@@ -35,6 +35,8 @@ static char THIS_FILE[]=__FILE__;
 
 namespace
 {
+	CString LS(UINT id) { CString s; s.LoadString(id); return s; }
+
 	const char* const kDevice = "Admesy";
 	const char* const kTitle  = "Admesy";
 	const char* const kUsbTag = "VID_23CF";
@@ -420,12 +422,7 @@ BOOL CAdmesySensor::Init(BOOL bForSimultaneousMeasures)
 
 	if (m_transport == kNone)
 	{
-		GetColorApp()->InMeasureMessageBox(_T("No Admesy probe could be reached.\n")
-			_T("Over USB, HCFR uses Admesy's libusbtmc driver, and no other program may have the probe open. ")
-			_T("If the probe uses NI-VISA instead, switch it to Admesy's driver in Device Manager; or, if you hold your own ")
-			_T("NI-VISA license (NI requires one for use with non-NI software), set [AdmesySensor] UseVisa=1 in ColorHCFR.ini.\n")
-			_T("For RS-232, set [AdmesySensor] ComPort=COMx (and Baud) in ColorHCFR.ini.\n")
-			_T("DeviceTranscript.log, next to ColorHCFR.log, records what was found."), kTitle, MB_ICONERROR | MB_OK);
+		GetColorApp()->InMeasureMessageBox(LS(IDS_ADMESY_NOT_REACHED), kTitle, MB_ICONERROR | MB_OK);
 		return FALSE;
 	}
 
@@ -433,7 +430,8 @@ BOOL CAdmesySensor::Init(BOOL bForSimultaneousMeasures)
 	if (!Query("*IDN?", 3000, idn, err))
 	{
 		Close();
-		GetColorApp()->InMeasureMessageBox(_T("The Admesy probe did not identify itself:\n") + err, kTitle, MB_ICONERROR | MB_OK);
+		CString msg; msg.Format(LS(IDS_ADMESY_NO_IDENTIFY), (LPCTSTR)err);
+		GetColorApp()->InMeasureMessageBox(msg, kTitle, MB_ICONERROR | MB_OK);
 		return FALSE;
 	}
 	Note(_T("identity ") + idn);
@@ -455,7 +453,8 @@ CColor CAdmesySensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int
 	CString reply, err;
 	if (!Query(":MEASure:XYZ", measureMs, reply, err))
 	{
-		GetColorApp()->InMeasureMessageBox(_T("The Admesy probe did not return a measurement:\n") + err, kTitle, MB_ICONERROR | MB_OK);
+		CString msg; msg.Format(LS(IDS_ADMESY_NO_MEASUREMENT), (LPCTSTR)err);
+		GetColorApp()->InMeasureMessageBox(msg, kTitle, MB_ICONERROR | MB_OK);
 		return noDataColor;
 	}
 	std::vector<CString> f = SplitCsv(reply);
@@ -464,8 +463,8 @@ CColor CAdmesySensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int
 		sscanf_s((LPCSTR)f[2], "%lf", &Z) != 1)
 	{
 		Note(_T("could not read X,Y,Z,Clip,Noise from \"") + reply + _T("\""));
-		GetColorApp()->InMeasureMessageBox(_T("The Admesy probe answered with something that is not a measurement:\n") + reply,
-			kTitle, MB_ICONERROR | MB_OK);
+		CString msg; msg.Format(LS(IDS_ADMESY_NOT_MEASUREMENT), (LPCTSTR)reply);
+		GetColorApp()->InMeasureMessageBox(msg, kTitle, MB_ICONERROR | MB_OK);
 		return noDataColor;
 	}
 	// Clip = saturated: the reading is wrong and is discarded. Noise = low light: a warning
@@ -477,8 +476,7 @@ CColor CAdmesySensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int
 	Note(s);
 	if (clip)
 	{
-		GetColorApp()->InMeasureMessageBox(_T("The Admesy probe reports saturation (Clip) on this patch; the reading was discarded."),
-			kTitle, MB_ICONWARNING | MB_OK);
+		GetColorApp()->InMeasureMessageBox(LS(IDS_ADMESY_CLIP), kTitle, MB_ICONWARNING | MB_OK);
 		return noDataColor;
 	}
 	return CColor(X, Y, Z);

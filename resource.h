@@ -2135,6 +2135,11 @@
 #define IDS_CRI_NO_IDENTIFY               60072
 #define IDS_CRI_NO_MEASUREMENT            60073
 #define IDS_CRI_NOT_XYZ                   60074
+#define IDS_ADMESY_NOT_REACHED            60075
+#define IDS_ADMESY_NO_IDENTIFY            60076
+#define IDS_ADMESY_NO_MEASUREMENT         60077
+#define IDS_ADMESY_NOT_MEASUREMENT        60078
+#define IDS_ADMESY_CLIP                   60079
 #define IDS_CSV_FILE_NOT_FOUND          59630
 #define IDS_CSV_RANGE_EXTENDED_WARN     59631
 #define IDS_PP_MEASURINGREFS            59634
