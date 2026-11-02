@@ -195,7 +195,7 @@ BOOL CCRISensor::Release()
 	return COneDeviceSensor::Release();
 }
 
-CColor CCRISensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue)
+CColor CCRISensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int /*displaymode*/)
 {
 	if (!m_open && !Init(FALSE))
 		return noDataColor;

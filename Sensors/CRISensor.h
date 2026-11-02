@@ -44,7 +44,11 @@ public:
 
 	virtual BOOL Init(BOOL bForSimultaneousMeasures);
 	virtual BOOL Release();
-	virtual CColor MeasureColorInternal(const ColorRGBDisplay& aRGBValue);
+	// The base's exact signature: CSensor::MeasureColor calls MeasureColorInternal(aRGBValue),
+	// which binds to the two-parameter virtual through its default argument. A one-parameter
+	// declaration only hid it, so the base's noDataColor came back for every reading.
+	// 'override' makes that mistake a compile error.
+	virtual CColor MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int displaymode = 0) override;
 
 	virtual LPCSTR GetStandardSubDir() { return "Etalon_CRI"; }
 	virtual bool isColorimeter() const { return m_instrumentType != 2; }	// 2 = spectroradiometer
