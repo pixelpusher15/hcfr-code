@@ -446,7 +446,7 @@ BOOL CAdmesySensor::Release()
 	return COneDeviceSensor::Release();
 }
 
-CColor CAdmesySensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue)
+CColor CAdmesySensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int /*displaymode*/)
 {
 	if (m_transport == kNone && !Init(FALSE))
 		return noDataColor;
