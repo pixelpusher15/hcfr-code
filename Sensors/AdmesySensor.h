@@ -15,9 +15,10 @@
 // CAdmesySensor: Admesy colorimeters (PCM2X, Prometheus and the rest of the SCPI
 // family), read as tristimulus XYZ.
 //
-// Clean-room implementation from Admesy's published SCPI command set (IEEE 488.2):
-//   *IDN?          -> Manufacturer,Model,Serial,Firmware
-//   :MEASure:XYZ   -> X,Y,Z,Clip,Noise   (Clip 1 = saturated, Noise 1 = low light)
+// Clean-room implementation from Admesy's published SCPI command set (IEEE 488.2), as given
+// in the "PCM2X Operating manual" (Admesy, document version 1.0.0, 2025-05-08):
+//   *IDN?          -> Manufacturer,Model,Serial,Firmware              (section 8.1.1)
+//   :MEASure:XYZ   -> X,Y,Z,Clip,Noise   (Clip 1 = saturated, Noise 1 = low light; 8.4.2)
 // No vendor source is used.
 //
 // Transport, chosen at Init, so the owner never has to change drivers:

@@ -33,6 +33,8 @@ static char THIS_FILE[]=__FILE__;
 #define new DEBUG_NEW
 #endif
 
+extern BOOL g_bTerminateThread;		// set when the user stops a continuous measure (datasetdoc.cpp)
+
 namespace
 {
 	CString LS(UINT id) { CString s; s.LoadString(id); return s; }
@@ -77,7 +79,10 @@ namespace
 		{
 			if (dll) return true;
 			UINT oldMode = SetErrorMode(SEM_NOOPENFILEERRORBOX);
-			dll = LoadLibraryA("visa32.dll");
+			// From the system directory only (SysWOW64 for this 32-bit process, where a VISA
+			// installation puts its 32-bit visa32.dll): never a same-named DLL from the
+			// current directory or the application folder.
+			dll = LoadLibraryExA("visa32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
 			SetErrorMode(oldMode);
 			if (!dll) return false;
 			OpenDefaultRM = (PFN_viOpenDefaultRM)GetProcAddress(dll, "viOpenDefaultRM");
@@ -389,8 +394,17 @@ bool CAdmesySensor::Query(const char* cmd, DWORD timeoutMs, CString& reply, CStr
 		DWORD start = GetTickCount();
 		while (GetTickCount() - start < timeoutMs)
 		{
+			if (g_bTerminateThread) break;
 			BYTE b;
-			if (!m_port.ReadByte(b)) continue;
+			if (!m_port.ReadByte(b))		// one read times out after ~100 ms
+			{
+				// A read that fails at once usually means the port went away; ClearCommError
+				// then fails too. Otherwise never spin.
+				DWORD errs = 0; COMSTAT st;
+				if (!ClearCommError(m_port.hComm, &errs, &st)) break;
+				Sleep(1);
+				continue;
+			}
 			rx.push_back((char)b);
 			if (b == '\n') break;
 		}
@@ -418,6 +432,7 @@ BOOL CAdmesySensor::Init(BOOL bForSimultaneousMeasures)
 
 	// Which Windows driver owns the probe is the first fact a field report needs.
 	CString drivers = UsbDescribeDrivers(kUsbTag);
+	drivers.Replace(_T("\r\n"), _T(" | "));		// one transcript line, whatever the device count
 	Note(drivers.IsEmpty() ? CString(_T("no present USB device with VID_23CF")) : _T("USB: ") + drivers);
 
 	CString com = GetConfig()->GetProfileString("AdmesySensor", "ComPort", "");
@@ -487,7 +502,7 @@ BOOL CAdmesySensor::Init(BOOL bForSimultaneousMeasures)
 	}
 
 	CString idn, err;
-	if (!Query("*IDN?", 3000, idn, err))
+	if (!Query("*IDN?", 3000, idn, err))		// manual 8.1.1
 	{
 		Close();
 		CString msg; msg.Format(LS(IDS_ADMESY_NO_IDENTIFY), (LPCTSTR)err);
@@ -519,7 +534,7 @@ CColor CAdmesySensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int
 
 	DWORD measureMs = (DWORD)GetConfig()->GetProfileInt("AdmesySensor", "MeasureTimeoutMs", 30000);
 	CString reply, err;
-	if (!Query(":MEASure:XYZ", measureMs, reply, err))
+	if (!Query(":MEASure:XYZ", measureMs, reply, err))		// manual 8.4.2
 	{
 		CString msg; msg.Format(LS(IDS_ADMESY_NO_MEASUREMENT), (LPCTSTR)err);
 		SetMeasureValidity(FALSE);
