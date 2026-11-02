@@ -280,16 +280,18 @@ CColor CCRISensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int /*
 	DWORD measureMs = (DWORD)GetConfig()->GetProfileInt("CRISensor", "MeasureTimeoutMs", 60000);
 	CString payload, err;
 	bool captured = Command("M", measureMs, payload, err);
-	if (!captured && (m_lastCode == -304 || m_lastCode == -305))
+	if (!captured && m_lastCode == -305)
 	{
-		// ER:-304 "Light intensity too low for range" and ER:-305 "Light intensity too low or
-		// unmeasurable" (manual 4.3.4.1, 4.5) are what a black patch below the meter's floor
-		// returns. That is a reading of no light, not a failure: record it as zero, so a
-		// near-black sweep does not stop on every dark patch.
-		CString n; n.Format(_T("ER:%d on M: light below the meter's floor, recorded as XYZ 0 0 0"), m_lastCode);
-		Note(n);
+		// ER:-305 "Light intensity too low or unmeasurable" (manual 4.3.4.1, 4.5) is what a
+		// black patch below the meter's floor returns. That is a reading of no light, not a
+		// failure: record it as zero, so a near-black sweep does not stop on every dark patch.
+		Note(_T("ER:-305 on M: light below the meter's floor, recorded as XYZ 0 0 0"));
 		return CColor(0., 0., 0.);
 	}
+	// ER:-304 is "Light intensity too low FOR RANGE" (4.5): with a fixed range it can fire on a
+	// mid-grey the meter could read in another range, so it is a real failure, not a zero.
+	if (!captured && m_lastCode == -304)
+		Note(_T("ER:-304 on M: too low for the meter's current range - the read fails, not a zero"));
 	if (!captured || !Command("RM XYZ", 5000, payload, err))		// 4.3.1.27, 2-degree XYZ
 	{
 		CString msg; msg.Format(LS(IDS_CRI_NO_MEASUREMENT), (LPCTSTR)err);
