@@ -446,15 +446,24 @@ BOOL CAdmesySensor::Release()
 
 CColor CAdmesySensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int /*displaymode*/)
 {
+	// A failed read reports itself through the measure validity and the error string, which
+	// the sweep turns into its Abort/Retry/Ignore box ("An error occurred:" + this text).
+	// A box from here as well would stack a second modal box on every failed patch.
+	SetMeasureValidity(TRUE);
+	SetErrorString(CString());
 	if (m_transport == kNone && !Init(FALSE))
+	{
+		SetMeasureValidity(FALSE);
 		return noDataColor;
+	}
 
 	DWORD measureMs = (DWORD)GetConfig()->GetProfileInt("AdmesySensor", "MeasureTimeoutMs", 30000);
 	CString reply, err;
 	if (!Query(":MEASure:XYZ", measureMs, reply, err))
 	{
 		CString msg; msg.Format(LS(IDS_ADMESY_NO_MEASUREMENT), (LPCTSTR)err);
-		GetColorApp()->InMeasureMessageBox(msg, kTitle, MB_ICONERROR | MB_OK);
+		SetMeasureValidity(FALSE);
+		SetErrorString(msg);
 		return noDataColor;
 	}
 	std::vector<CString> f = SplitCsv(reply);
@@ -464,7 +473,8 @@ CColor CAdmesySensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int
 	{
 		Note(_T("could not read X,Y,Z,Clip,Noise from \"") + reply + _T("\""));
 		CString msg; msg.Format(LS(IDS_ADMESY_NOT_MEASUREMENT), (LPCTSTR)reply);
-		GetColorApp()->InMeasureMessageBox(msg, kTitle, MB_ICONERROR | MB_OK);
+		SetMeasureValidity(FALSE);
+		SetErrorString(msg);
 		return noDataColor;
 	}
 	// Clip = saturated: the reading is wrong and is discarded. Noise = low light: a warning
@@ -476,7 +486,8 @@ CColor CAdmesySensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int
 	Note(s);
 	if (clip)
 	{
-		GetColorApp()->InMeasureMessageBox(LS(IDS_ADMESY_CLIP), kTitle, MB_ICONWARNING | MB_OK);
+		SetMeasureValidity(FALSE);
+		SetErrorString(LS(IDS_ADMESY_CLIP));
 		return noDataColor;
 	}
 	return CColor(X, Y, Z);
