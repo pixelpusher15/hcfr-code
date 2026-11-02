@@ -136,7 +136,7 @@ namespace
 IMPLEMENT_SERIAL(CAdmesySensor, COneDeviceSensor, 1);
 
 CAdmesySensor::CAdmesySensor() : m_transport(kNone), m_visaRm(0), m_visaVi(0),
-	m_usbFile(INVALID_HANDLE_VALUE), m_usbIf(NULL), m_epIn(0), m_epOut(0), m_tag(0), m_inMaxPacket(64)
+	m_usbFile(INVALID_HANDLE_VALUE), m_usbIf(NULL), m_epIn(0), m_epOut(0), m_tag(0), m_inMaxPacket(64), m_ifNum(0)
 {
 	SetName(_T("Admesy PCM2X / Prometheus"));
 	m_port.m_bQuiet = TRUE;
@@ -209,6 +209,7 @@ bool CAdmesySensor::OpenWinUsb()
 	USB_INTERFACE_DESCRIPTOR id;
 	memset(&id, 0, sizeof(id));
 	WinUsb_QueryInterfaceSettings(wi, 0, &id);
+	m_ifNum = id.bInterfaceNumber;
 	m_epIn = m_epOut = 0;
 	for (UCHAR i = 0; i < id.bNumEndpoints; ++i)
 	{
@@ -290,6 +291,44 @@ void CAdmesySensor::UsbTmcAbortBulkIn(unsigned char tag)
 		s.Format(_T("USBTMC: CHECK_ABORT_BULK_IN_STATUS -> status 0x%02X"), (unsigned)r[0]);
 		Note(s);
 	}
+	// The abort ends the transfer the host gave up on, but not the work behind it: a
+	// :MEASure:XYZ still integrating would finish after the abort and be handed to the next
+	// request as its answer. A clear drops the device's input and output buffers.
+	UsbTmcClear();
+}
+
+// USBTMC 1.0 section 4.2.1.6 INITIATE_CLEAR (bRequest 5) and 4.2.1.7 CHECK_CLEAR_STATUS
+// (bRequest 6), both class requests to the interface (bmRequestType 0xA1). INITIATE_CLEAR
+// answers USBTMC_status (STATUS_SUCCESS 0x01 when the clear started); CHECK_CLEAR_STATUS
+// answers USBTMC_status and bmClear, STATUS_PENDING (0x02) while the device is still
+// clearing, with bmClear.D0 = 1 when it wants the host to read Bulk-IN meanwhile. When the
+// clear has completed, the host clears the Bulk-OUT halt (the note to 4.2.1.6), which
+// WinUsb_ResetPipe sends as CLEAR_FEATURE(ENDPOINT_HALT). Bounded: at most 40 polls.
+// This drops pending I/O; it changes no instrument setting.
+void CAdmesySensor::UsbTmcClear()
+{
+	WINUSB_INTERFACE_HANDLE wi = (WINUSB_INTERFACE_HANDLE)m_usbIf;
+	WINUSB_SETUP_PACKET sp;
+	sp.RequestType = 0xA1; sp.Request = 5 /*INITIATE_CLEAR*/; sp.Value = 0; sp.Index = m_ifNum; sp.Length = 1;
+	BYTE r[2] = { 0 };
+	ULONG n = 0;
+	BOOL ok = WinUsb_ControlTransfer(wi, sp, r, 1, &n, NULL);
+	CString s;
+	s.Format(_T("USBTMC: INITIATE_CLEAR -> %s status 0x%02X"), ok ? _T("ok") : _T("failed"), (unsigned)r[0]);
+	Note(s);
+	if (!(ok && n >= 1 && r[0] == 0x01)) return;
+	for (int i = 0; i < 40; ++i)
+	{
+		sp.Request = 6 /*CHECK_CLEAR_STATUS*/; sp.Length = 2;
+		r[0] = r[1] = 0; n = 0;
+		if (!WinUsb_ControlTransfer(wi, sp, r, 2, &n, NULL) || n < 1) break;
+		if (r[0] != 0x02) break;			// no longer pending
+		if (n >= 2 && (r[1] & 0x01)) UsbTmcDrainBulkIn();
+		else Sleep(50);
+	}
+	s.Format(_T("USBTMC: CHECK_CLEAR_STATUS -> status 0x%02X"), (unsigned)r[0]);
+	Note(s);
+	WinUsb_ResetPipe(wi, m_epOut);		// CLEAR_FEATURE(ENDPOINT_HALT) on Bulk-OUT, per 4.2.1.6
 }
 
 bool CAdmesySensor::UsbTmcQuery(const std::string& tx, DWORD timeoutMs, std::string& rx, CString& error)
@@ -338,6 +377,10 @@ bool CAdmesySensor::UsbTmcQuery(const std::string& tx, DWORD timeoutMs, std::str
 		if (got < 12 || buf[0] != kDevDepMsgIn || buf[1] != m_tag || buf[2] != (BYTE)~m_tag)
 		{
 			error.Format(_T("USBTMC: unexpected response header (%lu bytes)"), (unsigned long)got);
+			// Out of step with the probe (a message that belongs to another request): drop
+			// what is queued on both sides before failing, so the next read starts clean.
+			UsbTmcDrainBulkIn();
+			UsbTmcClear();
 			return false;
 		}
 		ULONG size = buf[4] | (buf[5] << 8) | (buf[6] << 16) | ((ULONG)buf[7] << 24);

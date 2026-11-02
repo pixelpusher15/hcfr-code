@@ -68,6 +68,7 @@ private:
 	bool UsbTmcQuery(const std::string& tx, DWORD timeoutMs, std::string& rx, CString& error);
 	void UsbTmcAbortBulkIn(unsigned char tag);
 	void UsbTmcDrainBulkIn();
+	void UsbTmcClear();
 	void Close();
 
 	enum Transport { kNone, kSerial, kWinUsb, kVisa };
@@ -78,4 +79,5 @@ private:
 	void*			m_usbIf;
 	unsigned char	m_epIn, m_epOut, m_tag;	// bulk pipes and the USBTMC bTag (1-255)
 	unsigned short	m_inMaxPacket;			// Bulk-IN wMaxPacketSize: a shorter packet ends a transfer
+	unsigned char	m_ifNum;				// USBTMC interface number (wIndex of the interface requests)
 };
