@@ -26,6 +26,8 @@ static char THIS_FILE[]=__FILE__;
 #define new DEBUG_NEW
 #endif
 
+extern BOOL g_bTerminateThread;		// set when the user stops a continuous measure (datasetdoc.cpp)
+
 namespace
 {
 	CString LS(UINT id) { CString s; s.LoadString(id); return s; }
@@ -77,13 +79,38 @@ void CCRISensor::ClosePort()
 	if (m_open) { m_port.ClosePort(); m_open = false; }
 }
 
+// A read that fails at once (rather than after the 100 ms timeout) usually means the
+// virtual COM port went away; ClearCommError then fails too.
+bool CCRISensor::PortAlive()
+{
+	DWORD errs = 0; COMSTAT st;
+	return m_open && ClearCommError(m_port.hComm, &errs, &st) != FALSE;
+}
+
+// Read and log whatever the meter still had to say before a new command goes out: a reply
+// that arrived after its command timed out would otherwise be taken as the answer to the
+// next one. Stops at the first silent read (~100 ms) or after 2 s.
+void CCRISensor::DrainInput()
+{
+	std::string stale;
+	DWORD start = GetTickCount();
+	BYTE b;
+	while (GetTickCount() - start < 2000 && m_port.ReadByte(b)) stale.push_back((char)b);
+	PurgeComm(m_port.hComm, PURGE_RXCLEAR);
+	if (!stale.empty())
+	{
+		DeviceTranscriptBytes(kDevice, "RX", stale);
+		Note(_T("discarded the bytes above: they arrived before the next command was sent"));
+	}
+}
+
 bool CCRISensor::Command(const char* cmd, DWORD timeoutMs, CString& payload, CString& error)
 {
 	payload.Empty(); error.Empty();
 	m_lastCode = 0;
 	if (!m_open) { error = _T("port not open"); return false; }
 
-	PurgeComm(m_port.hComm, PURGE_RXCLEAR);
+	DrainInput();
 	std::string tx = std::string(cmd) + "\r\n";
 	DeviceTranscriptBytes(kDevice, "TX", tx);
 	for (size_t i = 0; i < tx.size(); ++i)
@@ -95,26 +122,48 @@ bool CCRISensor::Command(const char* cmd, DWORD timeoutMs, CString& payload, CSt
 			return false;
 		}
 
-	// Read lines until one is an answer. An interactive prompt ('>') and the echo of the
-	// command are skipped: the echo setting is a toggle whose power-on state is unknown.
+	// Read lines until one is the answer to THIS command. An interactive prompt ('>') and the
+	// echo of the command are skipped: the echo setting is a toggle whose power-on state is
+	// unknown (manual 4.1). Both answer forms carry the command as their third field
+	// (OK:<code>:<command>:<data>, ER:<code>:<command>:<message>, manual 2.2.1), so an answer
+	// to another command - a late one - is skipped rather than taken for this one.
 	std::string rx, line;
 	CString answer;
+	const std::string want = std::string(":") + cmd + ":";
 	DWORD start = GetTickCount();
 	while (answer.IsEmpty() && GetTickCount() - start < timeoutMs)
 	{
+		if (g_bTerminateThread) { error = _T("stopped"); break; }
 		BYTE b;
-		if (!m_port.ReadByte(b)) continue;		// one read times out after ~100 ms
+		if (!m_port.ReadByte(b))		// one read times out after ~100 ms
+		{
+			if (!PortAlive())
+			{
+				error.Format(_T("%s stopped responding (port lost)"), (LPCTSTR)m_portName);
+				ClosePort();
+				break;
+			}
+			Sleep(1);				// never spin, even on a read that fails at once
+			continue;
+		}
 		rx.push_back((char)b);
 		if (b != '\r' && b != '\n') { line.push_back((char)b); continue; }
 		size_t s = line.find_first_not_of("> \t");
 		if (s != std::string::npos && (line.compare(s, 3, "OK:") == 0 || line.compare(s, 3, "ER:") == 0))
-			answer = line.substr(s).c_str();
+		{
+			size_t c = line.find(':', s + 3);		// end of the code field
+			if (c != std::string::npos && line.compare(c, want.size(), want) == 0)
+				answer = line.substr(s).c_str();
+			else
+				Note(CString(_T("skipped an answer to another command: ")) + line.substr(s).c_str());
+		}
 		line.clear();
 	}
 	DeviceTranscriptBytes(kDevice, "RX", rx);
 	if (answer.IsEmpty())
 	{
-		error.Format(_T("no answer to \"%s\" within %lu ms"), (LPCTSTR)CString(cmd), (unsigned long)timeoutMs);
+		if (error.IsEmpty())
+			error.Format(_T("no answer to \"%s\" within %lu ms"), (LPCTSTR)CString(cmd), (unsigned long)timeoutMs);
 		Note(error);
 		return false;
 	}
@@ -215,7 +264,7 @@ CColor CCRISensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int /*
 	}
 
 	// M returns only when the capture is finished, so its timeout must cover the longest
-	// exposure the meter may choose in the dark (manual section 2.2.2).
+	// exposure the meter may choose in the dark (manual 4.3.4.1).
 	DWORD measureMs = (DWORD)GetConfig()->GetProfileInt("CRISensor", "MeasureTimeoutMs", 60000);
 	CString payload, err;
 	bool captured = Command("M", measureMs, payload, err);
@@ -229,7 +278,7 @@ CColor CCRISensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int /*
 		Note(n);
 		return CColor(0., 0., 0.);
 	}
-	if (!captured || !Command("RM XYZ", 5000, payload, err))
+	if (!captured || !Command("RM XYZ", 5000, payload, err))		// 4.3.1.27, 2-degree XYZ
 	{
 		CString msg; msg.Format(LS(IDS_CRI_NO_MEASUREMENT), (LPCTSTR)err);
 		SetMeasureValidity(FALSE);

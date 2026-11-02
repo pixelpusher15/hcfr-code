@@ -58,6 +58,8 @@ private:
 	// Sends one command and waits up to timeoutMs for its OK:/ER: line. On OK, payload
 	// is the text after the echoed command; on ER (or no answer), error describes it.
 	bool Command(const char* cmd, DWORD timeoutMs, CString& payload, CString& error);
+	bool PortAlive();
+	void DrainInput();
 	void ClosePort();
 
 	CSerialCom	m_port;
