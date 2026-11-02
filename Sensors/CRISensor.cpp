@@ -170,9 +170,12 @@ BOOL CCRISensor::Init(BOOL bForSimultaneousMeasures)
 	}
 	m_open = true;
 
-	// Identify. Each answer goes to the transcript; only a meter that answers at all is used.
+	// Identify from the CONFIGURATION (RC, manual 4.3.2). RM Model / RM ID (4.3.1.1-2) report
+	// what was "stored during the last capture" and are valid only after an M or MT (4.3.1),
+	// so a meter that has not measured since power-on answers them with ER and was refused.
+	// Each answer goes to the transcript; only a meter that answers at all is used.
 	CString model, err, value;
-	if (!Command("RM Model", 3000, model, err))
+	if (!Command("RC Model", 3000, model, err))		// 4.3.2.2, firmware 1.04 and later
 	{
 		ClosePort();
 		GetColorApp()->InMeasureMessageBox(_T("The device on ") + m_portName + _T(" did not answer as a Colorimetry Research meter:\n") + err,
@@ -180,8 +183,8 @@ BOOL CCRISensor::Init(BOOL bForSimultaneousMeasures)
 		return FALSE;
 	}
 	Note(_T("model ") + model);
-	if (Command("RM ID", 3000, value, err)) Note(_T("serial ") + value);
-	if (Command("RC InstrumentType", 3000, value, err))		// firmware 1.17 and later
+	if (Command("RC ID", 3000, value, err)) Note(_T("serial ") + value);		// 4.3.2.1, firmware 1.04+
+	if (Command("RC InstrumentType", 3000, value, err))		// 4.3.2.3, firmware 1.17 and later
 	{
 		m_instrumentType = _ttoi(value);
 		Note(_T("instrument type ") + value);

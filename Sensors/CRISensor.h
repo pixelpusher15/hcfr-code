@@ -18,8 +18,9 @@
 // Clean-room implementation from the CRI "Remote Communications Manual" 1.36;
 // no vendor source is used. The meter is a USB virtual COM port (USB VID 0x2799,
 // bound to Windows' usbser.sys by CRI's installer) speaking ASCII line commands:
-//   M         capture; returns when done:  OK:0:M:No errors  or  ER:<code>:M:<text>
-//   RM XYZ    the last capture's CIE 1931 2-degree XYZ:  OK:0:RM XYZ:X,Y,Z
+//   RC Model, RC ID, RC InstrumentType   identify, from the configuration (4.3.2.1-3)
+//   M         capture; returns when done:  OK:0:M:No errors  or  ER:<code>:M:<text> (4.3.4.1)
+//   RM XYZ    the last capture's CIE 1931 2-degree XYZ:  OK:0:RM XYZ:X,Y,Z (4.3.1.27)
 // A command ends in CR, LF or CR LF (manual section 2.2). Every exchange is
 // written to the device transcript (Tools/DeviceTranscript.h).
 //
