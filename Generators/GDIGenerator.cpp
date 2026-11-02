@@ -607,6 +607,7 @@ bool CGDIGenerator_MuriDvOnRelease();
 bool CGDIGenerator_MuriDvFullRangeNote(int dvSetting, BOOL b16_235, CString& msgOut, bool onlyIfNotShown);
 CString CGDIGenerator_MuriDvNoContainerText();	// the reference has no Dolby Vision container (below)
 static void MuriReadDvOutputSettings(int* hdr, int* gamut);	// cat 0x6F and 0x70; defined after MuriReadDevState
+namespace { void SixGStartSweep(); }
 void CGDIGenerator_MuriSetModel(int model);		// 0 = Seven-G, 1 = SIX-G - defined with the Murideo tables below
 CString CGDIGenerator_MuriKey(LPCSTR muriKey);
 const char* CGDIGenerator_MuriModelName();
@@ -777,6 +778,7 @@ BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 			// the guard now only catches a hand-edited 0 in the INI.
 			MuriSetTcpPort((m_muriTcpPort > 0) ? m_muriTcpPort : 23);	// raw-TCP port for colour patches
 			BOOL connected = MuriConnect(m_muriUseNetwork != 0, m_muriIp, m_muriComPort);
+			SixGStartSweep();		// the SIX-G's first patch must be answered - see SixGCmdRgbTriplet
 			// MuriColorSpaceId absent: nothing in this configuration ever told the device a color
 			// space, so ask the device for the one it is in and re-assert THAT with every patch.
 			// Session only, never persisted - it is the device's state, not a choice made here.
@@ -1915,6 +1917,7 @@ namespace {
 	CString		s_muriDiag;
 	int			s_muriModel   = 0;				// 0 = Seven-G, 1 = SIX-G (serial only, 8-bit 0x006C patches, acknowledged commands)
 	int			s_sixgLastAck = -1;				// status of the last SIX-G acknowledgment; -1 = none received
+	bool		s_sixgPatchProven = false;		// has a patch since Init been acknowledged or read back?
 	const DWORD	MURI_BAUD = 115200;				// 115200 8N1, no flow control - per the official UART document
 	void MuriTraceNote(const CString& text);	// the device transcript - see MuriTrace below
 
@@ -2733,6 +2736,10 @@ namespace {
 		return true;
 	}
 
+	// A sweep starts unproven: until one patch is acknowledged or read back, nothing shows
+	// that the device on this port is a SIX-G that takes 0x006C. See SixGCmdRgbTriplet.
+	void SixGStartSweep() { s_sixgPatchProven = false; }
+
 	// 0x006C RGB triplet (Table-29): R G B, background R G B, window size 0-100 %, move
 	// (0 = static). 8-bit input only; the device expands it to its configured output depth.
 	bool SixGCmdRgbTriplet(int r, int g, int b, int bgR, int bgG, int bgB, int size)
@@ -2742,8 +2749,10 @@ namespace {
 		for (int i = 0; i < 7; ++i) d.push_back((BYTE)max(0, min(255, v[i])));
 		d.push_back(0);
 		if (!SixGSendAcked(0x006C, d)) return false;
+		bool answered = (s_sixgLastAck == 0);
 		// Field-test evidence: read the triplet back (0x806C) and record whether the device
-		// holds what was sent. Never fails the send; the raw reply is in the transcript too.
+		// holds what was sent. A mismatch never fails the send; the raw reply is in the
+		// transcript too.
 		if (GetConfig()->GetProfileInt("Debug", "SixGVerifyPatch", 1))
 		{
 			std::string reply;
@@ -2755,10 +2764,23 @@ namespace {
 					bool same = std::equal(d.begin(), d.end(), (const BYTE*)reply.data() + k + 9);
 					note = same ? _T("0x806C read-back matches what was sent")
 								: _T("0x806C read-back DIFFERS from what was sent");
+					answered = true;
 					break;
 				}
 			MuriTraceNote(note);
 		}
+		// A missing acknowledgment is tolerated once the link has shown it works (see
+		// SixGSendAcked), but not on the first patch of a sweep: with neither an ack nor a
+		// read-back, nothing says the patch reached a SIX-G, and measuring would record
+		// whatever was on screen. Failing the send hands it to the patch retry loop and then
+		// to its Retry/Cancel box, as a dead serial link does.
+		if (!answered && !s_sixgPatchProven)
+		{
+			MuriTraceNote(_T("first patch of the sweep: no acknowledgment and no read-back - not measured"));
+			s_muriDiag = LS(IDS_GEN_NO_REPLY);
+			return false;
+		}
+		if (answered) s_sixgPatchProven = true;
 		return true;
 	}
 
