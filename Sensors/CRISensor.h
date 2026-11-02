@@ -64,4 +64,5 @@ private:
 	bool		m_open;
 	CString		m_portName;
 	int			m_instrumentType;	// RC InstrumentType: 0 photometer, 1 colorimeter, 2 spectroradiometer; -1 unknown
+	int			m_lastCode;			// response code of the last answered command (manual 4.5); 0 when none
 };

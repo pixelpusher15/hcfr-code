@@ -38,7 +38,7 @@ namespace
 
 IMPLEMENT_SERIAL(CCRISensor, COneDeviceSensor, 1);
 
-CCRISensor::CCRISensor() : m_open(false), m_instrumentType(-1)
+CCRISensor::CCRISensor() : m_open(false), m_instrumentType(-1), m_lastCode(0)
 {
 	SetName(_T("Colorimetry Research CR-100/250/300"));
 	m_port.m_bQuiet = TRUE;		// failures are reported here, not by CSerialCom message boxes
@@ -80,6 +80,7 @@ void CCRISensor::ClosePort()
 bool CCRISensor::Command(const char* cmd, DWORD timeoutMs, CString& payload, CString& error)
 {
 	payload.Empty(); error.Empty();
+	m_lastCode = 0;
 	if (!m_open) { error = _T("port not open"); return false; }
 
 	PurgeComm(m_port.hComm, PURGE_RXCLEAR);
@@ -129,6 +130,7 @@ bool CCRISensor::Command(const char* cmd, DWORD timeoutMs, CString& payload, CSt
 	}
 	field[3] = answer.Mid(pos);
 	int code = _ttoi(field[1]);
+	m_lastCode = code;
 	if (field[0] == _T("OK") && code >= 0)
 	{
 		payload = field[3].IsEmpty() ? field[2] : field[3];
@@ -216,7 +218,18 @@ CColor CCRISensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int /*
 	// exposure the meter may choose in the dark (manual section 2.2.2).
 	DWORD measureMs = (DWORD)GetConfig()->GetProfileInt("CRISensor", "MeasureTimeoutMs", 60000);
 	CString payload, err;
-	if (!Command("M", measureMs, payload, err) || !Command("RM XYZ", 5000, payload, err))
+	bool captured = Command("M", measureMs, payload, err);
+	if (!captured && (m_lastCode == -304 || m_lastCode == -305))
+	{
+		// ER:-304 "Light intensity too low for range" and ER:-305 "Light intensity too low or
+		// unmeasurable" (manual 4.3.4.1, 4.5) are what a black patch below the meter's floor
+		// returns. That is a reading of no light, not a failure: record it as zero, so a
+		// near-black sweep does not stop on every dark patch.
+		CString n; n.Format(_T("ER:%d on M: light below the meter's floor, recorded as XYZ 0 0 0"), m_lastCode);
+		Note(n);
+		return CColor(0., 0., 0.);
+	}
+	if (!captured || !Command("RM XYZ", 5000, payload, err))
 	{
 		CString msg; msg.Format(LS(IDS_CRI_NO_MEASUREMENT), (LPCTSTR)err);
 		SetMeasureValidity(FALSE);
