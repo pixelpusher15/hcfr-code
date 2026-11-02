@@ -4358,6 +4358,8 @@ BEGIN
     IDS_ADMESY_NO_MEASUREMENT       "Die Admesy-Sonde hat keine Messung geliefert:\n%s"
     IDS_ADMESY_NOT_MEASUREMENT      "Die Admesy-Sonde hat etwas geantwortet, das keine Messung ist:\n%s"
     IDS_ADMESY_CLIP                 "Die Admesy-Sonde meldet bei diesem Feld Sättigung (Clip); die Messung wurde verworfen."
+    IDS_GEN_SIXG_FIRST_PATCH_ANSWERED "Der Murideo SIX-G an %s hat geantwortet, das erste Testbild aber weder bestätigt noch zurückgelesen; es wurde nichts gemessen.\nBitte hängen Sie DeviceTranscript.log (neben ColorHCFR.log) an Ihren Bericht an; setzen Sie [Debug] DeviceTranscript=1 in ColorHCFR.ini, falls die Datei nicht geschrieben wird.\nWählen Sie Wiederholen, um das Testbild erneut zu senden, oder Abbrechen, um die Sequenz zu beenden."
+    IDS_GEN_SIXG_FIRST_PATCH_SILENT "An %s hat nichts geantwortet: Das erste Testbild wurde weder bestätigt noch zurückgelesen, und kein Murideo hat auf eine Identifikationsanfrage geantwortet; es wurde nichts gemessen.\nPrüfen Sie Kabel und COM-Port. Bitte hängen Sie DeviceTranscript.log (neben ColorHCFR.log) an Ihren Bericht an; setzen Sie [Debug] DeviceTranscript=1 in ColorHCFR.ini, falls die Datei nicht geschrieben wird.\nWählen Sie Wiederholen für einen neuen Versuch oder Abbrechen, um die Sequenz zu beenden."
     IDS_GEN_SIXG_HDR_OFF            "SDR (HDR aus)"
     IDS_GEN_SIXG_HDR_SLOT           "HDR (DRM %d)"
     IDS_GEN_SIXG_HDR_SLOT_EOTF      "HDR (DRM %d): %s"

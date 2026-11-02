@@ -4371,6 +4371,8 @@ BEGIN
     IDS_ADMESY_NO_MEASUREMENT       "The Admesy probe did not return a measurement:\n%s"
     IDS_ADMESY_NOT_MEASUREMENT      "The Admesy probe answered with something that is not a measurement:\n%s"
     IDS_ADMESY_CLIP                 "The Admesy probe reports saturation (Clip) on this patch; the reading was discarded."
+    IDS_GEN_SIXG_FIRST_PATCH_ANSWERED "The Murideo SIX-G on %s answered, but it neither acknowledged nor read back the first patch, so nothing was measured.\nPlease attach DeviceTranscript.log (next to ColorHCFR.log) to your report; set [Debug] DeviceTranscript=1 in ColorHCFR.ini if it is not written.\nChoose Retry to send the patch again, or Cancel to stop the sequence."
+    IDS_GEN_SIXG_FIRST_PATCH_SILENT "Nothing answered on %s: the first patch was neither acknowledged nor read back, and no Murideo answered an identify request, so nothing was measured.\nCheck the cable and the COM port. Please attach DeviceTranscript.log (next to ColorHCFR.log) to your report; set [Debug] DeviceTranscript=1 in ColorHCFR.ini if it is not written.\nChoose Retry to try again, or Cancel to stop the sequence."
     IDS_GEN_SIXG_HDR_OFF            "SDR (HDR off)"
     IDS_GEN_SIXG_HDR_SLOT           "HDR (DRM %d)"
     IDS_GEN_SIXG_HDR_SLOT_EOTF      "HDR (DRM %d): %s"

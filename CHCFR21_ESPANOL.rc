@@ -4489,6 +4489,8 @@ BEGIN
     IDS_ADMESY_NO_MEASUREMENT       "La sonda Admesy no devolvió ninguna medida:\n%s"
     IDS_ADMESY_NOT_MEASUREMENT      "La sonda Admesy respondió algo que no es una medida:\n%s"
     IDS_ADMESY_CLIP                 "La sonda Admesy indica saturación (Clip) en este parche; la medida se ha descartado."
+    IDS_GEN_SIXG_FIRST_PATCH_ANSWERED "El Murideo SIX-G en %s respondió, pero no confirmó ni devolvió el primer parche, así que no se midió nada.\nAdjunte DeviceTranscript.log (junto a ColorHCFR.log) a su informe; indique [Debug] DeviceTranscript=1 en ColorHCFR.ini si no se escribe.\nElija Reintentar para enviar de nuevo el parche, o Cancelar para detener la secuencia."
+    IDS_GEN_SIXG_FIRST_PATCH_SILENT "Nada respondió en %s: el primer parche no se confirmó ni se devolvió, y ningún Murideo respondió a una solicitud de identificación, así que no se midió nada.\nCompruebe el cable y el puerto COM. Adjunte DeviceTranscript.log (junto a ColorHCFR.log) a su informe; indique [Debug] DeviceTranscript=1 en ColorHCFR.ini si no se escribe.\nElija Reintentar para volver a intentarlo, o Cancelar para detener la secuencia."
     IDS_GEN_SIXG_HDR_OFF            "SDR (HDR desactivado)"
     IDS_GEN_SIXG_HDR_SLOT           "HDR (DRM %d)"
     IDS_GEN_SIXG_HDR_SLOT_EOTF      "HDR (DRM %d): %s"

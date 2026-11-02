@@ -607,6 +607,7 @@ bool CGDIGenerator_MuriDvOnRelease();
 bool CGDIGenerator_MuriDvFullRangeNote(int dvSetting, BOOL b16_235, CString& msgOut, bool onlyIfNotShown);
 CString CGDIGenerator_MuriDvNoContainerText();	// the reference has no Dolby Vision container (below)
 static void MuriReadDvOutputSettings(int* hdr, int* gamut);	// cat 0x6F and 0x70; defined after MuriReadDevState
+static int MuriSerialReadValue(int readKeyword);
 namespace { void SixGStartSweep(); }
 void CGDIGenerator_MuriSetModel(int model);		// 0 = Seven-G, 1 = SIX-G - defined with the Murideo tables below
 CString CGDIGenerator_MuriKey(LPCSTR muriKey);
@@ -1918,6 +1919,8 @@ namespace {
 	int			s_muriModel   = 0;				// 0 = Seven-G, 1 = SIX-G (serial only, 8-bit 0x006C patches, acknowledged commands)
 	int			s_sixgLastAck = -1;				// status of the last SIX-G acknowledgment; -1 = none received
 	bool		s_sixgPatchProven = false;		// has a patch since Init been acknowledged or read back?
+	int			s_sixgFirstPatchFail = 0;		// why the last unproven first patch failed: 0 none,
+												// 1 a Murideo answered 0x8061 but not the patch, 2 nothing answered
 	const DWORD	MURI_BAUD = 115200;				// 115200 8N1, no flow control - per the official UART document
 	void MuriTraceNote(const CString& text);	// the device transcript - see MuriTrace below
 
@@ -2738,7 +2741,7 @@ namespace {
 
 	// A sweep starts unproven: until one patch is acknowledged or read back, nothing shows
 	// that the device on this port is a SIX-G that takes 0x006C. See SixGCmdRgbTriplet.
-	void SixGStartSweep() { s_sixgPatchProven = false; }
+	void SixGStartSweep() { s_sixgPatchProven = false; s_sixgFirstPatchFail = 0; }
 
 	// 0x006C RGB triplet (Table-29): R G B, background R G B, window size 0-100 %, move
 	// (0 = static). 8-bit input only; the device expands it to its configured output depth.
@@ -2750,10 +2753,11 @@ namespace {
 		d.push_back(0);
 		if (!SixGSendAcked(0x006C, d)) return false;
 		bool answered = (s_sixgLastAck == 0);
+		const bool verify = GetConfig()->GetProfileInt("Debug", "SixGVerifyPatch", 1) != 0;
 		// Field-test evidence: read the triplet back (0x806C) and record whether the device
 		// holds what was sent. A mismatch never fails the send; the raw reply is in the
 		// transcript too.
-		if (GetConfig()->GetProfileInt("Debug", "SixGVerifyPatch", 1))
+		if (verify)
 		{
 			std::string reply;
 			MuriSerialXfer(MuriBuildFrame(0x806C, std::vector<BYTE>()), reply, 32);
@@ -2773,14 +2777,30 @@ namespace {
 		// SixGSendAcked), but not on the first patch of a sweep: with neither an ack nor a
 		// read-back, nothing says the patch reached a SIX-G, and measuring would record
 		// whatever was on screen. Failing the send hands it to the patch retry loop and then
-		// to its Retry/Cancel box, as a dead serial link does.
+		// to its Retry/Cancel box (see DisplayRGBColorMurideo).
 		if (!answered && !s_sixgPatchProven)
 		{
-			MuriTraceNote(_T("first patch of the sweep: no acknowledgment and no read-back - not measured"));
+			// Ask the timing (0x8061, the identify probe MuriSerialIdentify uses): an 0xAB-framed
+			// answer proves a Murideo is on this port, so the box can say "it answered but did
+			// not take the patch" rather than "nothing is there".
+			const bool identified = MuriSerialReadValue(0x8061) >= 0;
+			if (identified && !verify)
+			{
+				// [Debug] SixGVerifyPatch=0 is the opt-out for a firmware that answers neither
+				// acks nor read-backs: there the identify is the only proof available, and
+				// refusing it would stop every sweep at its first patch with no way around it.
+				MuriTraceNote(_T("first patch: no acknowledgment, read-back off; 0x8061 answered - accepted"));
+				s_sixgPatchProven = true;
+				return true;
+			}
+			s_sixgFirstPatchFail = identified ? 1 : 2;
+			MuriTraceNote(identified
+				? _T("first patch of the sweep: no acknowledgment and no read-back, but 0x8061 answered - not measured")
+				: _T("first patch of the sweep: no acknowledgment, no read-back, no answer to 0x8061 - not measured"));
 			s_muriDiag = LS(IDS_GEN_NO_REPLY);
 			return false;
 		}
-		if (answered) s_sixgPatchProven = true;
+		if (answered) { s_sixgPatchProven = true; s_sixgFirstPatchFail = 0; }
 		return true;
 	}
 
@@ -5173,7 +5193,13 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 		// Same message pair serves every wired generator; the caption names the device. The
 		// Seven-G reaches both arms of this depending on the transport it is configured for.
 		UINT nLostMsg = m_muriUseNetwork ? IDS_GEN_NETWORK_LINK_LOST : IDS_GEN_SERIAL_LINK_LOST;
-		if (GetColorApp()->InMeasureMessageBox(LS(nLostMsg), CGDIGenerator_MuriModelName(),
+		CString lostText = LS(nLostMsg);
+		// A SIX-G whose first patch was never proven gets its own text: whether a Murideo
+		// answered at all, and the transcript to send, instead of "reconnect it".
+		if (s_muriModel == 1 && s_sixgFirstPatchFail != 0)
+			lostText.Format(LS(s_sixgFirstPatchFail == 1 ? IDS_GEN_SIXG_FIRST_PATCH_ANSWERED : IDS_GEN_SIXG_FIRST_PATCH_SILENT),
+				(LPCTSTR)m_muriComPort);
+		if (GetColorApp()->InMeasureMessageBox(lostText, CGDIGenerator_MuriModelName(),
 			MB_RETRYCANCEL | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND) != IDRETRY)
 			break;
 		// Retry is the user saying they have reconnected the device. MuriCmdRgbTriplet
