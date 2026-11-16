@@ -7991,6 +7991,74 @@ static void RunT55()
         bad[60] ^= 0x01;
         if (MurideoFindReply(&bad[0], (int)bad.size(), 0x807D, &at, &len))
             Fail("T55 (k) a reply with a wrong checksum was accepted");
+
+        // five unsolicited acknowledgments before the 0x807D reply (65 bytes of them)
+        std::vector<unsigned char> five;
+        for (int k = 0; k < 5; k++)
+            five.insert(five.end(), acks.begin(), acks.begin() + 13);
+        five.insert(five.end(), crlfFirst.begin() + 2, crlfFirst.end());
+        at = len = -1;
+        if (five.size() != 65 + 138 || !MurideoFindReply(&five[0], (int)five.size(), 0x807D, &at, &len)
+            || at != 65 + 9 || len != 128 || memcmp(&five[at], pkt, 128) != 0)
+            Fail("T55 (k) 0x807D reply after five acknowledgments not found (at %d len %d)", at, len);
+
+        // (l) acknowledgments: AB 00 00 08 00 00 00 FF FF KWlo KWhi status CKSUM
+        if (MurideoFindAck(&acks[0], (int)acks.size(), 0x007C) != 0 || MurideoFindAck(&acks[0], (int)acks.size(), 0x007D) != 0)
+            Fail("T55 (l) the device's 0x007C / 0x007D acknowledgments not read as status 0");
+        if (MurideoFindAck(&acks[0], (int)acks.size(), 0x007F) != -1 || MurideoFindAck(&mode[0], (int)mode.size(), 0x807F) != -1)
+            Fail("T55 (l) an acknowledgment found for a command that has none");
+        std::vector<unsigned char> refused(acks.begin(), acks.begin() + 13);
+        refused[11] = 3;
+        refused[12] = (unsigned char)(refused[12] - 3);		// checksum stays valid
+        if (MurideoFindAck(&refused[0], 13, 0x007C) != 3)
+            Fail("T55 (l) a refusal (status 3) not read as 3");
+        refused[12] ^= 0x10;
+        if (MurideoFindAck(&refused[0], 13, 0x007C) != -1)
+            Fail("T55 (l) an acknowledgment with a wrong checksum was accepted");
+    }
+
+    // (m) HCFR's armed state: VSIF mode User + the Dolby VSIF + one of HCFR's packets
+    {
+        unsigned char v[VSIF_BYTES], p[PACKET_BYTES];
+        BuildDolbyVsif(v);
+        const int modes[3] = { RUN_MODE_PERCEPTUAL, RUN_MODE_ABSOLUTE, RUN_MODE_RELATIVE };
+        for (int m = 0; m < 3; m++)
+        {
+            BuildMetadataPacket(modes[m], p);
+            if (!IsHcfrArmedState(1, v, p))
+                Fail("T55 (m) armed state with run mode %d not recognized", modes[m]);
+            if (IsHcfrArmedState(0, v, p) || IsHcfrArmedState(2, v, p))
+                Fail("T55 (m) VSIF mode Auto / Stop taken for armed");
+        }
+        BuildMetadataPacket(RUN_MODE_DEFAULT, p);
+        if (IsHcfrArmedState(1, v, p))
+            Fail("T55 (m) the device's default packet taken for HCFR's");
+        BuildMetadataPacket(RUN_MODE_ABSOLUTE, p);
+        std::vector<unsigned char> manual = Hex(kManual0080);
+        if (manual.size() == 41 && IsHcfrArmedState(1, &manual[9], p))
+            Fail("T55 (m) another VSIF taken for HCFR's");
+    }
+
+    // (n) the found state's hex form in the INI round-trips; malformed text is refused
+    {
+        unsigned char all[160], back[160];
+        for (int i = 0; i < 160; i++) all[i] = (unsigned char)(i * 37 + 11);
+        char hex[321];
+        BytesToHex(all, 160, hex);
+        if (strlen(hex) != 320 || !HexToBytes(hex, back, 160) || memcmp(all, back, 160) != 0)
+            Fail("T55 (n) 160 bytes do not round-trip through hex");
+        hex[319] = 0;
+        if (HexToBytes(hex, back, 160))
+            Fail("T55 (n) a short hex string accepted");
+        BytesToHex(all, 160, hex);
+        hex[5] = 'G';
+        if (HexToBytes(hex, back, 160))
+            Fail("T55 (n) a non-hex digit accepted");
+        if (HexToBytes("", back, 160))
+            Fail("T55 (n) an empty INI value accepted");
+        std::string longer = std::string(hex).substr(0, 5) + "0" + std::string(hex).substr(6) + "AB";
+        if (HexToBytes(longer.c_str(), back, 160))
+            Fail("T55 (n) a hex string longer than the record accepted");
     }
 }
 

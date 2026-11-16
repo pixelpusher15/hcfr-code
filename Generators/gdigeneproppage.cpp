@@ -142,6 +142,7 @@ extern CString     CGDIGenerator_MuriKey(LPCSTR muriKey);
 extern bool        CGDIGenerator_SixGHdrSlots(const CString& comPort, int eotfOut[8]);
 extern bool        CGDIGenerator_SixGSurveyStep(const CString& comPort, int id, int& ack, int& readBack);
 extern bool        CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& comPort, int setting, CString& msgOut);
+extern void        CGDIGenerator_MuriDvTransportCommitted(bool useNet, const CString& ip, const CString& comPort);
 
 IMPLEMENT_DYNCREATE(CGDIGenePropPage, CPropertyPageWithHelp)
 
@@ -1459,9 +1460,9 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	// is the stored setting (libHCFR/DolbyVisionTunnel.h, RunModeForSetting).
 	MK_LBL(m_lblDv, LS(IDS_GEN_MURI_DV_LABEL)); MK_CB(m_dvCombo, IDC_MURI_DV_COMBO, 80);
 	m_dvCombo.AddString(LS(IDS_GEN_MURI_DV_OFF));
-	m_dvCombo.AddString(_T("Verify / Absolute"));
-	m_dvCombo.AddString(_T("Calibrate / Relative"));
-	m_dvCombo.AddString(_T("Perceptual"));
+	m_dvCombo.AddString(LS(IDS_GEN_MURI_DV_VERIFY));
+	m_dvCombo.AddString(LS(IDS_GEN_MURI_DV_CALIBRATE));
+	m_dvCombo.AddString(LS(IDS_GEN_MURI_DV_PERCEPTUAL));
 	y += 20;
 	{ CPoint p = M.at(CX, y); m_applyBtn.Create(LS(IDS_GEN_APPLY), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, CRect(p.x, p.y, p.x + M.w(58), p.y + M.ht(14)), this, IDC_MURI_APPLY_BTN); m_applyBtn.SetFont(font); }
 	{ CPoint p = M.at(CX + 66, y); m_closeBtn.Create(LS(IDS_GEN_CLOSE), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, CRect(p.x, p.y, p.x + M.w(58), p.y + M.ht(14)), this, IDC_MURI_CLOSE_BTN); m_closeBtn.SetFont(font); }
@@ -1607,6 +1608,10 @@ void CMuriSettingsDlg::OnApply()
 		// Stay open: the status line is the only place this failure is reported.
 		if (landed) m_applied = TRUE;
 		m_status.SetWindowText(msg);
+		// A Dolby Vision change that could not even be attempted is said in a box too: the
+		// device stays as it was (an Off did not happen) and the stored setting with it.
+		int dvSel = m_dvCombo.GetCurSel(); if (dvSel < 0) dvSel = 0;
+		if (dvSel != m_initDv) MessageBox(msg, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
 		return;
 	}
 	m_applied = TRUE;
@@ -1622,7 +1627,10 @@ void CMuriSettingsDlg::OnApply()
 		{ CWaitCursor wait; dvOk = CGDIGenerator_MuriDvApply(net, ip, com, dv, dvMsg); }
 		if (!dvOk)
 		{
+			// The stored setting stays as it was (an Off that did not take leaves the device
+			// engaged, and the INI says so); the box says what happened.
 			m_status.SetWindowText(dvMsg);
+			MessageBox(dvMsg, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
 			return;
 		}
 		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriDolbyVision"), dv);
@@ -1651,6 +1659,13 @@ void CMuriSettingsDlg::PersistTransport()
 		GetConfig()->WriteProfileString("GDIGenerator",MURIKEY("MuriComPort"),com);
 	}
 	GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriUseNetwork"), useNet ? 1 : 0);
+	// Committed: a device of this model in Dolby Vision at another address is put back.
+	{
+		CString ip, com;
+		m_ipEdit.GetWindowText(ip); ip.Trim();
+		m_comCombo.GetWindowText(com); com.Trim();
+		CGDIGenerator_MuriDvTransportCommitted(useNet, ip, com);
+	}
 }
 
 // One setting, by its index in the Apply batch. Called only for the ones the device

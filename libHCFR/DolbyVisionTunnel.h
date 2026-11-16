@@ -345,6 +345,69 @@ namespace DolbyVisionTunnel
 		}
 		return false;
 	}
+
+	// The acknowledgment of a set command in a received byte stream: AB 00 00 08 00 00 00
+	// FF FF KWlo KWhi status CKSUM (as the SEVEN-G sends them, sevengdv2 log 2026-11-11;
+	// the SIX-G document's Table-3: 0 executed, 1 checksum error, 2 invalid command, 3
+	// failed to execute, 4 invalid in the current mode). Returns the status, or -1 when no
+	// valid acknowledgment for this keyword is there.
+	inline int MurideoFindAck(const unsigned char* b, int n, int keyword)
+	{
+		for (int i = 0; i + 13 <= n; i++)
+		{
+			if (b[i] != 0xAB || b[i + 1] != 0 || b[i + 2] != 0 || b[i + 3] != 8) continue;
+			unsigned int sum = 0;
+			for (int k = 0; k < 13; k++) sum += b[i + k];
+			if ((sum & 0xFF) != 0) continue;
+			if (b[i + 7] == 0xFF && b[i + 8] == 0xFF && b[i + 9] == (keyword & 0xFF) && b[i + 10] == ((keyword >> 8) & 0xFF))
+				return b[i + 11];
+		}
+		return -1;
+	}
+
+	// True when a device holds exactly what HCFR arms: VSIF mode User, the Dolby VSIF and
+	// one of HCFR's run-mode packets. Such a device was left engaged by an earlier session,
+	// so what it holds now is not what to put back.
+	inline bool IsHcfrArmedState(int vsifMode, const unsigned char vsif[VSIF_BYTES], const unsigned char meta[PACKET_BYTES])
+	{
+		if (vsifMode != 1) return false;
+		unsigned char v[VSIF_BYTES];
+		BuildDolbyVsif(v);
+		for (int i = 0; i < VSIF_BYTES; i++) if (v[i] != vsif[i]) return false;
+		const int modes[3] = { RUN_MODE_PERCEPTUAL, RUN_MODE_ABSOLUTE, RUN_MODE_RELATIVE };
+		for (int m = 0; m < 3; m++)
+		{
+			unsigned char p[PACKET_BYTES];
+			BuildMetadataPacket(modes[m], p);
+			int i = 0;
+			while (i < PACKET_BYTES && p[i] == meta[i]) i++;
+			if (i == PACKET_BYTES) return true;
+		}
+		return false;
+	}
+
+	// Bytes <-> upper-case hex, for the found state kept in the INI. out needs 2n + 1 chars.
+	inline void BytesToHex(const unsigned char* b, int n, char* out)
+	{
+		static const char h[] = "0123456789ABCDEF";
+		for (int i = 0; i < n; i++) { out[2 * i] = h[b[i] >> 4]; out[2 * i + 1] = h[b[i] & 15]; }
+		out[2 * n] = 0;
+	}
+	// Exactly 2n hex digits and nothing else, or false.
+	inline bool HexToBytes(const char* s, unsigned char* b, int n)
+	{
+		for (int i = 0; i < 2 * n; i++)
+		{
+			const char c = s[i];
+			int v;
+			if (c >= '0' && c <= '9') v = c - '0';
+			else if (c >= 'A' && c <= 'F') v = c - 'A' + 10;
+			else if (c >= 'a' && c <= 'f') v = c - 'a' + 10;
+			else return false;
+			if (i & 1) b[i / 2] = (unsigned char)(b[i / 2] | v); else b[i / 2] = (unsigned char)(v << 4);
+		}
+		return s[2 * n] == 0;
+	}
 }
 
 #endif // DOLBYVISIONTUNNEL_H_INCLUDED
