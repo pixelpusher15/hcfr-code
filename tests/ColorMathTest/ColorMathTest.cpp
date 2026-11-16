@@ -8039,12 +8039,19 @@ static void RunT55()
             Fail("T55 (m) the manual's 0x0080 example is %d bytes, not 41", (int)manual.size());
         else if (IsHcfrArmedState(1, &manual[9], p))
             Fail("T55 (m) another VSIF taken for HCFR's");
-        // the armed VSIF and packet but VSIF mode Auto: a half-restored device is not armed
+        // VSIF mode User + the Dolby VSIF + the device's default packet - the state after a
+        // restore whose 0x007D went back and whose 0x0080 did not - is not armed
         BuildMetadataPacket(RUN_MODE_ABSOLUTE, p);
         unsigned char mixed[PACKET_BYTES];
         BuildMetadataPacket(RUN_MODE_DEFAULT, mixed);
         if (IsHcfrArmedState(1, v, mixed))
             Fail("T55 (m) VSIF User + Dolby VSIF + the default packet (half-restored) taken for armed");
+        // The rule: armed = VSIF mode User AND HCFR's VSIF AND one of HCFR's packets. A device
+        // that rebooted keeps its stored VSIF and packet but comes back in VSIF mode Auto
+        // (UART Table-38), which is not sending HCFR's VSIF: with HCFR's VSIF and packet but
+        // mode Auto it is not armed.
+        if (IsHcfrArmedState(0, v, p))
+            Fail("T55 (m) VSIF mode Auto + HCFR's VSIF + HCFR's Absolute packet taken for armed");
     }
 
     // (n) the found state's hex form in the INI round-trips; malformed text is refused

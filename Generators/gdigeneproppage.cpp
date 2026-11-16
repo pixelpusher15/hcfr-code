@@ -1633,6 +1633,8 @@ void CMuriSettingsDlg::OnApply()
 			MessageBox(dvMsg, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
 			return;
 		}
+		if (!dvMsg.IsEmpty())		// done, with a note (the closing black did not show)
+			MessageBox(dvMsg, CString(CGDIGenerator_MuriModelName()), MB_ICONWARNING);
 		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriDolbyVision"), dv);
 		m_initDv = dv;
 	}
