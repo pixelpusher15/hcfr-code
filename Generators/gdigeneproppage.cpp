@@ -82,6 +82,7 @@ static char THIS_FILE[] = __FILE__;
 #define IDC_MURI_EDID_COPY_BTN    1744
 #define IDC_MURI_EDID_CLOSE_BTN   1745
 #define IDC_SIXG_SURVEY_BTN       1746		// main-panel "Pattern survey" button (SIX-G only)
+#define IDC_MURI_DV_COMBO         1747		// settings dialog: Dolby Vision off / map mode
 #define IDC_SIXG_SURVEY_STATUS    1760
 #define IDC_SIXG_SURVEY_NAME      1761
 #define IDC_SIXG_SURVEY_SKIP      1762
@@ -140,6 +141,7 @@ extern CString     CGDIGenerator_MuriKey(LPCSTR muriKey);
 #define MURIKEY(key) ((LPCSTR)CGDIGenerator_MuriKey(key))
 extern bool        CGDIGenerator_SixGHdrSlots(const CString& comPort, int eotfOut[8]);
 extern bool        CGDIGenerator_SixGSurveyStep(const CString& comPort, int id, int& ack, int& readBack);
+extern bool        CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& comPort, int setting, CString& msgOut);
 
 IMPLEMENT_DYNCREATE(CGDIGenePropPage, CPropertyPageWithHelp)
 
@@ -1301,7 +1303,7 @@ BOOL CPGenSettingsDlg::PreTranslateMessage(MSG* pMsg)
 
 // ---- Murideo Seven-G settings dialog ----------------------------------------
 CMuriSettingsDlg::CMuriSettingsDlg(CWnd* pParent) : CDialog(CMuriSettingsDlg::IDD, pParent),
-	m_applied(FALSE), m_initTiming(-1), m_initCs(-1), m_initGamut(-1), m_initHdr(-1), m_initDepth(-1) {}
+	m_applied(FALSE), m_initTiming(-1), m_initCs(-1), m_initGamut(-1), m_initHdr(-1), m_initDepth(-1), m_initDv(0) {}
 
 BEGIN_MESSAGE_MAP(CMuriSettingsDlg, CDialog)
 	ON_BN_CLICKED(IDC_MURI_TEST_BTN, OnTest)
@@ -1452,6 +1454,14 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	MK_LBL(m_lblDepth, LS(IDS_GEN_BIT_DEPTH)); MK_CB(m_depthCombo, IDC_MURI_DEPTH_COMBO, 60);
 	m_depthCombo.AddString(_T("8 bit")); m_depthCombo.AddString(_T("10 bit"));
 	if (sixG) { m_depthCombo.AddString(_T("12 bit")); m_depthCombo.AddString(_T("16 bit")); }	// SIX-G output deep colour (Table-8)
+	y += 15;
+	// Dolby Vision: Off, or the map mode, worded as the PGenerator dialog words it. The index
+	// is the stored setting (libHCFR/DolbyVisionTunnel.h, RunModeForSetting).
+	MK_LBL(m_lblDv, LS(IDS_GEN_MURI_DV_LABEL)); MK_CB(m_dvCombo, IDC_MURI_DV_COMBO, 80);
+	m_dvCombo.AddString(LS(IDS_GEN_MURI_DV_OFF));
+	m_dvCombo.AddString(_T("Verify / Absolute"));
+	m_dvCombo.AddString(_T("Calibrate / Relative"));
+	m_dvCombo.AddString(_T("Perceptual"));
 	y += 20;
 	{ CPoint p = M.at(CX, y); m_applyBtn.Create(LS(IDS_GEN_APPLY), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, CRect(p.x, p.y, p.x + M.w(58), p.y + M.ht(14)), this, IDC_MURI_APPLY_BTN); m_applyBtn.SetFont(font); }
 	{ CPoint p = M.at(CX + 66, y); m_closeBtn.Create(LS(IDS_GEN_CLOSE), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, CRect(p.x, p.y, p.x + M.w(58), p.y + M.ht(14)), this, IDC_MURI_CLOSE_BTN); m_closeBtn.SetFont(font); }
@@ -1491,6 +1501,10 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	m_gamutCombo.SetCurSel(iGamut < 0 ? 0 : iGamut);
 	m_hdrCombo.SetCurSel(iHdr     < 0 ? 0 : iHdr);
 	m_depthCombo.SetCurSel(iDepth < 0 ? 0 : iDepth);
+	// Off when absent: Off is the default, and with it nothing about the device changes.
+	int iDv = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriDolbyVision"),0);
+	if (iDv < 0 || iDv >= m_dvCombo.GetCount()) iDv = 0;
+	m_dvCombo.SetCurSel(iDv);
 	bool haveTiming = false;
 	{
 		int gi = 0, ii = 0;
@@ -1541,6 +1555,7 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	m_initGamut = iGamut;
 	m_initHdr   = iHdr;
 	m_initDepth = iDepth;
+	m_initDv    = iDv;
 	return TRUE;
 }
 
@@ -1595,6 +1610,24 @@ void CMuriSettingsDlg::OnApply()
 		return;
 	}
 	m_applied = TRUE;
+	// Dolby Vision, only when the choice changed: engage in the chosen map mode and read the
+	// packet back, or Off - put back what the engage found. Persisted only once the device
+	// confirmed it; a failure keeps the dialog open with the reason.
+	int dv = m_dvCombo.GetCurSel(); if (dv < 0) dv = 0;
+	if (dv != m_initDv)
+	{
+		m_status.SetWindowText(LS(IDS_GEN_CONNECTING));
+		m_status.UpdateWindow();
+		CString dvMsg; bool dvOk;
+		{ CWaitCursor wait; dvOk = CGDIGenerator_MuriDvApply(net, ip, com, dv, dvMsg); }
+		if (!dvOk)
+		{
+			m_status.SetWindowText(dvMsg);
+			return;
+		}
+		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriDolbyVision"), dv);
+		m_initDv = dv;
+	}
 	EndDialog(IDOK);
 }
 

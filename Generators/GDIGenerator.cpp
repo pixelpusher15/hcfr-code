@@ -42,6 +42,7 @@
 #include <ws2tcpip.h>				// InetPtonA - inet_addr is deprecated and cannot report failure
 #pragma comment(lib, "ws2_32.lib")	// (stdafx defines VC_EXTRALEAN, so windows.h skips winsock.h - no conflict)
 #include "../MeasurePerf.h"
+#include "../libHCFR/DolbyVisionTunnel.h"	// Murideo Dolby Vision: packet, VSIF, tunnel pixels, frames (T55)
 
 #include <string>
 #include <vector>
@@ -598,6 +599,8 @@ namespace
 }
 namespace { bool DvdoOpen(const CString& comPort, int outputFormat, CString* fwOut, bool sendSetup); void DvdoClose(); }
 namespace { bool MuriConnect(bool useNet, const CString& ip, const CString& com, bool establish = false); void MuriDisconnect(); void MuriSetTcpPort(int port); void MuriClose(); }
+namespace { UINT MuriDvEngage(int runMode, int* failKw); CString MuriDvFailText(UINT fail, int kw); bool MuriDvRestore(); bool MuriDvIsEngaged(); }
+void CGDIGenerator_MuriDvOnRelease();
 void CGDIGenerator_MuriSetModel(int model);		// 0 = Seven-G, 1 = SIX-G - defined with the Murideo tables below
 CString CGDIGenerator_MuriKey(LPCSTR muriKey);
 const char* CGDIGenerator_MuriModelName();
@@ -771,6 +774,35 @@ BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 					GetColorApp()->InMeasureMessageBox(LS(m_nDisplayMode == DISPLAY_SIXG ? IDS_GEN_SIXG_INIT_FAIL : IDS_GEN_MURI_INIT_FAIL),
 						CGDIGenerator_MuriModelName(), MB_ICONERROR);
 				m_initShowedError = TRUE;
+			}
+			else
+			{
+				// Dolby Vision (Murideo settings). Off: nothing is sent, unless an earlier
+				// engage of this session is still on the device, which then gets back what
+				// that engage found. On: the tunnel is video range only, so a 0-255 page is
+				// refused rather than rewritten (the decision #274 took for the PGenerator).
+				const int dvSetting = GetConfig()->GetProfileInt("GDIGenerator", CGDIGenerator_MuriKey("MuriDolbyVision"), 0);
+				if ( DolbyVisionTunnel::SettingEngages(dvSetting) )
+				{
+					CString msg;
+					if ( ! m_b16_235 )
+						msg.Format(LS(IDS_GEN_MURI_DV_NEEDS_LIMITED), CGDIGenerator_MuriModelName(), CGDIGenerator_MuriModelName());
+					else
+					{
+						int kw = 0;
+						UINT fail = MuriDvEngage(DolbyVisionTunnel::RunModeForSetting(dvSetting), &kw);
+						if ( fail )
+							msg = MuriDvFailText(fail, kw);
+					}
+					if ( ! msg.IsEmpty() )
+					{
+						m_initShowedError = TRUE;
+						GetColorApp()->InMeasureMessageBox(msg, CGDIGenerator_MuriModelName(), MB_ICONERROR);
+						connected = FALSE;
+					}
+				}
+				else if ( MuriDvIsEngaged() )
+					MuriDvRestore();
 			}
 			bOk = bOk && connected;	// combine with the base CGenerator::Init result, don't mask its failure
 		}
@@ -2042,18 +2074,15 @@ namespace {
 	//   CKSUM = (0x100 - sum(every byte AA..last data)) & 0xFF  (CheckSum8 2s-comp)
 	// Verified against three worked examples in the manual (timing/colourspace,
 	// IRE window, and the 15-byte RGB triplet). Header AA = PC->device.
+	// The bytes come from DolbyVisionTunnel::MurideoFrame (libHCFR), which T55 checks against
+	// the document's worked examples. Data longer than the one-byte LEN allows (250 bytes)
+	// gives an empty frame; no command HCFR sends comes near it.
 	std::string MuriBuildFrame(int keyword, const std::vector<BYTE>& data)
 	{
-		std::vector<BYTE> f;
-		f.push_back(0xAA); f.push_back(0x00); f.push_back(0x00);
-		f.push_back((BYTE)(5 + data.size()));				// LEN
-		f.push_back(0x00); f.push_back(0x00); f.push_back(0x00);
-		f.push_back((BYTE)(keyword & 0xFF));				// keyword low byte first
-		f.push_back((BYTE)((keyword >> 8) & 0xFF));
-		f.insert(f.end(), data.begin(), data.end());
-		int sum = 0; for (size_t i = 0; i < f.size(); ++i) sum += f[i];
-		f.push_back((BYTE)((0x100 - (sum & 0xFF)) & 0xFF));	// 2s-complement checksum
-		return std::string((const char*)&f[0], f.size());
+		unsigned char f[10 + 250];
+		const int n = DolbyVisionTunnel::MurideoFrame(keyword, data.empty() ? NULL : &data[0],
+			(int)data.size(), f, (int)sizeof(f));
+		return (n > 0) ? std::string((const char*)f, (size_t)n) : std::string();
 	}
 
 	bool MuriSerialWriteRaw(const std::string& bytes)
@@ -2164,8 +2193,10 @@ namespace {
 
 	// Like MuriTcpSendRaw but keeps the reply (for read commands such as EDID, which
 	// answer with an 0xAB frame carrying the data). Non-blocking connect (3s), then drain
-	// the reply until a short read-timeout or 'wantBytes' arrive.
-	bool MuriTcpXfer(const std::string& sendBytes, std::string& replyOut, int readTimeoutMs, size_t wantBytes)
+	// the reply until a short read-timeout or 'wantBytes' arrive - or, with replyKeyword
+	// >= 0, until the complete reply frame for that read keyword has arrived (the device
+	// may send other bytes first).
+	bool MuriTcpXfer(const std::string& sendBytes, std::string& replyOut, int readTimeoutMs, size_t wantBytes, int replyKeyword = -1)
 	{
 		replyOut.clear();
 		if (s_muriIp.IsEmpty()) { s_muriDiag = LS(IDS_GEN_NO_IP_SET); return false; }
@@ -2205,6 +2236,10 @@ namespace {
 						if (n <= 0) break;
 						replyOut.append(rb, n);
 						if (replyOut.size() >= wantBytes) break;
+						int at = 0, len = 0;
+						if (replyKeyword >= 0 && DolbyVisionTunnel::MurideoFindReply(
+								(const unsigned char*)replyOut.data(), (int)replyOut.size(), replyKeyword, &at, &len))
+							break;
 					}
 					ok = !replyOut.empty();
 				}
@@ -2669,6 +2704,174 @@ namespace {
 		return isMuri;
 	}
 	void MuriSetTcpPort(int port) { if (port > 0 && port < 65536) s_muriTcpPort = port; }
+
+	// ---- Dolby Vision (Murideo SEVEN-G; the SIX-G documents the same commands) -------------
+	// UART document v2.04: 0x007F VSIF mode (0 Auto, 1 User, 2 Stop), 0x0080 VSIF packet (31
+	// bytes), 0x007D metadata (the 128-byte packet), 0x007C triplet type 2 with MODE = DV HDR,
+	// and the reads 0x807F / 0x8080 / 0x807D. The bytes come from libHCFR/DolbyVisionTunnel.h.
+	// Measured on the SEVEN-G (2026-11-10/11): the user VSIF puts the TV in Dolby Vision, the
+	// packet's run mode selects the TV's mapping, and only DV HDR triplets carry it - normal
+	// 0x008C patches ignore the run mode, so a DV measurement never falls back to them. The
+	// SIX-G (UART v0.30 / v0.33 document the same commands) is unverified; its traffic is in
+	// the device transcript like every other SIX-G frame.
+	struct MuriDvState
+	{
+		bool	engaged;		// HCFR's VSIF and packet are on the device and were read back
+		int		runMode;		// DolbyVisionTunnel::RunMode of that packet
+		bool	haveFound;		// found*: the device's state before the first engage
+		int		foundModel;		// s_muriModel the found state belongs to
+		BYTE	foundMode;
+		BYTE	foundVsif[DolbyVisionTunnel::VSIF_BYTES];
+		BYTE	foundMeta[DolbyVisionTunnel::PACKET_BYTES];
+		MuriDvState() : engaged(false), runMode(DolbyVisionTunnel::RUN_MODE_DEFAULT), haveFound(false),
+			foundModel(0), foundMode(0)
+		{
+			memset(foundVsif, 0, sizeof(foundVsif));
+			memset(foundMeta, 0, sizeof(foundMeta));
+		}
+	};
+	MuriDvState s_muriDv;
+
+	// A set command. The SIX-G acknowledges every command (SixGSendAcked); the Seven-G's
+	// write path does not read its acknowledgment, so engage proves itself by reading back.
+	bool MuriDvSend(int keyword, const BYTE* data, int n)
+	{
+		std::vector<BYTE> v(data, data + n);
+		if (s_muriModel == 1) return SixGSendAcked(keyword, v);
+		return MuriSendFrame(keyword, v);
+	}
+
+	// A read command and the data of the device's reply, which must be dataLen bytes.
+	bool MuriDvRead(int keyword, std::vector<BYTE>& dataOut, int dataLen)
+	{
+		dataOut.clear();
+		const std::string f = MuriBuildFrame(keyword, std::vector<BYTE>());
+		std::string reply;
+		const size_t want = (size_t)dataLen + 10;
+		bool got = s_muriUseNet ? MuriTcpXfer(f, reply, 3000, want + 64, keyword)
+								: MuriSerialXfer(f, reply, want + 32);
+		if (!got) return false;
+		int at = 0, len = 0;
+		if (!DolbyVisionTunnel::MurideoFindReply((const unsigned char*)reply.data(), (int)reply.size(), keyword, &at, &len)
+			|| len != dataLen)
+			return false;
+		dataOut.assign((const BYTE*)reply.data() + at, (const BYTE*)reply.data() + at + len);
+		return true;
+	}
+
+	// One DV HDR patch: 0x007C, foreground even + odd pixel, background even + odd pixel,
+	// window size %, move 0, MODE 1 = DV HDR (the triplets pass through as tunnel pixels).
+	bool MuriDvPatch(const BYTE fgEven[3], const BYTE fgOdd[3], const BYTE bgEven[3], const BYTE bgOdd[3], int size)
+	{
+		BYTE d[15];
+		memcpy(d, fgEven, 3); memcpy(d + 3, fgOdd, 3); memcpy(d + 6, bgEven, 3); memcpy(d + 9, bgOdd, 3);
+		d[12] = (BYTE)size; d[13] = 0; d[14] = 1;
+		return MuriDvSend(0x007C, d, 15);
+	}
+
+	// Black while Dolby Vision is engaged: the tunnel pixel for signal 0 on both pixels,
+	// (128, 16, 0), as a full field. A normal-mode black would leave the tunnel.
+	bool MuriDvBlack()
+	{
+		const double zero[3] = { 0.0, 0.0, 0.0 };
+		BYTE e[3], o[3];
+		DolbyVisionTunnel::EncodePatch(zero, e, o);
+		return MuriDvPatch(e, o, e, o, 100);
+	}
+
+	// The normal-mode black the measurement path would draw (no DV): the same command and
+	// encoding as DisplayRGBColorMurideo uses for a 0% patch.
+	bool MuriNormalBlack()
+	{
+		const bool lim = GetConfig()->GetProfileInt("GDIGenerator", "RGB_16_235", 1) != 0;
+		const int bits = (s_muriModel == 1) ? 8 : (GetConfig()->GetUse10bitLevels() ? 10 : 8);
+		const int k = PiPercentToCode(0.0, lim, bits);
+		if (s_muriModel == 1) return SixGCmdRgbTriplet(k, k, k, k, k, k, 100);
+		const int csId = GetConfig()->GetProfileInt("GDIGenerator", CGDIGenerator_MuriKey("MuriColorSpaceId"), 0);
+		return MuriCmdRgbTriplet(k, k, k, k, k, k, 100, (bits == 10) ? 1 : 0, csId);
+	}
+
+	// Disengage: the metadata, VSIF and VSIF mode found at the first engage go back, then a
+	// normal black. Best effort on every command (a restore that stops at the first failure
+	// would leave the rest of the found state behind); false if any failed.
+	bool MuriDvRestore()
+	{
+		bool ok = true;
+		if (s_muriDv.haveFound)
+		{
+			ok = MuriDvSend(0x007D, s_muriDv.foundMeta, DolbyVisionTunnel::PACKET_BYTES) && ok;
+			ok = MuriDvSend(0x0080, s_muriDv.foundVsif, DolbyVisionTunnel::VSIF_BYTES) && ok;
+			ok = MuriDvSend(0x007F, &s_muriDv.foundMode, 1) && ok;
+		}
+		s_muriDv.engaged = false;
+		s_muriDv.haveFound = false;
+		ok = MuriNormalBlack() && ok;
+		return ok;
+	}
+
+	// Engage: remember what the device has (first time only), arm VSIF mode User and the
+	// Dolby VSIF, send the packet for the run mode, and READ BOTH BACK. A packet that does
+	// not echo is a failure, not a silent success: an open port is not a device. On a
+	// failure after anything was sent, what was found goes back. Returns 0, or the string
+	// id of the failure with the keyword it concerns in *failKw.
+	UINT MuriDvEngage(int runMode, int* failKw)
+	{
+		using namespace DolbyVisionTunnel;
+		std::vector<BYTE> got;
+		// Already engaged in this mode: confirm instead of re-arming (a re-sent VSIF can make
+		// the sink re-sync). The device forgets the user VSIF on a power cycle.
+		if (s_muriDv.engaged && s_muriDv.runMode == runMode && s_muriDv.foundModel == s_muriModel)
+		{
+			BYTE pkt[PACKET_BYTES];
+			BuildMetadataPacket(runMode, pkt);
+			std::vector<BYTE> mode;
+			if (MuriDvRead(0x807F, mode, 1) && mode[0] == 1
+				&& MuriDvRead(0x807D, got, PACKET_BYTES) && memcmp(&got[0], pkt, PACKET_BYTES) == 0)
+				return 0;
+			s_muriDv.engaged = false;		// not as we left it: arm again below
+		}
+		if (!s_muriDv.haveFound || s_muriDv.foundModel != s_muriModel)
+		{
+			std::vector<BYTE> mode, vsif, meta;
+			if (!MuriDvRead(0x807F, mode, 1)) { *failKw = 0x807F; return IDS_GEN_MURI_DV_NO_REPLY; }
+			if (!MuriDvRead(0x8080, vsif, VSIF_BYTES)) { *failKw = 0x8080; return IDS_GEN_MURI_DV_NO_REPLY; }
+			if (!MuriDvRead(0x807D, meta, PACKET_BYTES)) { *failKw = 0x807D; return IDS_GEN_MURI_DV_NO_REPLY; }
+			s_muriDv.foundMode = mode[0];
+			memcpy(s_muriDv.foundVsif, &vsif[0], VSIF_BYTES);
+			memcpy(s_muriDv.foundMeta, &meta[0], PACKET_BYTES);
+			s_muriDv.foundModel = s_muriModel;
+			s_muriDv.haveFound = true;
+		}
+		BYTE vsif[VSIF_BYTES], pkt[PACKET_BYTES];
+		BuildDolbyVsif(vsif);
+		BuildMetadataPacket(runMode, pkt);
+		const BYTE user = 1;
+		UINT fail = 0;
+		if (!MuriDvSend(0x007F, &user, 1)) { *failKw = 0x007F; fail = IDS_GEN_MURI_DV_SEND_FAIL; }
+		else if (!MuriDvSend(0x0080, vsif, VSIF_BYTES)) { *failKw = 0x0080; fail = IDS_GEN_MURI_DV_SEND_FAIL; }
+		else if (!MuriDvSend(0x007D, pkt, PACKET_BYTES)) { *failKw = 0x007D; fail = IDS_GEN_MURI_DV_SEND_FAIL; }
+		else if (!MuriDvRead(0x807D, got, PACKET_BYTES)) { *failKw = 0x807D; fail = IDS_GEN_MURI_DV_NO_REPLY; }
+		else if (memcmp(&got[0], pkt, PACKET_BYTES) != 0) { *failKw = 0x807D; fail = IDS_GEN_MURI_DV_NO_ECHO; }
+		else if (!MuriDvRead(0x8080, got, VSIF_BYTES)) { *failKw = 0x8080; fail = IDS_GEN_MURI_DV_NO_REPLY; }
+		else if (memcmp(&got[0], vsif, VSIF_BYTES) != 0) { *failKw = 0x8080; fail = IDS_GEN_MURI_DV_NO_ECHO; }
+		if (fail)
+		{
+			MuriDvRestore();
+			return fail;
+		}
+		s_muriDv.engaged = true;
+		s_muriDv.runMode = runMode;
+		return 0;
+	}
+
+	bool MuriDvIsEngaged() { return s_muriDv.engaged; }
+
+	CString MuriDvFailText(UINT fail, int kw)
+	{
+		CString msg;
+		msg.Format(LS(fail), CGDIGenerator_MuriModelName(), kw);
+		return msg;
+	}
 }
 
 // --- Preset tables, derived from the SEVEN-G itself ---------------------------
@@ -2915,6 +3118,49 @@ bool CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString
 	}
 	msgOut.Format(LS(IDS_GEN_MURI_APPLIED), s_muriUseNet ? _T("HTTP") : _T("serial"), (LPCTSTR)s_muriDiag);
 	return true;
+}
+
+// The settings dialog's Dolby Vision choice (DolbyVisionTunnel's setting index): engage in
+// that run mode, read back; or Off - put back what this session's engage found, then a
+// normal black. Off with nothing engaged in this session sends nothing. msgOut is set on a
+// failure.
+bool CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& comPort, int setting, CString& msgOut)
+{
+	CSingleLock lock ( &s_genSerialLock, TRUE );
+	msgOut.Empty();
+	if (!DolbyVisionTunnel::SettingEngages(setting) && !s_muriDv.haveFound)
+		return true;
+	if (!MuriConnect(useNet, ip, comPort, true /*Apply adopts the selected transport*/)) { msgOut = s_muriDiag; return false; }
+	if (!DolbyVisionTunnel::SettingEngages(setting))
+	{
+		MuriDvRestore();
+		return true;
+	}
+	int kw = 0;
+	UINT fail = MuriDvEngage(DolbyVisionTunnel::RunModeForSetting(setting), &kw);
+	if (fail) { msgOut = MuriDvFailText(fail, kw); return false; }
+	return true;
+}
+
+// From CGDIGenerator::Release (end of run, abort, disconnect). While DV is engaged the DV
+// black goes up first. When the selected output is no longer this Murideo model - the
+// generator was changed, which is this output's disconnect - the device then gets back
+// what engage found, and a normal black.
+void CGDIGenerator_MuriDvOnRelease()
+{
+	CSingleLock lock ( &s_genSerialLock, TRUE );
+	if (!s_muriDv.engaged || s_muriDv.foundModel != s_muriModel)
+		return;
+	const bool sixG = (s_muriModel == 1);
+	CString ip = GetConfig()->GetProfileString("GDIGenerator", CGDIGenerator_MuriKey("MuriIp"), "");
+	CString com = GetConfig()->GetProfileString("GDIGenerator", CGDIGenerator_MuriKey("MuriComPort"), "");
+	bool useNet = !sixG && GetConfig()->GetProfileInt("GDIGenerator", "MuriUseNetwork", 1) != 0;
+	if (!MuriConnect(useNet, ip, com))
+		return;
+	MuriDvBlack();
+	const int mode = GetConfig()->GetProfileInt("GDIGenerator", "DisplayMode", DISPLAY_DEFAULT_MODE);
+	if (mode != (sixG ? DISPLAY_SIXG : DISPLAY_MURIDEO))
+		MuriDvRestore();
 }
 
 // Read the connected sink's EDID and return a parsed summary. Network transport only.
@@ -3248,6 +3494,29 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 	int bgB = PiBackground8ToCode(B1, lim, bits);
 	int win = (int)m_displayWindow.m_rectSizePercent; if (win <= 0 || win > 100) win = 100;
 
+	// Dolby Vision engaged: the patch goes out as DV HDR tunnel pixels. The stimulus maps to
+	// the signal the way the PGenerator DV path maps it - the video-range code HCFR would send
+	// (16-235, or 64-940 at 10 bits), as 0..1 - and DolbyVisionTunnel encodes that signal with
+	// the inverse of the packet's own YCbCr-to-RGB matrix. Init refuses 0-255 under DV, so the
+	// codes above are already these when DV was engaged at Init. No wire record is made on this
+	// path (none is on the normal Murideo path either): a 12-bit YCbCr tunnel pixel is not the
+	// RGB code a CColorWireSetup states, so the readings carry realDrive false (WireSetup.h).
+	const bool dv = s_muriDv.engaged;
+	BYTE dvFgEven[3], dvFgOdd[3], dvBgEven[3], dvBgOdd[3];
+	if (dv)
+	{
+		const double sig[3] = {
+			DolbyVisionTunnel::SignalFromVideoCode(PiPercentToCode(clr[0], true, bits), bits),
+			DolbyVisionTunnel::SignalFromVideoCode(PiPercentToCode(clr[1], true, bits), bits),
+			DolbyVisionTunnel::SignalFromVideoCode(PiPercentToCode(clr[2], true, bits), bits) };
+		const double bsig[3] = {
+			DolbyVisionTunnel::SignalFromVideoCode(PiBackground8ToCode(R1, true, bits), bits),
+			DolbyVisionTunnel::SignalFromVideoCode(PiBackground8ToCode(G1, true, bits), bits),
+			DolbyVisionTunnel::SignalFromVideoCode(PiBackground8ToCode(B1, true, bits), bits) };
+		DolbyVisionTunnel::EncodePatch(sig, dvFgEven, dvFgOdd);
+		DolbyVisionTunnel::EncodePatch(bsig, dvBgEven, dvBgOdd);
+	}
+
 	// As on the DVDO path: a patch that never reaches the device leaves the previous one on
 	// screen, so the sweep would measure the wrong stimulus. Retry, then abort the sequence.
 	int maxTries = GetConfig()->GetProfileInt("Debug","PatchSendRetries",3);
@@ -3266,7 +3535,9 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 				connected = MuriConnect(m_muriUseNetwork != 0, m_muriIp, m_muriComPort);
 			}
 			if (!connected) continue;
-			if (s_muriModel == 1)
+			if (dv)
+				sent = MuriDvPatch(dvFgEven, dvFgOdd, dvBgEven, dvBgOdd, win);
+			else if (s_muriModel == 1)
 				sent = SixGCmdRgbTriplet(r, g, b, bgR, bgG, bgB, win);
 			else
 				sent = MuriCmdRgbTriplet(r, g, b, bgR, bgG, bgB, win, (bits == 10) ? 1 : 0, devCs);
@@ -3928,6 +4199,9 @@ void CGDIGenerator_OpenGeneratorComPorts(std::vector<std::string>& out)
 BOOL CGDIGenerator::Release(INT nbNext)
 {
 	GetColorApp() -> SetPatternWindow ( NULL );
+	// Dolby Vision engaged: the end of a run, an abort and a disconnect all leave the DV
+	// black up, never a normal-mode black while DV is engaged (unattended-OLED rule).
+	CGDIGenerator_MuriDvOnRelease();
 	// Unconditional: Show and Apply deliberately leave the port open, so a session that
 	// ends after the user has switched the output back to GDI would otherwise strand the
 	// handle. Both closers are no-ops when nothing is open.

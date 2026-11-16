@@ -230,10 +230,10 @@ public:
 	CMuriSettingsDlg(CWnd* pParent = NULL);
 	enum { IDD = IDD_PGEN_SETTINGS };
 protected:
-	CStatic  m_lblIp, m_lblCom, m_lblTgrp, m_lblTiming, m_lblFmt, m_lblRange, m_lblGamut, m_lblHdr, m_lblDepth;
+	CStatic  m_lblIp, m_lblCom, m_lblTgrp, m_lblTiming, m_lblFmt, m_lblRange, m_lblGamut, m_lblHdr, m_lblDepth, m_lblDv;
 	CButton  m_netCheck;
 	CEdit    m_ipEdit;
-	CComboBox m_comCombo, m_tgrpCombo, m_timingCombo, m_fmtCombo, m_rangeCombo, m_gamutCombo, m_hdrCombo, m_depthCombo;
+	CComboBox m_comCombo, m_tgrpCombo, m_timingCombo, m_fmtCombo, m_rangeCombo, m_gamutCombo, m_hdrCombo, m_depthCombo, m_dvCombo;
 	CButton  m_testBtn, m_applyBtn, m_closeBtn;
 	CStatic  m_status;
 public:
@@ -242,6 +242,7 @@ protected:
 	// What each control held when the dialog opened. Apply sends only what differs, the way
 	// CPGenSettingsDlg does, so an unreachable device costs one timeout instead of five.
 	int  m_initTiming, m_initCs, m_initGamut, m_initHdr, m_initDepth;
+	int  m_initDv;			// Dolby Vision setting (DolbyVisionTunnel.h index) when the dialog opened
 	void PersistTransport();
 	void PersistSetting(int idx);
 	int  ComboCsId();				// derive cat-99 colour-space id from format+range

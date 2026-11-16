@@ -7640,7 +7640,8 @@ static void RunT53()
 //   (e) neutral gray, black, and the seven level-0.5 color patches;
 //   (f) nibble packing round-trips; (g) out-of-range input clamps;
 //   (h) the Dolby VSIF and its checksum; (i) the code -> signal mapping;
-//   (j) the settings combo -> run mode.
+//   (j) the settings combo -> run mode; (k) the reply to a read, found in
+//       what the device actually sent.
 //////////////////////////////////////////////////////////////////////////
 #include "../../libHCFR/DolbyVisionTunnel.h"
 
@@ -7949,6 +7950,48 @@ static void RunT55()
         || RunModeForSetting(3) != RUN_MODE_PERCEPTUAL || RunModeForSetting(0) != RUN_MODE_DEFAULT
         || RunModeForSetting(9) != RUN_MODE_DEFAULT)
         Fail("T55 (j) setting -> run mode: 1/2/3 not 1/2/0, or Off / unknown not the default");
+
+    // (k) finding the reply to a read in what the device sent (sevengdv2 log,
+    // 2026-11-11): two late acknowledgments before the 0x807D reply; a CR LF
+    // before it on a fresh connection; the 1-byte 0x807F reply
+    {
+        std::vector<unsigned char> acks = Hex(
+            "AB000008000000FFFF7C0000D3AB000008000000FFFF7D0000D2AB0000850000"
+            "007D80000000006600002566000039932566F927EEE2256643D9000001000000"
+            "080000000800000016D525E603450A082FE00619000002A73D59FFFF00000000"
+            "000000000C00010100000FFF002A03000000060100000FFF055500000004040F"
+            "FF0FFF00000006FF010000000000000000000000000000000000000000000017"
+            "9B95F906");
+        std::vector<unsigned char> crlfFirst = Hex(
+            "0D0AAB0000850000007D80000000005B00002566000039932566F927EEE22566"
+            "43D9000001000000080000000800000016D525E603450A082FE00619000002A7"
+            "3D59FFFF00000000000000000C00010100000FFF002A02000000060100000FFF"
+            "055500000004040FFF0FFF000000000000000000000000000000000000000000"
+            "0000000000000099DFA0EF51");
+        std::vector<unsigned char> mode = Hex("AB0000060000007F80014F");
+        unsigned char pkt[PACKET_BYTES];
+        int at = -1, len = -1;
+        BuildMetadataPacket(RUN_MODE_ABSOLUTE, pkt);
+        if (acks.size() != 164 || !MurideoFindReply(&acks[0], (int)acks.size(), 0x807D, &at, &len)
+            || at != 35 || len != 128 || memcmp(&acks[at], pkt, 128) != 0)
+            Fail("T55 (k) 0x807D reply after two acknowledgments not found as the Absolute packet (at %d len %d)", at, len);
+        BuildMetadataPacket(RUN_MODE_DEFAULT, pkt);
+        at = len = -1;
+        if (crlfFirst.size() != 140 || !MurideoFindReply(&crlfFirst[0], (int)crlfFirst.size(), 0x807D, &at, &len)
+            || at != 11 || len != 128 || memcmp(&crlfFirst[at], pkt, 128) != 0)
+            Fail("T55 (k) 0x807D reply after CR LF not found as the default packet (at %d len %d)", at, len);
+        at = len = -1;
+        if (!MurideoFindReply(&mode[0], (int)mode.size(), 0x807F, &at, &len) || len != 1 || mode[at] != 1)
+            Fail("T55 (k) 0x807F reply not read as VSIF mode 1 (User)");
+        if (MurideoFindReply(&mode[0], (int)mode.size(), 0x807D, &at, &len))
+            Fail("T55 (k) a 0x807F reply was taken for 0x807D");
+        if (MurideoFindReply(&acks[0], 26, 0x807D, &at, &len) || MurideoFindReply(&acks[0], 163, 0x807D, &at, &len))
+            Fail("T55 (k) acknowledgments alone, or a truncated reply, taken as the reply");
+        std::vector<unsigned char> bad = crlfFirst;
+        bad[60] ^= 0x01;
+        if (MurideoFindReply(&bad[0], (int)bad.size(), 0x807D, &at, &len))
+            Fail("T55 (k) a reply with a wrong checksum was accepted");
+    }
 }
 
 int main(int argc, char* argv[])

@@ -318,6 +318,33 @@ namespace DolbyVisionTunnel
 		out[at] = (unsigned char)((0x100 - (sum & 0xFF)) & 0xFF);
 		return at + 1;
 	}
+
+	// The device's reply to a read command in a received byte stream: AB 00 00 LEN
+	// 00 00 00 KWlo KWhi data CKSUM with a valid checksum, keyword = the read
+	// keyword (0x80xx). Other frames (acknowledgments, AB .. FF FF ..) and stray
+	// bytes (the CR LF the device sends first on a new connection) are skipped.
+	// Returns true with the data's offset and length.
+	inline bool MurideoFindReply(const unsigned char* b, int n, int keyword, int* dataAt, int* dataLen)
+	{
+		for (int i = 0; i + 10 <= n; i++)
+		{
+			if (b[i] != 0xAB || b[i + 1] != 0 || b[i + 2] != 0) continue;
+			const int len = b[i + 3];
+			const int total = len + 5;
+			if (len < 5 || i + total > n) continue;
+			unsigned int sum = 0;
+			for (int k = 0; k < total; k++) sum += b[i + k];
+			if ((sum & 0xFF) != 0) continue;
+			if (b[i + 7] == (keyword & 0xFF) && b[i + 8] == ((keyword >> 8) & 0xFF))
+			{
+				*dataAt = i + 9;
+				*dataLen = len - 5;
+				return true;
+			}
+			i += total - 1;				// a whole other frame: skip past it
+		}
+		return false;
+	}
 }
 
 #endif // DOLBYVISIONTUNNEL_H_INCLUDED
