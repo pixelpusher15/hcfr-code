@@ -3012,7 +3012,11 @@ namespace {
 	// address nobody has proven - an open port is not a device: before the first SET the
 	// device must identify itself (serial: MuriSerialIdentify, as Detect and Apply do) and
 	// answer the 0x807F read. Without that nothing at all is sent, the record is kept, and
-	// *unreachable is set.
+	// *unreachable is set - it means exactly "the device did not answer in this call" (a
+	// device that answered and then could not be sent a frame is not unreachable here).
+	// A SET that could not be sent, or got neither an acknowledgment nor a read reply,
+	// clears `proven`: the next restore to that address proves the device again (another
+	// serial device can enumerate on the same COM port after a replug).
 	bool MuriDvRestore(int i, int* failKw, bool* autoOnly = NULL, bool* blackFailed = NULL, bool* unreachable = NULL)
 	{
 		MuriDvDevice& d = s_muriDvDevs[i];
@@ -3045,10 +3049,13 @@ namespace {
 		{
 			// The black of last resort, whenever the command reached the device (it refused,
 			// answered something else, answered wrongly or not at all after taking the frame);
-			// only a frame that could not be sent at all skips it. Costs one linger.
+			// only a frame that could not be sent at all skips it. Costs at least one linger;
+			// on TCP after an unreachable result the black's own connect can take the connect
+			// timeout. Decided from st, before and independently of clearing `proven`.
 			if (st != DVSEND_NOT_SENT)
 				MuriNormalBlack();
-			if (unreachable) *unreachable = (st == DVSEND_NOT_SENT);
+			if (st == DVSEND_NOT_SENT || st == DVSET_UNREACHABLE)
+				d.proven = false;
 			return false;
 		}
 		d.engaged = false;
@@ -3160,6 +3167,8 @@ namespace {
 		else if (memcmp(&got[0], vsif, VSIF_BYTES) != 0) { kw = 0x8080; fail = IDS_GEN_MURI_DV_NO_ECHO; }
 		else if ((st = MuriDvBlack()) > 0 || st == DVSEND_NOT_SENT)
 		{ kw = 0x007C; fail = (st > 0) ? IDS_GEN_MURI_DV_PATCH_REFUSED : IDS_GEN_MURI_DV_SEND_FAIL; }
+		if (fail == IDS_GEN_MURI_DV_SEND_FAIL && (st == DVSEND_NOT_SENT || st == DVSET_UNREACHABLE))
+			s_muriDvDevs[i].proven = false;		// the restore below proves it again first
 		if (fail)
 		{
 			if (fail == IDS_GEN_MURI_DV_PATCH_REFUSED) msgOut.Format(LS(fail), CGDIGenerator_MuriModelName(), kw, st);
@@ -3515,6 +3524,7 @@ bool CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& co
 		d.foundMode = 0;
 		d.restoreAll = false;
 		d.haveFound = true;
+		d.proven = true;		// it answered all three reads (no fourth read, no forget question later)
 	}
 	int kw = 0;
 	bool blackFailed = false;
@@ -3572,11 +3582,14 @@ static bool MuriDvCommitRestore(bool (*keep)(const MuriDvDevice&, const CString&
 		for (size_t i = 0; i < s_muriDvDevs.size(); ++i)
 			if (!keep(s_muriDvDevs[i], sel) && MuriDvHasState((int)i))
 			{
-				const bool adopted = !s_muriDvDevs[i].proven && !s_muriDvDevs[i].engaged;
 				int kw = 0;
 				bool unreachable = false;
 				if (MuriDvRestoreElsewhere((int)i, &kw, &unreachable)) continue;
-				if (adopted && unreachable) { askKeys.push_back(s_muriDvDevs[i].key); askModels.push_back(s_muriDvDevs[i].model); }
+				// Offered only for a device that did NOT answer in this call (unreachable: the
+				// connect or the identity probe failed) and is still unproven. A device that
+				// answered and then could not be sent a frame gets the ordinary failure text.
+				if (unreachable && !s_muriDvDevs[i].proven && !s_muriDvDevs[i].engaged)
+				{ askKeys.push_back(s_muriDvDevs[i].key); askModels.push_back(s_muriDvDevs[i].model); }
 				else if (msgOut.IsEmpty()) msgOut = MuriDvRestoreFailText(kw);
 			}
 	}
@@ -3587,7 +3600,7 @@ static bool MuriDvCommitRestore(bool (*keep)(const MuriDvDevice&, const CString&
 		if (AfxMessageBox(q, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) continue;
 		CSingleLock lock ( &s_genSerialLock, TRUE );
 		const int i = MuriDvFind(askKeys[k]);
-		if (i < 0) continue;
+		if (i < 0 || s_muriDvDevs[i].proven || s_muriDvDevs[i].engaged) continue;	// answered meanwhile
 		MuriDvForget(s_muriDvDevs[i]);
 		s_muriDvDevs[i].haveFound = false;
 		s_muriDvDevs[i].engaged = false;
