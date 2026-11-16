@@ -1,0 +1,323 @@
+/////////////////////////////////////////////////////////////////////////////
+// Copyright (c) 2005-2012 Association Homecinema Francophone.  All rights reserved.
+/////////////////////////////////////////////////////////////////////////////
+//
+//  This file is subject to the terms of the GNU General Public License as
+//  published by the Free Software Foundation.  A copy of this license is
+//  included with this software distribution in the file COPYING.htm. If you
+//  do not have a copy, you may obtain a copy by writing to the Free
+//  Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
+//
+//  This software is distributed in the hope that it will be useful,
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//  GNU General Public License for more details
+/////////////////////////////////////////////////////////////////////////////
+//  Author(s):
+//  PhoenixF15E
+/////////////////////////////////////////////////////////////////////////////
+
+// DolbyVisionTunnel.h: the bytes HCFR sends a Murideo SEVEN-G (and, unverified,
+// the SIX-G) to measure in Dolby Vision. Pure functions, no sockets, no MFC, so
+// tests/ColorMathTest can check every byte (T55). Generators/GDIGenerator.cpp
+// does the talking.
+//
+// Sources: the Murideo SEVEN-G-8K UART command document v2.04 (frame format;
+// 0x007C RGB triplet type 2 with MODE = DV HDR, Table-34; 0x007D Set Dolby
+// Vision Metadata, Table-37, whose worked example is the device's default
+// packet; 0x007F VSIF mode and 0x0080 VSIF packet, Tables 39-40); ETSI GS CCM
+// 001 (Compound Content Management: the display-management metadata layout and
+// its CRC); CTA-861 (InfoFrame checksum); and three packets exported from the
+// device and measurements at the rig (2026-11-10/11, Sony A80J, i1Display 3).
+// Nothing here is taken from any other project's code or template bytes.
+//
+// How a patch reaches the display: the generator is armed with a Dolby
+// vendor-specific InfoFrame (VSIF mode User + kDolbyVsif), the metadata packet
+// below selects how the TV maps the signal (the run mode), and each patch is
+// sent in the device's "DV HDR" triplet mode, which passes the triplets through
+// raw as the 12-bit YCbCr 4:2:2 tunnel: an even pixel carries Cb with luma, an
+// odd pixel Cr with luma. HCFR encodes the R'G'B' signal (PQ-coded, 0..1) into
+// those pixels with the inverse of the YCbCr-to-RGB matrix the packet itself
+// declares, so the TV's decode returns the signal HCFR asked for.
+
+#ifndef DOLBYVISIONTUNNEL_H_INCLUDED
+#define DOLBYVISIONTUNNEL_H_INCLUDED
+
+#include <stddef.h>
+#include <math.h>
+
+namespace DolbyVisionTunnel
+{
+	enum { PACKET_BYTES = 128, PACKET_CRC_OFFSET = 124, VSIF_BYTES = 31 };
+
+	// The run mode the packet's level-255 block carries (byte 0 of its data).
+	// Measured on the A80J against PGenerator's map modes (2026-11-11): 1 =
+	// Absolute (PGenerator's "Verify"), 2 = Relative ("Calibrate"); 0 is shipped as
+	// "Perceptual" (the SEVEN-G's mode 0 differs from PGenerator's Perceptual by up
+	// to ~20%, cause not settled). RUN_MODE_DEFAULT writes no level-255 block: the
+	// device's own default packet, which the TV maps like mode 0.
+	enum RunMode
+	{
+		RUN_MODE_DEFAULT    = -1,
+		RUN_MODE_PERCEPTUAL = 0,
+		RUN_MODE_ABSOLUTE   = 1,
+		RUN_MODE_RELATIVE   = 2
+	};
+
+	// The Murideo settings' Dolby Vision choice (stored in the INI as this index),
+	// in the order and wording of the PGenerator dialog's map-mode combo: 0 Off,
+	// 1 "Verify / Absolute", 2 "Calibrate / Relative", 3 "Perceptual".
+	enum { DV_SETTING_OFF = 0, DV_SETTING_COUNT = 4 };
+	inline bool SettingEngages(int setting) { return setting >= 1 && setting < DV_SETTING_COUNT; }
+	inline int RunModeForSetting(int setting)
+	{
+		switch (setting)
+		{
+		case 1: return RUN_MODE_ABSOLUTE;
+		case 2: return RUN_MODE_RELATIVE;
+		case 3: return RUN_MODE_PERCEPTUAL;
+		}
+		return RUN_MODE_DEFAULT;			// Off, or a value no build wrote
+	}
+
+	// The packet's YCbCr-to-RGB matrix, row-major, signed 16-bit / 8192, and its
+	// three offsets (Y, Cb, Cr), unsigned 32-bit / 2^28. These are the numbers of
+	// the UART document's Table-37 example: video-range luma (gain 9574 / 8192 =
+	// 1.1687, offset 1/16) with BT.709 chroma weights.
+	static const short kYccToRgb[9] = {
+		0x2566,  0x0000,  0x3993,
+		0x2566, -0x06D9, -0x111E,
+		0x2566,  0x43D9,  0x0000 };
+	static const unsigned int kYccOffset[3] = { 0x01000000u, 0x08000000u, 0x08000000u };
+
+	// The packet's RGB-to-LMS matrix, signed 16-bit / 16384: P3-D65 primaries
+	// through the D65-normalized Hunt-Pointer-Estevez cone matrix (Fairchild,
+	// Color Appearance Models), no crosstalk. T55 derives it from those two.
+	static const short kRgbToLms[9] = {
+		0x16D5, 0x25E6, 0x0345,
+		0x0A08, 0x2FE0, 0x0619,
+		0x0000, 0x02A7, 0x3D59 };
+
+	// The Dolby vendor-specific InfoFrame the SEVEN-G was found armed with
+	// (2026-11-11), as the 31-byte 0x0080 payload: HB0 HB1 HB2, PB0 (checksum),
+	// PB1..PB27. HB0 0x81 = vendor-specific InfoFrame, HB1 version 1, HB2 length
+	// 27; PB1..PB3 = IEEE OUI 00:D0:46 (Dolby, least significant byte first);
+	// PB4 = 0x02: Dolby Vision signal, low-latency bit clear. Whether this frame,
+	// the HDMI-OUI frame of round 1 (which also engaged DV) or the device's Auto
+	// mode is best is not settled; this is the one constant to change.
+	inline void BuildDolbyVsif(unsigned char out[VSIF_BYTES])
+	{
+		for (int i = 0; i < VSIF_BYTES; i++) out[i] = 0;
+		out[0] = 0x81; out[1] = 0x01; out[2] = 0x1B;
+		out[4] = 0x46; out[5] = 0xD0; out[6] = 0x00;
+		out[7] = 0x02;
+		// CTA-861: header and payload bytes, checksum included, sum to 0 mod 256.
+		unsigned int sum = 0;
+		for (int i = 0; i < VSIF_BYTES; i++) if (i != 3) sum += out[i];
+		out[3] = (unsigned char)((0x100 - (sum & 0xFF)) & 0xFF);
+	}
+
+	// CRC-32/MPEG-2: polynomial 0x04C11DB7, initial value 0xFFFFFFFF, no
+	// reflection, no final XOR (the CRC ETSI GS CCM 001 specifies for the packet).
+	inline unsigned int Crc32Mpeg2(const unsigned char* p, size_t n)
+	{
+		unsigned int c = 0xFFFFFFFFu;
+		for (size_t i = 0; i < n; i++)
+		{
+			c ^= (unsigned int)p[i] << 24;
+			for (int b = 0; b < 8; b++)
+				c = (c & 0x80000000u) ? ((c << 1) ^ 0x04C11DB7u) : (c << 1);
+		}
+		return c;
+	}
+
+	namespace Detail
+	{
+		inline void Put16(unsigned char* p, int& at, unsigned int v)
+		{
+			p[at++] = (unsigned char)((v >> 8) & 0xFF);
+			p[at++] = (unsigned char)(v & 0xFF);
+		}
+		inline void Put32(unsigned char* p, int& at, unsigned int v)
+		{
+			Put16(p, at, (v >> 16) & 0xFFFF);
+			Put16(p, at, v & 0xFFFF);
+		}
+		// Extension block: 32-bit data length, level byte, data.
+		inline void PutBlock(unsigned char* p, int& at, int level, const unsigned char* data, int n)
+		{
+			Put32(p, at, (unsigned int)n);
+			p[at++] = (unsigned char)level;
+			for (int i = 0; i < n; i++) p[at++] = data[i];
+		}
+		inline bool Invert3(const double m[3][3], double inv[3][3])
+		{
+			const double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+							 - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+							 + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+			if (det == 0.0) return false;
+			inv[0][0] = (m[1][1] * m[2][2] - m[1][2] * m[2][1]) / det;
+			inv[0][1] = (m[0][2] * m[2][1] - m[0][1] * m[2][2]) / det;
+			inv[0][2] = (m[0][1] * m[1][2] - m[0][2] * m[1][1]) / det;
+			inv[1][0] = (m[1][2] * m[2][0] - m[1][0] * m[2][2]) / det;
+			inv[1][1] = (m[0][0] * m[2][2] - m[0][2] * m[2][0]) / det;
+			inv[1][2] = (m[0][2] * m[1][0] - m[0][0] * m[1][2]) / det;
+			inv[2][0] = (m[1][0] * m[2][1] - m[1][1] * m[2][0]) / det;
+			inv[2][1] = (m[0][1] * m[2][0] - m[0][0] * m[2][1]) / det;
+			inv[2][2] = (m[0][0] * m[1][1] - m[0][1] * m[1][0]) / det;
+			return true;
+		}
+	}
+
+	// The packet's matrices as numbers.
+	inline void YccToRgbMatrix(double m[3][3], double offset[3])
+	{
+		for (int r = 0; r < 3; r++)
+			for (int k = 0; k < 3; k++)
+				m[r][k] = kYccToRgb[r * 3 + k] / 8192.0;
+		for (int k = 0; k < 3; k++)
+			offset[k] = kYccOffset[k] / 268435456.0;	// 2^28
+	}
+	inline void RgbToLmsMatrix(double m[3][3])
+	{
+		for (int r = 0; r < 3; r++)
+			for (int k = 0; k < 3; k++)
+				m[r][k] = kRgbToLms[r * 3 + k] / 16384.0;
+	}
+
+	// The 128-byte display-management packet for 0x007D (ETSI GS CCM 001 layout,
+	// big-endian): 00 00 00, 16-bit body length, body, zero padding to byte 124,
+	// CRC-32/MPEG-2 of bytes 0..123 in bytes 124..127. Body: two id bytes 0; the
+	// YCbCr-to-RGB matrix and offsets; the RGB-to-LMS matrix; EOTF word 0xFFFF and
+	// three zero parameters (10 bytes); bit depth 12, color space 0, chroma 1, full
+	// range 1; source min PQ 0, max PQ 4095, diagonal 42; the block count and the
+	// blocks: level 1 = min, max, average PQ (0, 4095, 1365); level 4 = 4095, 4095;
+	// level 255 = run mode + 5 zero bytes, only when a run mode is given. With
+	// RUN_MODE_DEFAULT the result is the device's default packet (the UART
+	// document's Table-37 example). Any other run mode value is written as given.
+	inline void BuildMetadataPacket(int runMode, unsigned char out[PACKET_BYTES])
+	{
+		for (int i = 0; i < PACKET_BYTES; i++) out[i] = 0;
+		int at = 5;							// body starts after 00 00 00 + length
+		Detail::Put16(out, at, 0);			// two id bytes
+		for (int i = 0; i < 9; i++) Detail::Put16(out, at, (unsigned short)kYccToRgb[i]);
+		for (int i = 0; i < 3; i++) Detail::Put32(out, at, kYccOffset[i]);
+		for (int i = 0; i < 9; i++) Detail::Put16(out, at, (unsigned short)kRgbToLms[i]);
+		Detail::Put16(out, at, 0xFFFF);		// EOTF
+		Detail::Put16(out, at, 0);
+		Detail::Put16(out, at, 0);
+		Detail::Put32(out, at, 0);
+		out[at++] = 12;						// bit depth
+		out[at++] = 0;						// color space
+		out[at++] = 1;						// chroma
+		out[at++] = 1;						// full range
+		Detail::Put16(out, at, 0);			// source min PQ
+		Detail::Put16(out, at, 4095);		// source max PQ
+		Detail::Put16(out, at, 42);			// source diagonal
+		const bool withRunMode = (runMode != RUN_MODE_DEFAULT);
+		out[at++] = (unsigned char)(withRunMode ? 3 : 2);
+		const unsigned char level1[6] = { 0x00, 0x00, 0x0F, 0xFF, 0x05, 0x55 };	// 0, 4095, 1365
+		const unsigned char level4[4] = { 0x0F, 0xFF, 0x0F, 0xFF };				// 4095, 4095
+		Detail::PutBlock(out, at, 1, level1, 6);
+		Detail::PutBlock(out, at, 4, level4, 4);
+		if (withRunMode)
+		{
+			const unsigned char level255[6] = { (unsigned char)runMode, 0, 0, 0, 0, 0 };
+			Detail::PutBlock(out, at, 255, level255, 6);
+		}
+		int lenAt = 3;
+		Detail::Put16(out, lenAt, (unsigned int)(at - 5));
+		const unsigned int crc = Crc32Mpeg2(out, PACKET_CRC_OFFSET);
+		int crcAt = PACKET_CRC_OFFSET;
+		Detail::Put32(out, crcAt, crc);
+	}
+
+	// The R'G'B' signal (each 0..1, the PQ-coded signal the display should
+	// receive) as 12-bit Y, Cb, Cr: the inverse of the packet's YCbCr-to-RGB
+	// matrix, plus its offsets, scaled by 4096 and rounded to nearest, clamped to
+	// 0..4095. A channel that is not a number is taken as 0.
+	inline void SignalToYcc12(const double rgb[3], int ycc12[3])
+	{
+		double m[3][3], off[3], inv[3][3];
+		YccToRgbMatrix(m, off);
+		Detail::Invert3(m, inv);			// the fixed matrix is invertible (T55)
+		double in[3];
+		for (int k = 0; k < 3; k++) in[k] = (rgb[k] == rgb[k]) ? rgb[k] : 0.0;
+		for (int r = 0; r < 3; r++)
+		{
+			const double v = (inv[r][0] * in[0] + inv[r][1] * in[1] + inv[r][2] * in[2] + off[r]) * 4096.0;
+			double q = floor(v + 0.5);
+			if (!(q >= 0.0)) q = 0.0;
+			if (q > 4095.0) q = 4095.0;
+			ycc12[r] = (int)q;
+		}
+	}
+
+	// The two tunnel pixels of the device's DV HDR triplet mode, measured at the
+	// rig (2026-11-11): byte 1 = chroma high 8 bits (128 neutral), byte 2 = luma
+	// high 8 bits, byte 3 = chroma low 4 bits in the high nibble, luma low 4 bits
+	// in the low nibble. The even pixel carries Cb (a raised byte 1 drew blue),
+	// the odd pixel Cr (drew red). Values are clamped to 0..4095 first.
+	inline void TunnelPixels(const int ycc12[3], unsigned char even[3], unsigned char odd[3])
+	{
+		int v[3];
+		for (int k = 0; k < 3; k++) v[k] = ycc12[k] < 0 ? 0 : (ycc12[k] > 4095 ? 4095 : ycc12[k]);
+		const int y = v[0], cb = v[1], cr = v[2];
+		even[0] = (unsigned char)(cb >> 4);
+		even[1] = (unsigned char)(y >> 4);
+		even[2] = (unsigned char)(((cb & 15) << 4) | (y & 15));
+		odd[0]  = (unsigned char)(cr >> 4);
+		odd[1]  = (unsigned char)(y >> 4);
+		odd[2]  = (unsigned char)(((cr & 15) << 4) | (y & 15));
+	}
+
+	// The inverse of TunnelPixels: false when the two pixels disagree on luma.
+	inline bool Ycc12FromTunnelPixels(const unsigned char even[3], const unsigned char odd[3], int ycc12[3])
+	{
+		const int yEven = (even[1] << 4) | (even[2] & 15);
+		const int yOdd  = (odd[1] << 4) | (odd[2] & 15);
+		ycc12[0] = yEven;
+		ycc12[1] = (even[0] << 4) | (even[2] >> 4);
+		ycc12[2] = (odd[0] << 4) | (odd[2] >> 4);
+		return yEven == yOdd;
+	}
+
+	// One patch: signal -> the even and odd tunnel pixels.
+	inline void EncodePatch(const double rgb[3], unsigned char even[3], unsigned char odd[3])
+	{
+		int ycc[3];
+		SignalToYcc12(rgb, ycc);
+		TunnelPixels(ycc, even, odd);
+	}
+
+	// The signal a video-range code stands for, the way the PGenerator DV path
+	// maps HCFR's stimulus: (code - 16) / 219 at 8 bits, (code - 64) / 876 at 10.
+	// Not clamped: the encoder clamps.
+	inline double SignalFromVideoCode(int code, int bits)
+	{
+		const int shift = (bits > 8) ? bits - 8 : 0;
+		return (double)(code - (16 << shift)) / (double)(219 << shift);
+	}
+
+	// The SEVEN-G UART frame (UART document, "Command format"): AA 00 00 LEN 00 00
+	// 00 KWlo KWhi data CKSUM, LEN = 5 + data length, CKSUM = two's complement of
+	// the byte sum. Returns the frame length, or -1 when the data does not fit the
+	// one-byte LEN or the output buffer.
+	inline int MurideoFrame(int keyword, const unsigned char* data, int n, unsigned char* out, int outSize)
+	{
+		if (n < 0 || 5 + n > 255 || 10 + n > outSize) return -1;
+		int at = 0;
+		out[at++] = 0xAA; out[at++] = 0x00; out[at++] = 0x00;
+		out[at++] = (unsigned char)(5 + n);
+		out[at++] = 0x00; out[at++] = 0x00; out[at++] = 0x00;
+		out[at++] = (unsigned char)(keyword & 0xFF);
+		out[at++] = (unsigned char)((keyword >> 8) & 0xFF);
+		for (int i = 0; i < n; i++) out[at++] = data[i];
+		unsigned int sum = 0;
+		for (int i = 0; i < at; i++) sum += out[i];
+		out[at] = (unsigned char)((0x100 - (sum & 0xFF)) & 0xFF);
+		return at + 1;
+	}
+}
+
+#endif // DOLBYVISIONTUNNEL_H_INCLUDED

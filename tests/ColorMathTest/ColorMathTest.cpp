@@ -7625,6 +7625,332 @@ static void RunT53()
         Fail("T53 (f) combo -> map mode: 0/1/2 not 1/2/0 (rig-verified values)");
 }
 
+//////////////////////////////////////////////////////////////////////////
+// T55: Dolby Vision on the Murideo SEVEN-G (libHCFR/DolbyVisionTunnel.h).
+// Pure assertions, no golden file. Ground truth: the three packets Kyle
+// exported from the device (bench release-4.3/seveng-dv-packets/*.hex), the
+// run-mode-0 packet the device echoed back (bench panel-records/sevengdv2-
+// 20261111-080420.txt), the UART document v2.04 worked examples, the VSIF read
+// back from the device, and the rig-measured tunnel pixel layout.
+//   (a) CRC-32/MPEG-2 known answers;
+//   (b) the packets, byte for byte;
+//   (c) frames: 0x007D with the default packet = the manual's example (D2),
+//       the manual's 0x007F and 0x0080 examples;
+//   (d) the packet's matrices are what they are named;
+//   (e) neutral gray, black, and the seven level-0.5 color patches;
+//   (f) nibble packing round-trips; (g) out-of-range input clamps;
+//   (h) the Dolby VSIF and its checksum; (i) the code -> signal mapping;
+//   (j) the settings combo -> run mode.
+//////////////////////////////////////////////////////////////////////////
+#include "../../libHCFR/DolbyVisionTunnel.h"
+
+namespace T55Dv
+{
+    // Kyle's exports, 2026-11-11 (colon hex in the bench files).
+    static const char* kDefaultHex =
+        "000000005b00002566000039932566f927eee2256643d9000001000000080000"
+        "000800000016d525e603450a082fe00619000002a73d59ffff00000000000000"
+        "000c00010100000fff002a02000000060100000fff055500000004040fff0fff"
+        "0000000000000000000000000000000000000000000000000000000099dfa0ef";
+    static const char* kAbsoluteHex =
+        "000000006600002566000039932566f927eee2256643d9000001000000080000"
+        "000800000016d525e603450a082fe00619000002a73d59ffff00000000000000"
+        "000c00010100000fff002a03000000060100000fff055500000004040fff0fff"
+        "00000006ff0100000000000000000000000000000000000000000000179b95f9";
+    static const char* kRelativeHex =
+        "000000006600002566000039932566f927eee2256643d9000001000000080000"
+        "000800000016d525e603450a082fe00619000002a73d59ffff00000000000000"
+        "000c00010100000fff002a03000000060100000fff055500000004040fff0fff"
+        "00000006ff02000000000000000000000000000000000000000000001d4fef89";
+    // Run mode 0 as sent and echoed (ECHO OK) on 2026-11-11.
+    static const char* kMode0Hex =
+        "000000006600002566000039932566f927eee2256643d9000001000000080000"
+        "000800000016d525e603450a082fe00619000002a73d59ffff00000000000000"
+        "000c00010100000fff002a03000000060100000fff055500000004040fff0fff"
+        "00000006ff000000000000000000000000000000000000000000000011d7bc29";
+    // UART document v2.04, Set DolbyVision Metadata example ("D2 is checksum").
+    static const char* kManual007D =
+        "AA0000850000007D00000000005B00002566000039932566F927EEE2256643D9"
+        "000001000000080000000800000016D525E603450A082FE00619000002A73D59"
+        "FFFF00000000000000000C00010100000FFF002A02000000060100000FFF0555"
+        "00000004040FFF0FFF0000000000000000000000000000000000000000000000"
+        "000000000099DFA0EFD2";
+    // UART document v2.04, Set VSIF Mode example ("to set User") and Set VSIF
+    // Packet example.
+    static const char* kManual007F = "AA0000060000007F0001D0";
+    static const char* kManual0080 =
+        "AA00002400000080008101046b030c0000000000000000000000000000000000"
+        "0000000000000000B2";
+    // 0x8080 read-back, 2026-11-11 (sevengdv2 log, "FOUND VSIF").
+    static const char* kFoundVsif =
+        "81011B4B46D00002" "0000000000000000000000000000000000000000000000";
+
+    static std::vector<unsigned char> Hex(const char* s)
+    {
+        std::vector<unsigned char> out;
+        int hi = -1;
+        for (; *s; s++)
+        {
+            int v;
+            if (*s >= '0' && *s <= '9') v = *s - '0';
+            else if (*s >= 'a' && *s <= 'f') v = *s - 'a' + 10;
+            else if (*s >= 'A' && *s <= 'F') v = *s - 'A' + 10;
+            else continue;
+            if (hi < 0) hi = v; else { out.push_back((unsigned char)(hi * 16 + v)); hi = -1; }
+        }
+        return out;
+    }
+
+    static void CheckPacket(const char* what, int runMode, const char* hex)
+    {
+        std::vector<unsigned char> want = Hex(hex);
+        unsigned char got[DolbyVisionTunnel::PACKET_BYTES];
+        DolbyVisionTunnel::BuildMetadataPacket(runMode, got);
+        if (want.size() != 128)
+        {
+            Fail("T55 (b) %s: reference hex is %d bytes, not 128", what, (int)want.size());
+            return;
+        }
+        int diffs = 0, first = -1;
+        for (int i = 0; i < 128; i++)
+            if (got[i] != want[i]) { if (first < 0) first = i; diffs++; }
+        if (diffs)
+            Fail("T55 (b) %s: %d byte(s) differ from the device's, first at %d (got %02X want %02X)",
+                 what, diffs, first, got[first], want[first]);
+        // (a) the device's own trailer is the CRC of its first 124 bytes
+        const unsigned int crc = DolbyVisionTunnel::Crc32Mpeg2(&want[0], 124);
+        const unsigned int tail = ((unsigned int)want[124] << 24) | ((unsigned int)want[125] << 16)
+                                | ((unsigned int)want[126] << 8) | want[127];
+        if (crc != tail)
+            Fail("T55 (a) %s: CRC-32/MPEG-2 of bytes 0..123 = %08X, the device wrote %08X", what, crc, tail);
+    }
+
+    static void CheckPatch(const char* what, const double rgb[3], const int y12[3],
+                           const unsigned char ev[3], const unsigned char od[3])
+    {
+        int ycc[3];
+        DolbyVisionTunnel::SignalToYcc12(rgb, ycc);
+        if (ycc[0] != y12[0] || ycc[1] != y12[1] || ycc[2] != y12[2])
+            Fail("T55 (e) %s: 12-bit Y/Cb/Cr %d/%d/%d, want %d/%d/%d",
+                 what, ycc[0], ycc[1], ycc[2], y12[0], y12[1], y12[2]);
+        unsigned char e[3], o[3];
+        DolbyVisionTunnel::EncodePatch(rgb, e, o);
+        if (memcmp(e, ev, 3) != 0 || memcmp(o, od, 3) != 0)
+            Fail("T55 (e) %s: pixels even (%d,%d,%d) odd (%d,%d,%d), want even (%d,%d,%d) odd (%d,%d,%d)",
+                 what, e[0], e[1], e[2], o[0], o[1], o[2], ev[0], ev[1], ev[2], od[0], od[1], od[2]);
+    }
+}
+
+static void RunT55()
+{
+    using namespace DolbyVisionTunnel;
+    using namespace T55Dv;
+    printf("T55: Dolby Vision tunnel for the Murideo SEVEN-G\n");
+
+    // (a) the catalogue check value of CRC-32/MPEG-2, and the empty message
+    {
+        const unsigned char check[9] = { '1', '2', '3', '4', '5', '6', '7', '8', '9' };
+        if (Crc32Mpeg2(check, 9) != 0x0376E6E7u)
+            Fail("T55 (a) CRC of \"123456789\" = %08X, want 0376E6E7", Crc32Mpeg2(check, 9));
+        if (Crc32Mpeg2(check, 0) != 0xFFFFFFFFu)
+            Fail("T55 (a) CRC of nothing = %08X, want FFFFFFFF", Crc32Mpeg2(check, 0));
+    }
+
+    // (b)
+    CheckPacket("default (no run-mode block)", RUN_MODE_DEFAULT, kDefaultHex);
+    CheckPacket("Absolute / Verify (1)", RUN_MODE_ABSOLUTE, kAbsoluteHex);
+    CheckPacket("Relative / Calibrate (2)", RUN_MODE_RELATIVE, kRelativeHex);
+    CheckPacket("run mode 0 (Perceptual, echoed)", RUN_MODE_PERCEPTUAL, kMode0Hex);
+
+    // (c)
+    {
+        unsigned char pkt[PACKET_BYTES], frame[300];
+        BuildMetadataPacket(RUN_MODE_DEFAULT, pkt);
+        const int n = MurideoFrame(0x007D, pkt, PACKET_BYTES, frame, sizeof(frame));
+        std::vector<unsigned char> want = Hex(kManual007D);
+        if (want.size() != 138 || n != 138 || memcmp(frame, &want[0], 138) != 0)
+            Fail("T55 (c) 0x007D frame of the default packet differs from the manual's example (len %d vs %d)",
+                 n, (int)want.size());
+        else if (frame[n - 1] != 0xD2)
+            Fail("T55 (c) 0x007D frame checksum %02X, want D2", frame[n - 1]);
+        const unsigned char user = 1;
+        std::vector<unsigned char> w7f = Hex(kManual007F);
+        const int n7f = MurideoFrame(0x007F, &user, 1, frame, sizeof(frame));
+        if (w7f.size() != 11 || n7f != 11 || memcmp(frame, &w7f[0], 11) != 0)
+            Fail("T55 (c) 0x007F VSIF mode User frame differs from the manual's example");
+        std::vector<unsigned char> w80 = Hex(kManual0080);
+        if (w80.size() != 41)
+            Fail("T55 (c) manual 0x0080 example is %d bytes, not 41", (int)w80.size());
+        else
+        {
+            const int n80 = MurideoFrame(0x0080, &w80[9], 31, frame, sizeof(frame));
+            if (n80 != 41 || memcmp(frame, &w80[0], 41) != 0)
+                Fail("T55 (c) 0x0080 VSIF packet frame differs from the manual's example");
+        }
+        if (MurideoFrame(0x007D, pkt, 251, frame, sizeof(frame)) != -1 || MurideoFrame(0x007D, pkt, 128, frame, 100) != -1)
+            Fail("T55 (c) an over-long frame was built");
+    }
+
+    // (d) RGB-to-LMS = D65-normalized Hunt-Pointer-Estevez x (P3-D65 RGB -> XYZ),
+    // to 1e-3; YCbCr-to-RGB = video-range luma gain 1.1687, offsets 1/16, 1/2, 1/2.
+    {
+        const double prim[3][2] = { { 0.680, 0.320 }, { 0.265, 0.690 }, { 0.150, 0.060 } };
+        const double wx = 0.3127, wy = 0.3290;
+        double P[3][3], Pinv[3][3];
+        for (int k = 0; k < 3; k++)
+        {
+            P[0][k] = prim[k][0] / prim[k][1];
+            P[1][k] = 1.0;
+            P[2][k] = (1.0 - prim[k][0] - prim[k][1]) / prim[k][1];
+        }
+        const double W[3] = { wx / wy, 1.0, (1.0 - wx - wy) / wy };
+        Detail::Invert3(P, Pinv);
+        double S[3];
+        for (int r = 0; r < 3; r++) S[r] = Pinv[r][0] * W[0] + Pinv[r][1] * W[1] + Pinv[r][2] * W[2];
+        const double HPE[3][3] = { { 0.4002, 0.7076, -0.0808 }, { -0.2263, 1.1653, 0.0457 }, { 0.0, 0.0, 0.9182 } };
+        double lms[3][3];
+        RgbToLmsMatrix(lms);
+        double worst = 0.0;
+        for (int r = 0; r < 3; r++)
+            for (int k = 0; k < 3; k++)
+            {
+                double v = 0.0;
+                for (int i = 0; i < 3; i++) v += HPE[r][i] * P[i][k] * S[k];
+                worst = fmax(worst, fabs(v - lms[r][k]));
+            }
+        if (worst > 1e-3)
+            Fail("T55 (d) RGB-to-LMS is not HPE(D65) x P3-D65: worst element off by %.5f", worst);
+        double m[3][3], off[3], inv[3][3];
+        YccToRgbMatrix(m, off);
+        if (fabs(m[0][0] - 1.1687) > 1e-4 || m[0][0] != m[1][0] || m[0][0] != m[2][0])
+            Fail("T55 (d) luma gain %.5f / %.5f / %.5f, want 1.1687 on every row", m[0][0], m[1][0], m[2][0]);
+        if (off[0] != 1.0 / 16 || off[1] != 0.5 || off[2] != 0.5)
+            Fail("T55 (d) offsets %.6f %.6f %.6f, want 1/16 1/2 1/2", off[0], off[1], off[2]);
+        if (!Detail::Invert3(m, inv))
+            Fail("T55 (d) the YCbCr-to-RGB matrix is singular");
+    }
+
+    // (e) neutral gray 104 (the round-3 rig patch), black, the seven colors
+    {
+        const double s = (104.0 / 256.0 - 1.0 / 16.0) * 1.1687;
+        const double gray[3] = { s, s, s };
+        const int g12[3] = { 1664, 2048, 2048 };
+        const unsigned char gp[3] = { 128, 104, 0 };
+        CheckPatch("neutral 104", gray, g12, gp, gp);
+        const double zero[3] = { 0, 0, 0 };
+        const int k12[3] = { 256, 2048, 2048 };
+        const unsigned char kp[3] = { 128, 16, 0 };
+        CheckPatch("black (signal 0)", zero, k12, kp, kp);
+        // seveng_colorcheck.py --predict (level 0.5) gives the high bytes; the low
+        // nibbles are the 12-bit values' low bits.
+        struct Row { const char* name; double u[3]; int y12[3]; unsigned char ev[3], od[3]; };
+        static const Row c[7] = {
+            { "white",   { 1, 1, 1 }, { 2008, 2048, 2048 }, { 128, 125,   8 }, { 128, 125,   8 } },
+            { "red",     { 1, 0, 0 }, {  629, 1843, 2944 }, { 115,  39,  53 }, { 184,  39,   5 } },
+            { "green",   { 0, 1, 0 }, { 1509, 1357, 1234 }, {  84,  94, 213 }, {  77,  94,  37 } },
+            { "blue",    { 0, 0, 1 }, {  382, 2944, 1966 }, { 184,  23,  14 }, { 122,  23, 238 } },
+            { "cyan",    { 0, 1, 1 }, { 1636, 2253, 1152 }, { 140, 102, 212 }, {  72, 102,   4 } },
+            { "magenta", { 1, 0, 1 }, {  755, 2739, 2862 }, { 171,  47,  51 }, { 178,  47, 227 } },
+            { "yellow",  { 1, 1, 0 }, { 1882, 1152, 2130 }, {  72, 117,  10 }, { 133, 117,  42 } } };
+        for (int i = 0; i < 7; i++)
+        {
+            const double rgb[3] = { 0.5 * c[i].u[0], 0.5 * c[i].u[1], 0.5 * c[i].u[2] };
+            CheckPatch(c[i].name, rgb, c[i].y12, c[i].ev, c[i].od);
+        }
+    }
+
+    // (f) every 12-bit Y against a spread of Cb/Cr round-trips through the pixels
+    {
+        int bad = 0;
+        const int chroma[6] = { 0, 1, 15, 2048, 4080, 4095 };
+        for (int y = 0; y < 4096; y++)
+            for (int a = 0; a < 6; a++)
+            {
+                const int in[3] = { y, chroma[a], chroma[5 - a] };
+                unsigned char e[3], o[3];
+                int back[3];
+                TunnelPixels(in, e, o);
+                if (!Ycc12FromTunnelPixels(e, o, back) || back[0] != in[0] || back[1] != in[1] || back[2] != in[2])
+                {
+                    if (bad++ < 5)
+                        Fail("T55 (f) %d/%d/%d did not round-trip (back %d/%d/%d)", in[0], in[1], in[2], back[0], back[1], back[2]);
+                }
+            }
+        const unsigned char e[3] = { 128, 104, 0 }, o[3] = { 128, 104, 1 };
+        int back[3];
+        if (Ycc12FromTunnelPixels(e, o, back))
+            Fail("T55 (f) pixels disagreeing on luma accepted");
+        // the rig's nibble probe: luma byte 60, low nibble 15 = 12-bit 975
+        const int probe[3] = { 60 * 16 + 15, 2048, 2048 };
+        unsigned char pe[3], po[3];
+        TunnelPixels(probe, pe, po);
+        if (pe[0] != 128 || pe[1] != 60 || pe[2] != 0x0F || po[2] != 0x0F)
+            Fail("T55 (f) 12-bit 975 not (128, 60, 0x0F): (%d, %d, 0x%02X)", pe[0], pe[1], pe[2]);
+        // chroma low bits in the high nibble: Cb 2048 + 15 on the even pixel only
+        const int cprobe[3] = { 1664, 2048 + 15, 2048 };
+        TunnelPixels(cprobe, pe, po);
+        if (pe[2] != 0xF0 || po[2] != 0x00 || pe[0] != 128 || po[0] != 128)
+            Fail("T55 (f) Cb low bits not in the even pixel's high nibble: even 0x%02X odd 0x%02X", pe[2], po[2]);
+    }
+
+    // (g) out-of-range signals and values clamp
+    {
+        const double lo[3] = { -1, -1, -1 }, hi[3] = { 2, 2, 2 };
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double nn[3] = { nan, nan, nan };
+        int y[3];
+        SignalToYcc12(lo, y);
+        if (y[0] != 0 || y[1] != 2048 || y[2] != 2048)
+            Fail("T55 (g) signal -1 gave %d/%d/%d, want 0/2048/2048", y[0], y[1], y[2]);
+        SignalToYcc12(hi, y);
+        if (y[0] != 4095 || y[1] != 2048 || y[2] != 2048)
+            Fail("T55 (g) signal 2 gave %d/%d/%d, want 4095/2048/2048", y[0], y[1], y[2]);
+        SignalToYcc12(nn, y);
+        if (y[0] != 256 || y[1] != 2048 || y[2] != 2048)
+            Fail("T55 (g) NaN signal gave %d/%d/%d, want black 256/2048/2048", y[0], y[1], y[2]);
+        const double blue2[3] = { 0, 0, 2 };
+        SignalToYcc12(blue2, y);
+        if (y[1] != 4095)
+            Fail("T55 (g) Cb of signal (0,0,2) = %d, want clamped 4095", y[1]);
+        const int wild[3] = { -5, 5000, -1 };
+        unsigned char e[3], o[3];
+        TunnelPixels(wild, e, o);
+        if (e[0] != 255 || e[1] != 0 || e[2] != 0xF0 || o[0] != 0 || o[1] != 0 || o[2] != 0x00)
+            Fail("T55 (g) -5/5000/-1 not clamped to 0/4095/0 in the pixels");
+    }
+
+    // (h)
+    {
+        unsigned char v[VSIF_BYTES];
+        BuildDolbyVsif(v);
+        std::vector<unsigned char> found = Hex(kFoundVsif);
+        if (v[3] != 0x4B)
+            Fail("T55 (h) VSIF checksum %02X, want 4B", v[3]);
+        if (found.size() != 31 || memcmp(v, &found[0], 31) != 0)
+            Fail("T55 (h) VSIF differs from the frame read back from the device (%d bytes)", (int)found.size());
+        unsigned int sum = 0;
+        for (int i = 0; i < VSIF_BYTES; i++) sum += v[i];
+        if ((sum & 0xFF) != 0)
+            Fail("T55 (h) VSIF bytes do not sum to 0 mod 256 (%02X)", sum & 0xFF);
+    }
+
+    // (i)
+    if (SignalFromVideoCode(16, 8) != 0.0 || SignalFromVideoCode(235, 8) != 1.0
+        || SignalFromVideoCode(64, 10) != 0.0 || SignalFromVideoCode(940, 10) != 1.0
+        || fabs(SignalFromVideoCode(126, 8) - 110.0 / 219.0) > 1e-12)
+        Fail("T55 (i) video code -> signal: 16/235 at 8 bits, 64/940 at 10 bits are not 0/1");
+
+    // (j) the settings combo: Off engages nothing; the three modes carry the
+    // rig-measured run modes (Verify = 1, Calibrate = 2, Perceptual = 0)
+    if (SettingEngages(0) || SettingEngages(-1) || SettingEngages(4)
+        || !SettingEngages(1) || !SettingEngages(2) || !SettingEngages(3))
+        Fail("T55 (j) only settings 1..3 engage Dolby Vision");
+    if (RunModeForSetting(1) != RUN_MODE_ABSOLUTE || RunModeForSetting(2) != RUN_MODE_RELATIVE
+        || RunModeForSetting(3) != RUN_MODE_PERCEPTUAL || RunModeForSetting(0) != RUN_MODE_DEFAULT
+        || RunModeForSetting(9) != RUN_MODE_DEFAULT)
+        Fail("T55 (j) setting -> run mode: 1/2/3 not 1/2/0, or Off / unknown not the default");
+}
+
 int main(int argc, char* argv[])
 {
     const char* mode = (argc > 1) ? argv[1] : "verify";
@@ -7671,6 +7997,7 @@ int main(int argc, char* argv[])
     RunT51();
     RunT52();
     RunT53();
+    RunT55();
 
     if (g_failures)
     {
