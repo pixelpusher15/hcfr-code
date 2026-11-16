@@ -8035,8 +8035,16 @@ static void RunT55()
             Fail("T55 (m) the device's default packet taken for HCFR's");
         BuildMetadataPacket(RUN_MODE_ABSOLUTE, p);
         std::vector<unsigned char> manual = Hex(kManual0080);
-        if (manual.size() == 41 && IsHcfrArmedState(1, &manual[9], p))
+        if (manual.size() != 41)
+            Fail("T55 (m) the manual's 0x0080 example is %d bytes, not 41", (int)manual.size());
+        else if (IsHcfrArmedState(1, &manual[9], p))
             Fail("T55 (m) another VSIF taken for HCFR's");
+        // the armed VSIF and packet but VSIF mode Auto: a half-restored device is not armed
+        BuildMetadataPacket(RUN_MODE_ABSOLUTE, p);
+        unsigned char mixed[PACKET_BYTES];
+        BuildMetadataPacket(RUN_MODE_DEFAULT, mixed);
+        if (IsHcfrArmedState(1, v, mixed))
+            Fail("T55 (m) VSIF User + Dolby VSIF + the default packet (half-restored) taken for armed");
     }
 
     // (n) the found state's hex form in the INI round-trips; malformed text is refused

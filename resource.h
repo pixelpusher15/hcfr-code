@@ -2238,6 +2238,7 @@
 #define IDS_GEN_MURI_DV_VERIFY           60216
 #define IDS_GEN_MURI_DV_CALIBRATE        60217
 #define IDS_GEN_MURI_DV_PERCEPTUAL       60218
+#define IDS_GEN_MURI_DV_AUTO_NOTE        60219
 #define IDC_PROFILE_PANE                1558
 #define IDC_COMBO_DE_TOLERANCE          1549
 #define IDC_COMBO_UPDATE_RING           1550

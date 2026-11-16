@@ -3270,6 +3270,7 @@ BEGIN
     IDS_GEN_MURI_DV_VERIFY  "Verify / Absoluto"
     IDS_GEN_MURI_DV_CALIBRATE  "Calibrate / Relativo"
     IDS_GEN_MURI_DV_PERCEPTUAL  "Perceptual (perceptual)"
+    IDS_GEN_MURI_DV_AUTO_NOTE  "El modo VSIF del equipo se devolvió a Auto (HCFR no tenía registro de su configuración anterior)."
     IDS_PGEN_PRIMARIES  "Primarios"
     IDS_PGEN_SHUTDOWN  "Apagar"
     IDS_PGEN_REFRESH  "Actualizar"

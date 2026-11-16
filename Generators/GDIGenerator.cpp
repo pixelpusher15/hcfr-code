@@ -58,7 +58,7 @@ static char THIS_FILE[]=__FILE__;
 
 // Load a UI string from the active language resource (mirrors gdigeneproppage.cpp).
 static CString LS(UINT id) { CString s; if (id) s.LoadString(id); return s; }
-void CGDIGenerator_MuriDvSelectionCommitted();	// Murideo Dolby Vision: output committed (below)
+bool CGDIGenerator_MuriDvSelectionCommitted(CString& msgOut);	// Murideo Dolby Vision: output committed (below)
 
 // we use multimon stubs to
 // allow backwards compatibilty and
@@ -496,8 +496,12 @@ void CGDIGenerator::GetPropertiesSheetValues()
 		SetModifiedFlag(TRUE);
 	}
 	// Committed: a Murideo device in Dolby Vision that is no longer the selected output's
-	// device gets back what was found on it.
-	CGDIGenerator_MuriDvSelectionCommitted();
+	// device gets back what was found on it; a device that did not take it is said once.
+	{
+		CString dvMsg;
+		if ( ! CGDIGenerator_MuriDvSelectionCommitted(dvMsg) )
+			AfxMessageBox(dvMsg, MB_ICONERROR);
+	}
 
 	if ( m_b16_235!=m_GDIGenePropertiesPage.m_b16_235 )
 	{
@@ -603,7 +607,7 @@ namespace
 }
 namespace { bool DvdoOpen(const CString& comPort, int outputFormat, CString* fwOut, bool sendSetup); void DvdoClose(); }
 namespace { bool MuriConnect(bool useNet, const CString& ip, const CString& com, bool establish = false); void MuriDisconnect(); void MuriSetTcpPort(int port); void MuriClose(); }
-namespace { bool MuriDvEngage(int runMode, CString& msgOut); bool MuriDvLeaveForNormal(CString& msgOut); bool MuriDvIsEngaged(); }
+namespace { bool MuriDvEngage(int runMode, CString& msgOut); bool MuriDvLeaveForNormal(CString& msgOut, CString* noteOut = NULL); bool MuriDvIsEngaged(); }
 void CGDIGenerator_MuriDvOnRelease();
 void CGDIGenerator_MuriSetModel(int model);		// 0 = Seven-G, 1 = SIX-G - defined with the Murideo tables below
 CString CGDIGenerator_MuriKey(LPCSTR muriKey);
@@ -791,7 +795,11 @@ BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 				if ( DolbyVisionTunnel::SettingEngages(dvSetting) )
 				{
 					if ( ! m_b16_235 )
+					{
 						msg.Format(LS(IDS_GEN_MURI_DV_NEEDS_LIMITED), CGDIGenerator_MuriModelName(), CGDIGenerator_MuriModelName());
+						CString more;		// a device engaged by an earlier run is not left armed
+						if ( ! MuriDvLeaveForNormal(more) ) { msg += _T(" "); msg += more; }
+					}
 					else
 						MuriDvEngage(DolbyVisionTunnel::RunModeForSetting(dvSetting), msg);
 				}
@@ -2199,9 +2207,14 @@ namespace {
 	// >= 0, until the complete reply frame for that read keyword has arrived, or with
 	// ackKeyword >= 0 the acknowledgment of that set command (the device may send other
 	// bytes first; the wanted frame is looked for before the byte cap applies).
-	bool MuriTcpXfer(const std::string& sendBytes, std::string& replyOut, int readTimeoutMs, size_t wantBytes, int replyKeyword = -1, int ackKeyword = -1)
+	// totalMs > 0 bounds the whole read in time as well as in bytes; minOpenMs > 0 keeps the
+	// connection open at least that long after the send (the linger MuriTcpSendRaw gives every
+	// command); *sentOut says the bytes went out.
+	bool MuriTcpXfer(const std::string& sendBytes, std::string& replyOut, int readTimeoutMs, size_t wantBytes, int replyKeyword = -1, int ackKeyword = -1,
+		int totalMs = 0, int minOpenMs = 0, bool* sentOut = NULL)
 	{
 		replyOut.clear();
+		if (sentOut) *sentOut = false;
 		if (sendBytes.empty()) return false;
 		if (s_muriIp.IsEmpty()) { s_muriDiag = LS(IDS_GEN_NO_IP_SET); return false; }
 		static bool wsaInit = false;
@@ -2232,10 +2245,20 @@ namespace {
 				DWORD to = 3000; setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (char*)&to, sizeof(to));
 				if (send(s, sendBytes.data(), (int)sendBytes.size(), 0) == (int)sendBytes.size())
 				{
+					if (sentOut) *sentOut = true;
+					const DWORD t0 = GetTickCount();
 					DWORD rto = (DWORD)readTimeoutMs; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char*)&rto, sizeof(rto));
 					char rb[600];
 					for (;;)
 					{
+						if (totalMs > 0)
+						{
+							const DWORD el = GetTickCount() - t0;
+							if (el >= (DWORD)totalMs) break;
+							DWORD left = (DWORD)totalMs - el;
+							if (left > (DWORD)readTimeoutMs) left = (DWORD)readTimeoutMs;
+							setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char*)&left, sizeof(left));
+						}
 						int n = recv(s, rb, sizeof(rb), 0);
 						if (n <= 0) break;
 						replyOut.append(rb, n);
@@ -2249,6 +2272,8 @@ namespace {
 						if (replyOut.size() >= wantBytes) break;
 					}
 					ok = !replyOut.empty();
+					const DWORD open = GetTickCount() - t0;
+					if (minOpenMs > 0 && open < (DWORD)minOpenMs) Sleep((DWORD)minOpenMs - open);
 				}
 			}
 		}
@@ -2721,12 +2746,15 @@ namespace {
 	// 0x008C patches ignore the run mode, so a DV measurement never falls back to them, and no
 	// normal-mode picture command is sent while a device is engaged (MuriDvLeaveForNormal).
 	// The SIX-G (UART v0.30 / v0.33 document the same commands) is unverified; its traffic is
-	// in the device transcript like every other SIX-G frame.
+	// in the device transcript like every other SIX-G frame. (The Seven-G has no transcript:
+	// the failures noted below with MuriTraceNote are recorded for the SIX-G only.)
 	//
 	// State is per DEVICE: the model and its address (IP for the network transport, COM port
 	// for serial). A restore only ever goes to the device its state was read from. The state
-	// found before the first engage is also kept in the INI (MuriDvFound_<device>), so a
-	// session that ended while engaged (a crash, a kill) can still put it back.
+	// found before the first engage is also kept in the INI (MuriDvFound_<device>) from the
+	// moment it is read until a restore completes; while it exists it is THE restore target -
+	// whatever the device holds then (armed, or half-armed by an interrupted engage or
+	// restore) is never recorded over it.
 	struct MuriDvDevice
 	{
 		CString key;			// "SevenG@<ip or COM port>" / "SixG@<COM port>"
@@ -2767,24 +2795,21 @@ namespace {
 			if (s_muriDvDevs[i].key == key) return (int)i;
 		return -1;
 	}
-	// The record of the device addressed now, created on first use.
-	int MuriDvNow()
+	int MuriDvAdd(const CString& key, int model, bool useNet, const CString& ip, const CString& com)
 	{
-		const CString key = MuriDvKeyNow();
-		int i = MuriDvFind(key);
-		if (i >= 0) return i;
 		MuriDvDevice d;
-		d.key = key; d.model = s_muriModel; d.useNet = s_muriUseNet;
-		d.ip = s_muriIp; d.com = s_muriOpenPort;
+		d.key = key; d.model = model; d.useNet = useNet; d.ip = ip; d.com = com;
 		s_muriDvDevs.push_back(d);
 		return (int)s_muriDvDevs.size() - 1;
 	}
+	bool MuriDvHasState(int i) { return i >= 0 && (s_muriDvDevs[i].engaged || s_muriDvDevs[i].haveFound); }
 	// The device addressed now is armed (patches go out as DV HDR tunnel pixels).
-	bool MuriDvIsEngaged()
+	bool MuriDvIsEngagedKey(const CString& key)
 	{
-		const int i = MuriDvFind(MuriDvKeyNow());
+		const int i = MuriDvFind(key);
 		return i >= 0 && s_muriDvDevs[i].engaged;
 	}
+	bool MuriDvIsEngaged() { return MuriDvIsEngagedKey(MuriDvKeyNow()); }
 
 	// ---- the found state in the INI: VSIF mode, VSIF, metadata as 320 hex digits ----
 	CString MuriDvIniKey(const MuriDvDevice& d) { return _T("MuriDvFound_") + d.key; }
@@ -2797,7 +2822,10 @@ namespace {
 		memcpy(all + 1 + VSIF_BYTES, d.foundMeta, PACKET_BYTES);
 		char hex[2 * sizeof(all) + 1];
 		BytesToHex(all, (int)sizeof(all), hex);
-		GetConfig()->WriteProfileString("GDIGenerator", MuriDvIniKey(d), hex);
+		// A failed write is noted and the session carries on: the record in memory still
+		// restores this session; only a later session would lack it.
+		if (!GetConfig()->WriteProfileString("GDIGenerator", MuriDvIniKey(d), hex))
+			MuriTraceNote(_T("Dolby Vision: writing the found state to the INI failed (") + MuriDvIniKey(d) + _T(")"));
 	}
 	void MuriDvForget(const MuriDvDevice& d)
 	{
@@ -2816,12 +2844,51 @@ namespace {
 		d.haveFound = true;
 		return true;
 	}
+	// The record of the device addressed now, created on first use; when it holds no state,
+	// the INI's record (if any) is taken in. No wire traffic.
+	int MuriDvNow()
+	{
+		const CString key = MuriDvKeyNow();
+		int i = MuriDvFind(key);
+		if (i < 0) i = MuriDvAdd(key, s_muriModel, s_muriUseNet, s_muriIp, s_muriOpenPort);
+		if (!MuriDvHasState(i)) MuriDvLoad(s_muriDvDevs[i]);
+		return i;
+	}
+	// Every record kept in the INI gets an in-memory device (a session that ended while
+	// engaged left it). The INI's [GDIGenerator] key list is enumerated
+	// (GetPrivateProfileString with no key name) for MuriDvFound_<model>@<address>; an
+	// address starting with COM is serial, any other is the Seven-G's network address.
+	void MuriDvAdoptIniRecords()
+	{
+		std::vector<char> buf(65536);
+		const DWORD n = GetPrivateProfileStringA("GDIGenerator", NULL, "", &buf[0], (DWORD)buf.size(), GetConfig()->m_iniFileName);
+		for (DWORD p = 0; p < n && buf[p]; )
+		{
+			CString k(&buf[p]);
+			p += (DWORD)strlen(&buf[p]) + 1;
+			if (k.Left(12) != _T("MuriDvFound_")) continue;
+			CString dev = k.Mid(12);
+			const int at = dev.Find(_T('@'));
+			if (at < 0) continue;
+			const int model = (dev.Left(at) == _T("SixG")) ? 1 : 0;
+			const CString addr = dev.Mid(at + 1);
+			const bool serial = (addr.Left(3) == _T("COM"));
+			const CString key = MuriDvKey(model, !serial, addr, addr);
+			int i = MuriDvFind(key);
+			if (i < 0) i = MuriDvAdd(key, model, model == 0 && !serial, serial ? CString() : addr, serial ? addr : CString());
+			if (!MuriDvHasState(i)) MuriDvLoad(s_muriDvDevs[i]);
+		}
+	}
 
-	// A Dolby Vision command, acknowledged: the device's status (0 = executed), or -1 when
-	// the write failed, the frame could not be built, or no acknowledgment came back - which
-	// for these commands is a failure, unlike the Seven-G's normal write path and the SIX-G's
-	// SixGSendAcked for its other callers. A failed serial write releases the port (the
-	// transport functions do that).
+	// ---- wire ----
+	enum { DVSEND_NOT_SENT = -2, DVSEND_NO_ACK = -1, DVSET_UNREACHABLE = -1, DVSET_DIFFERS = -3 };
+
+	// A Dolby Vision command and its acknowledgment: the device's status (0 = executed), or
+	// DVSEND_NO_ACK when it was sent but no acknowledgment came back, or DVSEND_NOT_SENT. On
+	// TCP the connection stays open for the same linger the normal write path gives it (the
+	// device applies a command only when the connection lingers - see MuriTcpSendRaw) and the
+	// acknowledgment is read inside that window; on serial the read takes the 13-byte
+	// acknowledgment. A failed serial write releases the port (the transport functions do).
 	int MuriDvSend(int keyword, const BYTE* data, int n)
 	{
 		std::vector<BYTE> v(data, data + n);
@@ -2829,25 +2896,30 @@ namespace {
 		if (s_muriModel == 1)
 		{
 			s_sixgLastAck = -1;
-			const bool ok = SixGSendAcked(keyword, v);
-			if (!s_muriOpen) return -1;
-			if (ok && s_sixgLastAck == 0) return 0;
-			return (s_sixgLastAck > 0) ? s_sixgLastAck : -1;
+			SixGSendAcked(keyword, v);		// lingers itself; a refusal sets s_sixgLastAck > 0
+			if (!s_muriOpen) return DVSEND_NOT_SENT;
+			return (s_sixgLastAck >= 0) ? s_sixgLastAck : DVSEND_NO_ACK;
 		}
 		const std::string f = MuriBuildFrame(keyword, v);
-		if (f.empty()) return -1;
+		if (f.empty()) return DVSEND_NOT_SENT;
 		std::string reply;
-		const bool got = s_muriUseNet ? MuriTcpXfer(f, reply, 3000, 512, -1, keyword)
-									  : MuriSerialXfer(f, reply, 64);
-		if (!got) return -1;
+		bool sent = false;
+		if (s_muriUseNet)
+			MuriTcpXfer(f, reply, (int)lingerMs, 512, -1, keyword, (int)lingerMs, (int)lingerMs, &sent);
+		else
+		{
+			MuriSerialXfer(f, reply, 13);
+			sent = s_muriOpen;
+			if (sent) Sleep(lingerMs);		// the render pacing the normal write path gives a command
+		}
+		if (!sent) return DVSEND_NOT_SENT;
 		const int st = DolbyVisionTunnel::MurideoFindAck((const unsigned char*)reply.data(), (int)reply.size(), keyword);
-		if (st == 0) Sleep(lingerMs);		// the render pacing the normal write path gives a patch
-		return st;
+		return (st >= 0) ? st : DVSEND_NO_ACK;
 	}
 
 	// A read command and the data of the device's reply, which must be dataLen bytes. The
 	// cap leaves room for several unsolicited acknowledgments before the reply; the reply
-	// itself ends the read as soon as it is complete.
+	// itself ends the read as soon as it is complete, and the read is bounded in time too.
 	bool MuriDvRead(int keyword, std::vector<BYTE>& dataOut, int dataLen)
 	{
 		dataOut.clear();
@@ -2855,7 +2927,7 @@ namespace {
 		if (f.empty()) return false;
 		std::string reply;
 		const size_t cap = (size_t)dataLen + 10 + 16 * 13 + 2;
-		bool got = s_muriUseNet ? MuriTcpXfer(f, reply, 3000, cap, keyword)
+		bool got = s_muriUseNet ? MuriTcpXfer(f, reply, 3000, cap, keyword, -1, 3000)
 								: MuriSerialXfer(f, reply, cap);
 		if (!got) return false;
 		int at = 0, len = 0;
@@ -2866,15 +2938,36 @@ namespace {
 		return true;
 	}
 
+	// An engage / restore SET command (0x007F, 0x0080, 0x007D): 0 when it took - acknowledged
+	// with status 0, or, with no acknowledgment at all, the value read back (0x807F / 0x8080 /
+	// 0x807D) equals what was sent. Otherwise the refusal status (> 0), DVSET_DIFFERS (it
+	// answered with something else), DVSET_UNREACHABLE (no acknowledgment, no read reply) or
+	// DVSEND_NOT_SENT. Not betting on acknowledgments that are unverified on the hardware over
+	// one connection per command, yet a dead device still fails at once (its read gets no
+	// reply).
+	int MuriDvSet(int keyword, const BYTE* data, int n)
+	{
+		const int st = MuriDvSend(keyword, data, n);
+		if (st != DVSEND_NO_ACK) return st;
+		std::vector<BYTE> back;
+		if (!MuriDvRead(keyword | 0x8000, back, n)) return DVSET_UNREACHABLE;
+		if (memcmp(&back[0], data, n) != 0) return DVSET_DIFFERS;
+		MuriTraceNote(_T("Dolby Vision: no acknowledgment; the read-back matches"));
+		return 0;
+	}
+
 	// One DV HDR patch: 0x007C, foreground even + odd pixel, background even + odd pixel,
 	// window size %, move 0, MODE 1 = DV HDR (the triplets pass through as tunnel pixels).
-	// Returns the acknowledgment status as MuriDvSend.
+	// Returns MuriDvSend's result. A patch does not depend on an acknowledgment: a non-zero
+	// status is a refusal; none at all is taken as shown, as on the normal patch path.
 	int MuriDvPatch(const BYTE fgEven[3], const BYTE fgOdd[3], const BYTE bgEven[3], const BYTE bgOdd[3], int size)
 	{
 		BYTE d[15];
 		memcpy(d, fgEven, 3); memcpy(d + 3, fgOdd, 3); memcpy(d + 6, bgEven, 3); memcpy(d + 9, bgOdd, 3);
 		d[12] = (BYTE)size; d[13] = 0; d[14] = 1;
-		return MuriDvSend(0x007C, d, 15);
+		const int st = MuriDvSend(0x007C, d, 15);
+		if (st == DVSEND_NO_ACK) MuriTraceNote(_T("Dolby Vision: 0x007C not acknowledged; taken as shown"));
+		return st;
 	}
 
 	// Black while Dolby Vision is engaged: the tunnel pixel for signal 0 on both pixels,
@@ -2900,26 +2993,37 @@ namespace {
 	}
 
 	// Disengage the device record i, which the transport must address: the metadata, VSIF
-	// and VSIF mode found before the first engage go back, each acknowledged, then a normal
-	// black. The FIRST command the device does not take ends it (no further timeouts): the
-	// state is kept, in memory and in the INI, for a later attempt, and *failKw names the
-	// command. Only a complete restore clears the state.
-	bool MuriDvRestore(int i, int* failKw)
+	// and VSIF mode found before the first engage go back (each must take, MuriDvSet), then
+	// a normal black. The FIRST command the device does not take ends it (no further
+	// timeouts): the state is kept, in memory and in the INI, for a later attempt, and
+	// *failKw names the command. A device that answered (it refused, or read back something
+	// else) still gets the normal black as the black of last resort. Only a complete restore
+	// clears the state; it reports success only when the black went out too (else *failKw
+	// is 0x008C). *autoOnly says the restore was VSIF mode Auto only (no record of the rest).
+	bool MuriDvRestore(int i, int* failKw, bool* autoOnly = NULL)
 	{
 		MuriDvDevice& d = s_muriDvDevs[i];
+		if (autoOnly) *autoOnly = d.haveFound && !d.restoreAll;
+		int st = 0;
 		if (d.haveFound)
 		{
 			if (d.restoreAll)
 			{
-				if (MuriDvSend(0x007D, d.foundMeta, DolbyVisionTunnel::PACKET_BYTES) != 0) { *failKw = 0x007D; return false; }
-				if (MuriDvSend(0x0080, d.foundVsif, DolbyVisionTunnel::VSIF_BYTES) != 0) { *failKw = 0x0080; return false; }
+				if ((st = MuriDvSet(0x007D, d.foundMeta, DolbyVisionTunnel::PACKET_BYTES)) != 0) *failKw = 0x007D;
+				else if ((st = MuriDvSet(0x0080, d.foundVsif, DolbyVisionTunnel::VSIF_BYTES)) != 0) *failKw = 0x0080;
 			}
-			if (MuriDvSend(0x007F, &d.foundMode, 1) != 0) { *failKw = 0x007F; return false; }
+			if (st == 0 && (st = MuriDvSet(0x007F, &d.foundMode, 1)) != 0) *failKw = 0x007F;
+		}
+		if (st != 0)
+		{
+			if (st > 0 || st == DVSET_DIFFERS)
+				MuriNormalBlack();			// reachable: the black of last resort
+			return false;
 		}
 		d.engaged = false;
 		d.haveFound = false;
 		MuriDvForget(d);
-		MuriNormalBlack();
+		if (!MuriNormalBlack()) { *failKw = 0x008C; return false; }
 		return true;
 	}
 
@@ -2928,6 +3032,10 @@ namespace {
 		CString msg;
 		msg.Format(LS(IDS_GEN_MURI_DV_RESTORE_FAILED), CGDIGenerator_MuriModelName(), kw);
 		return msg;
+	}
+	CString MuriDvRestoredNote(bool autoOnly)
+	{
+		return LS(autoOnly ? IDS_GEN_MURI_DV_AUTO_NOTE : IDS_GEN_MURI_DV_RESTORED_NOTE);
 	}
 
 	// Engage the device addressed now: remember what it has (first time only), arm VSIF mode
@@ -2939,7 +3047,7 @@ namespace {
 	{
 		using namespace DolbyVisionTunnel;
 		msgOut.Empty();
-		const int i = MuriDvNow();
+		const int i = MuriDvNow();		// takes in the INI's record when memory has none
 		std::vector<BYTE> got;
 		BYTE pkt[PACKET_BYTES], vsif[VSIF_BYTES];
 		BuildMetadataPacket(runMode, pkt);
@@ -2954,6 +3062,8 @@ namespace {
 				return true;
 			s_muriDvDevs[i].engaged = false;		// not as we left it: arm again below
 		}
+		// No record (in memory or in the INI): read what the device holds. Only a state that
+		// is not HCFR's armed one is recorded (and kept in the INI before anything is sent).
 		if (!s_muriDvDevs[i].haveFound)
 		{
 			std::vector<BYTE> mode, fv, fm;
@@ -2969,17 +3079,13 @@ namespace {
 			MuriDvDevice& d = s_muriDvDevs[i];
 			if (IsHcfrArmedState(mode[0], &fv[0], &fm[0]))
 			{
-				// Left engaged by an earlier session: what it holds is HCFR's, not the device's
-				// own. Put back what that session found (kept in the INI); with no record of
-				// it, only the VSIF mode goes back, to Auto - the device's own state after a
-				// reboot (UART document Table-38: "It always sets to auto mode after reboot") -
-				// and the VSIF and metadata are left as they are.
-				if (!MuriDvLoad(d))
-				{
-					d.foundMode = 0;
-					d.restoreAll = false;
-					d.haveFound = true;
-				}
+				// Left engaged by an earlier session with no record of what it had: only the
+				// VSIF mode goes back, to Auto - the device's own state after a reboot (UART
+				// document Table-38: "It always sets to auto mode after reboot") - and the
+				// VSIF and metadata are left as they are. Nothing is kept in the INI.
+				d.foundMode = 0;
+				d.restoreAll = false;
+				d.haveFound = true;
 			}
 			else
 			{
@@ -2994,22 +3100,24 @@ namespace {
 		const BYTE user = 1;
 		int kw = 0, st = 0;
 		UINT fail = 0;
-		if ((st = MuriDvSend(0x007F, &user, 1)) != 0) kw = 0x007F;
-		else if ((st = MuriDvSend(0x0080, vsif, VSIF_BYTES)) != 0) kw = 0x0080;
-		else if ((st = MuriDvSend(0x007D, pkt, PACKET_BYTES)) != 0) kw = 0x007D;
+		if ((st = MuriDvSet(0x007F, &user, 1)) != 0) kw = 0x007F;
+		else if ((st = MuriDvSet(0x0080, vsif, VSIF_BYTES)) != 0) kw = 0x0080;
+		else if ((st = MuriDvSet(0x007D, pkt, PACKET_BYTES)) != 0) kw = 0x007D;
 		if (kw) fail = IDS_GEN_MURI_DV_SEND_FAIL;
 		else if (!MuriDvRead(0x807D, got, PACKET_BYTES)) { kw = 0x807D; fail = IDS_GEN_MURI_DV_NO_REPLY; }
 		else if (memcmp(&got[0], pkt, PACKET_BYTES) != 0) { kw = 0x807D; fail = IDS_GEN_MURI_DV_NO_ECHO; }
 		else if (!MuriDvRead(0x8080, got, VSIF_BYTES)) { kw = 0x8080; fail = IDS_GEN_MURI_DV_NO_REPLY; }
 		else if (memcmp(&got[0], vsif, VSIF_BYTES) != 0) { kw = 0x8080; fail = IDS_GEN_MURI_DV_NO_ECHO; }
-		else if ((st = MuriDvBlack()) != 0) { kw = 0x007C; fail = (st > 0) ? IDS_GEN_MURI_DV_PATCH_REFUSED : IDS_GEN_MURI_DV_SEND_FAIL; }
+		else if ((st = MuriDvBlack()) > 0 || st == DVSEND_NOT_SENT)
+		{ kw = 0x007C; fail = (st > 0) ? IDS_GEN_MURI_DV_PATCH_REFUSED : IDS_GEN_MURI_DV_SEND_FAIL; }
 		if (fail)
 		{
 			if (fail == IDS_GEN_MURI_DV_PATCH_REFUSED) msgOut.Format(LS(fail), CGDIGenerator_MuriModelName(), kw, st);
 			else msgOut.Format(LS(fail), CGDIGenerator_MuriModelName(), kw);
 			int rk = 0;
+			bool autoOnly = false;
 			msgOut += _T(" ");
-			msgOut += MuriDvRestore(i, &rk) ? LS(IDS_GEN_MURI_DV_RESTORED_NOTE) : MuriDvRestoreFailText(rk);
+			msgOut += MuriDvRestore(i, &rk, &autoOnly) ? MuriDvRestoredNote(autoOnly) : MuriDvRestoreFailText(rk);
 			return false;
 		}
 		s_muriDvDevs[i].engaged = true;
@@ -3018,15 +3126,21 @@ namespace {
 	}
 
 	// Before any normal-mode picture command (a built-in pattern, a category setting, the
-	// SIX-G survey): the device addressed now leaves Dolby Vision first. The DV setting is
-	// not touched, so the next measurement engages again. False (msgOut set) when the
-	// device did not take the restore; the caller then sends nothing.
-	bool MuriDvLeaveForNormal(CString& msgOut)
+	// SIX-G survey): the device addressed now leaves Dolby Vision first - including a record
+	// left in the INI by an earlier session. The DV setting is not touched, so the next
+	// measurement engages again. False (msgOut set) when the device did not take the restore;
+	// the caller then sends nothing. noteOut, when given, receives what a restore did.
+	bool MuriDvLeaveForNormal(CString& msgOut, CString* noteOut)
 	{
-		const int i = MuriDvFind(MuriDvKeyNow());
-		if (i < 0 || !(s_muriDvDevs[i].engaged || s_muriDvDevs[i].haveFound)) return true;
+		const int i = MuriDvNow();
+		if (!MuriDvHasState(i)) return true;
 		int kw = 0;
-		if (MuriDvRestore(i, &kw)) return true;
+		bool autoOnly = false;
+		if (MuriDvRestore(i, &kw, &autoOnly))
+		{
+			if (noteOut) *noteOut = MuriDvRestoredNote(autoOnly);
+			return true;
+		}
 		msgOut = MuriDvRestoreFailText(kw);
 		return false;
 	}
@@ -3039,8 +3153,8 @@ namespace {
 		const MuriDvDevice d = s_muriDvDevs[i];
 		MuriDisconnect();
 		s_muriModel = d.model;
-		bool ok = MuriConnect(d.useNet, d.ip, d.com, true) && MuriDvRestore(i, failKw);
-		if (!ok && *failKw == 0) *failKw = 0x007D;
+		bool ok = MuriConnect(d.useNet, d.ip, d.com, true) && MuriDvKeyNow() == d.key && MuriDvRestore(i, failKw);
+		if (!ok && *failKw == 0) *failKw = 0x007D;		// not reached: the first command not taken
 		MuriDisconnect();
 		s_muriModel = model;
 		return ok;
@@ -3314,8 +3428,9 @@ bool CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString
 // device the dialog addresses: engage in that run mode and read back; or Off - put back
 // what was found before the first engage (this session's record, else the one kept in the
 // INI, else - for a device left armed with no record - VSIF mode Auto), then a normal black.
-// Off with nothing to put back sends nothing. False with msgOut set on a failure; the
-// caller then keeps the stored setting.
+// Off with nothing of HCFR's on the device sends nothing. False with msgOut set on a
+// failure (including an Off whose reads got no reply: the device's state is then not
+// known); the caller then keeps the stored setting.
 bool CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& comPort, int setting, CString& msgOut)
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
@@ -3323,23 +3438,27 @@ bool CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& co
 	if (!MuriConnect(useNet, ip, comPort, true /*Apply adopts the selected transport*/)) { msgOut = s_muriDiag; return false; }
 	if (DolbyVisionTunnel::SettingEngages(setting))
 		return MuriDvEngage(DolbyVisionTunnel::RunModeForSetting(setting), msgOut);
-	const int i = MuriDvNow();
-	MuriDvDevice& d = s_muriDvDevs[i];
-	if (!d.haveFound && !MuriDvLoad(d))
+	const int i = MuriDvNow();		// takes in the INI's record when memory has none
+	if (!MuriDvHasState(i))
 	{
 		// No record: put the VSIF mode back to Auto only when the device holds HCFR's armed
 		// state (see MuriDvEngage); otherwise there is nothing of HCFR's on it.
 		std::vector<BYTE> mode, fv, fm;
-		if (MuriDvRead(0x807F, mode, 1) && MuriDvRead(0x8080, fv, DolbyVisionTunnel::VSIF_BYTES)
-			&& MuriDvRead(0x807D, fm, DolbyVisionTunnel::PACKET_BYTES)
-			&& DolbyVisionTunnel::IsHcfrArmedState(mode[0], &fv[0], &fm[0]))
+		int kw = 0;
+		if (!MuriDvRead(0x807F, mode, 1)) kw = 0x807F;
+		else if (!MuriDvRead(0x8080, fv, DolbyVisionTunnel::VSIF_BYTES)) kw = 0x8080;
+		else if (!MuriDvRead(0x807D, fm, DolbyVisionTunnel::PACKET_BYTES)) kw = 0x807D;
+		if (kw)
 		{
-			d.foundMode = 0;
-			d.restoreAll = false;
-			d.haveFound = true;
+			msgOut.Format(LS(IDS_GEN_MURI_DV_NO_REPLY), CGDIGenerator_MuriModelName(), kw);
+			return false;
 		}
-		else
+		if (!DolbyVisionTunnel::IsHcfrArmedState(mode[0], &fv[0], &fm[0]))
 			return true;
+		MuriDvDevice& d = s_muriDvDevs[i];
+		d.foundMode = 0;
+		d.restoreAll = false;
+		d.haveFound = true;
 	}
 	int kw = 0;
 	if (MuriDvRestore(i, &kw)) return true;
@@ -3347,70 +3466,88 @@ bool CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& co
 	return false;
 }
 
-// From CGDIGenerator::Release (end of run, abort, every exit through it): while the device
-// the configured output addresses is engaged, its DV black goes up - never a normal-mode
-// black while DV is engaged. A device that refuses it is disengaged (restore, normal black).
-// Nothing else: a device of another output is restored when that change is committed
-// (CGDIGenerator_MuriDvSelectionCommitted), not here.
+// From CGDIGenerator::Release (end of run, abort, every exit through it): while a device is
+// engaged, its DV black goes up - never a normal-mode black while DV is engaged. The device
+// is the one the LIVE transport addresses (Release comes before the transport closes), else
+// the configured output's; either way the black and any restore go only to the device the
+// record was read from. A device that refuses the black is disengaged (restore, normal
+// black). Silent by ruling (no box at the end of a run); a failure is noted in the device
+// transcript.
 void CGDIGenerator_MuriDvOnRelease()
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
-	const int i = MuriDvFind(MuriDvSelectedKey());
+	int i = MuriDvFind(MuriDvKeyNow());
+	if (i < 0 || !s_muriDvDevs[i].engaged)
+		i = MuriDvFind(MuriDvSelectedKey());
 	if (i < 0 || !s_muriDvDevs[i].engaged || s_muriDvDevs[i].model != s_muriModel)
 		return;
 	const MuriDvDevice d = s_muriDvDevs[i];
-	if (!MuriConnect(d.useNet, d.ip, d.com))
+	if (MuriDvKeyNow() != d.key)
+		MuriConnect(d.useNet, d.ip, d.com, true);
+	if (MuriDvKeyNow() != d.key)
 		return;
 	if (MuriDvBlack() > 0)
 	{
 		int kw = 0;
-		MuriDvRestore(i, &kw);
+		if (!MuriDvRestore(i, &kw))
+			MuriTraceNote(MuriDvRestoreFailText(kw));
 	}
 }
 
-// The generator settings were committed (the property sheet's OK/Apply, or the Murideo
-// dialog adopting a transport): every device with Dolby Vision state that is no longer the
-// configured output's device is put back. A device that does not answer keeps its state
-// for a later attempt (at most one connect timeout per device: the restore stops at the
-// first command not taken).
-void CGDIGenerator_MuriDvSelectionCommitted()
+// The generator settings were committed (the property sheet's OK/Apply): every device with
+// Dolby Vision state - in memory or kept in the INI - that is no longer the configured
+// output's device is put back. A device that does not answer keeps its state for a later
+// attempt (at most one connect timeout per device: the restore stops at the first command
+// not taken). False with msgOut set (the first failure) when one did not take it.
+bool CGDIGenerator_MuriDvSelectionCommitted(CString& msgOut)
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
+	msgOut.Empty();
+	MuriDvAdoptIniRecords();
 	const CString sel = MuriDvSelectedKey();
 	for (size_t i = 0; i < s_muriDvDevs.size(); ++i)
-		if (s_muriDvDevs[i].key != sel && (s_muriDvDevs[i].engaged || s_muriDvDevs[i].haveFound))
+		if (s_muriDvDevs[i].key != sel && MuriDvHasState((int)i))
 		{
 			int kw = 0;
-			MuriDvRestoreElsewhere((int)i, &kw);
+			if (!MuriDvRestoreElsewhere((int)i, &kw) && msgOut.IsEmpty())
+				msgOut = MuriDvRestoreFailText(kw);
 		}
+	return msgOut.IsEmpty();
 }
 
 // The Murideo dialog adopted a transport (Detect or Apply on a new address or port): a
 // device of this model with Dolby Vision state at ANOTHER address gets back what was found
-// on it. Same stop-at-the-first-failure rule.
-void CGDIGenerator_MuriDvTransportCommitted(bool useNet, const CString& ip, const CString& comPort)
+// on it. Same stop-at-the-first-failure rule; same return as above.
+bool CGDIGenerator_MuriDvTransportCommitted(bool useNet, const CString& ip, const CString& comPort, CString& msgOut)
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
+	msgOut.Empty();
+	MuriDvAdoptIniRecords();
 	const CString sel = MuriDvKey(s_muriModel, useNet, ip, comPort);
 	for (size_t i = 0; i < s_muriDvDevs.size(); ++i)
-		if (s_muriDvDevs[i].model == s_muriModel && s_muriDvDevs[i].key != sel
-			&& (s_muriDvDevs[i].engaged || s_muriDvDevs[i].haveFound))
+		if (s_muriDvDevs[i].model == s_muriModel && s_muriDvDevs[i].key != sel && MuriDvHasState((int)i))
 		{
 			int kw = 0;
-			MuriDvRestoreElsewhere((int)i, &kw);
+			if (!MuriDvRestoreElsewhere((int)i, &kw) && msgOut.IsEmpty())
+				msgOut = MuriDvRestoreFailText(kw);
 		}
+	return msgOut.IsEmpty();
 }
 
-// Application exit (CColorHCFRApp::ExitInstance): every device with Dolby Vision state is
-// put back, each bounded by the same stop-at-the-first-failure rule.
+// Application exit (CColorHCFRApp::ExitInstance): every device with Dolby Vision state -
+// in memory, or only in the INI (a session that ended while engaged) - is put back, each
+// bounded by the same stop-at-the-first-failure rule. Silent by ruling (no box during
+// shutdown); a failure is noted in the device transcript.
 void CGDIGenerator_MuriDvRestoreAll()
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
+	MuriDvAdoptIniRecords();
 	for (size_t i = 0; i < s_muriDvDevs.size(); ++i)
-		if (s_muriDvDevs[i].engaged || s_muriDvDevs[i].haveFound)
+		if (MuriDvHasState((int)i))
 		{
 			int kw = 0;
-			MuriDvRestoreElsewhere((int)i, &kw);
+			if (!MuriDvRestoreElsewhere((int)i, &kw))
+				MuriTraceNote(MuriDvRestoreFailText(kw));
 		}
 }
 
@@ -3549,14 +3686,19 @@ bool CGDIGenerator_SixGHdrSlots(const CString& comPort, int eotfOut[8])
 // ack: 0 accepted, > 0 the device's refusal status, -1 no acknowledgment; readBack: the
 // current-pattern id from 0x8062, -1 when it did not answer. False only when the port
 // cannot be used. The port stays open between steps, as after Show.
-bool CGDIGenerator_SixGSurveyStep(const CString& comPort, int id, int& ack, int& readBack)
+bool CGDIGenerator_SixGSurveyStep(const CString& comPort, int id, int& ack, int& readBack, CString* dvMsgOut)
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
 	ack = -1; readBack = -1;
 	if (s_muriModel != 1 || id < 0 || id > 255) return false;
 	if (!MuriConnect(false, CString(), comPort)) return false;
 	CString dvMsg;
-	if (!MuriDvLeaveForNormal(dvMsg)) { MuriTraceNote(dvMsg); return false; }	// a built-in pattern is a normal-mode picture
+	if (!MuriDvLeaveForNormal(dvMsg))	// a built-in pattern is a normal-mode picture
+	{
+		MuriTraceNote(dvMsg);
+		if (dvMsgOut) *dvMsgOut = dvMsg;		// the survey dialog shows it
+		return false;
+	}
 	s_sixgLastAck = -1;
 	SixGSendAcked(0x62, std::vector<BYTE>(1, (BYTE)id));
 	if (!s_muriOpen) return false;		// the write failed and the port was released
@@ -3755,7 +3897,10 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 	// codes above are already these when DV was engaged at Init. No wire record is made on this
 	// path (none is on the normal Murideo path either): a 12-bit YCbCr tunnel pixel is not the
 	// RGB code a CColorWireSetup states, so the readings carry realDrive false (WireSetup.h).
-	const bool dv = MuriDvIsEngaged();
+	// Engaged or not is decided by the CONFIGURED device, not by whatever the port has open
+	// now: a serial port that failed to open on the first try must not turn a patch for an
+	// engaged device into a normal-mode patch after Retry.
+	const bool dv = MuriDvIsEngagedKey(MuriDvKey(s_muriModel, m_muriUseNetwork != 0, m_muriIp, m_muriComPort));
 	int dvRefused = 0;		// the device's non-zero status for a DV patch
 	BYTE dvFgEven[3], dvFgOdd[3], dvBgEven[3], dvBgOdd[3];
 	if (dv)
@@ -3793,7 +3938,7 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 			if (dv)
 			{
 				const int st = MuriDvPatch(dvFgEven, dvFgOdd, dvBgEven, dvBgOdd, win);
-				sent = (st == 0);
+				sent = (st == 0 || st == DVSEND_NO_ACK);		// no acknowledgment: shown, as on the normal path
 				if (st > 0) { dvRefused = st; break; }	// refused, not lost: no retry, no link-lost box
 			}
 			else if (s_muriModel == 1)
@@ -3818,10 +3963,10 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 	{
 		// The device refused the DV HDR patch command: leave Dolby Vision (restore, normal
 		// black) so the run still ends on black, and say so - this is not a lost link.
-		CString msg, more;
+		CString msg, more, note;
 		msg.Format(LS(IDS_GEN_MURI_DV_PATCH_REFUSED), CGDIGenerator_MuriModelName(), 0x007C, dvRefused);
 		msg += _T(" ");
-		msg += MuriDvLeaveForNormal(more) ? LS(IDS_GEN_MURI_DV_RESTORED_NOTE) : more;
+		msg += MuriDvLeaveForNormal(more, &note) ? note : more;		// a failed restore still sends the normal black
 		GetColorApp()->InMeasureMessageBox(msg, CGDIGenerator_MuriModelName(), MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
 		return FALSE;
 	}

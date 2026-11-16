@@ -140,9 +140,9 @@ extern const char* CGDIGenerator_MuriModelName();
 extern CString     CGDIGenerator_MuriKey(LPCSTR muriKey);
 #define MURIKEY(key) ((LPCSTR)CGDIGenerator_MuriKey(key))
 extern bool        CGDIGenerator_SixGHdrSlots(const CString& comPort, int eotfOut[8]);
-extern bool        CGDIGenerator_SixGSurveyStep(const CString& comPort, int id, int& ack, int& readBack);
+extern bool        CGDIGenerator_SixGSurveyStep(const CString& comPort, int id, int& ack, int& readBack, CString* dvMsgOut = NULL);
 extern bool        CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& comPort, int setting, CString& msgOut);
-extern void        CGDIGenerator_MuriDvTransportCommitted(bool useNet, const CString& ip, const CString& comPort);
+extern bool        CGDIGenerator_MuriDvTransportCommitted(bool useNet, const CString& ip, const CString& comPort, CString& msgOut);
 
 IMPLEMENT_DYNCREATE(CGDIGenePropPage, CPropertyPageWithHelp)
 
@@ -1664,7 +1664,9 @@ void CMuriSettingsDlg::PersistTransport()
 		CString ip, com;
 		m_ipEdit.GetWindowText(ip); ip.Trim();
 		m_comCombo.GetWindowText(com); com.Trim();
-		CGDIGenerator_MuriDvTransportCommitted(useNet, ip, com);
+		CString dvMsg;
+		if (!CGDIGenerator_MuriDvTransportCommitted(useNet, ip, com, dvMsg))
+			MessageBox(dvMsg, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
 	}
 }
 
@@ -2379,8 +2381,15 @@ void CSixGSurveyDlg::ShowId(int id, bool skipRejectedForward)
 	for (;;)
 	{
 		m_id = id;
-		if (!CGDIGenerator_SixGSurveyStep(m_com, id, m_ack, m_readBack))
+		CString dvMsg;
+		if (!CGDIGenerator_SixGSurveyStep(m_com, id, m_ack, m_readBack, &dvMsg))
 		{
+			if (!dvMsg.IsEmpty())		// the generator would not leave Dolby Vision: say so, once
+			{
+				m_status.SetWindowText(dvMsg);
+				MessageBox(dvMsg, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
+				return;
+			}
 			CString s; s.Format(LS(IDS_GEN_MURI_NO_RESPOND), (LPCTSTR)m_com);
 			m_status.SetWindowText(s);
 			return;
