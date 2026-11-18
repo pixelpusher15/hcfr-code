@@ -4559,6 +4559,7 @@ BEGIN
     IDS_GEN_MURI_DV_STATE_ON        "Activé, %s"
     IDS_GEN_MURI_DV_STATE_OFF       "Non activé"
     IDS_DEVICE_UNVERIFIED           " (non vérifié)"
+    IDS_GEN_MURI_DV_RANGE_NOTE      "Dolby Vision : laissez la plage du signal sur Full (le générateur ne remet alors jamais les mires à l'échelle) et réglez la plage des mires de HCFR sur 16 - 235."
     IDS_GEN_CONFIGURED              "(configuré)"
     IDS_GEN_DVDO_CONNECTED          "Connecté au DVDO AVLab TPG sur %s (%s) - mires via triplet complet AA."
     IDS_GEN_DVDO_NO_RESPOND         "Port %s ouvert mais aucune réponse du DVDO AVLab - mauvais port, ou appareil éteint ?"

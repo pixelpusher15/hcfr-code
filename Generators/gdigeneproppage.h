@@ -237,6 +237,7 @@ protected:
 	CComboBox m_comCombo, m_tgrpCombo, m_timingCombo, m_fmtCombo, m_rangeCombo, m_gamutCombo, m_hdrCombo, m_depthCombo, m_dvCombo;
 	CButton  m_testBtn, m_applyBtn, m_closeBtn;
 	CStatic  m_status;
+	CStatic  m_dvRangeNote;		// Dolby Vision: generator range Full, HCFR's patch range 16-235
 public:
 	BOOL m_applied;		// TRUE once Apply pushed something the device took (gates the caller's refresh)
 protected:

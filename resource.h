@@ -2254,6 +2254,7 @@
 #define IDS_GEN_MURI_DV_STATE_ON         60231
 #define IDS_GEN_MURI_DV_STATE_OFF        60232
 #define IDS_DEVICE_UNVERIFIED            60233
+#define IDS_GEN_MURI_DV_RANGE_NOTE       60234
 #define IDC_PROFILE_PANE                1558
 #define IDC_COMBO_DE_TOLERANCE          1549
 #define IDC_COMBO_UPDATE_RING           1550

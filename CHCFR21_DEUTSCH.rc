@@ -4320,6 +4320,7 @@ BEGIN
     IDS_GEN_MURI_DV_STATE_ON        "Aktiv, %s"
     IDS_GEN_MURI_DV_STATE_OFF       "Nicht aktiv"
     IDS_DEVICE_UNVERIFIED           " (nicht verifiziert)"
+    IDS_GEN_MURI_DV_RANGE_NOTE      "Dolby Vision: den Signalbereich auf Full lassen - dann skaliert der Generator die Testfelder nie um - und den Testfeld-Bereich von HCFR auf 16 - 235 stellen."
     IDS_GEN_CONFIGURED              "(konfiguriert)"
     IDS_GEN_DVDO_CONNECTED          "Verbunden mit dem DVDO AVLab TPG an %s (%s) - Testbilder über AA-Volltripel."
     IDS_GEN_DVDO_NO_RESPOND         "%s geöffnet, aber kein DVDO AVLab hat geantwortet - falscher Anschluss, oder Gerät aus?"

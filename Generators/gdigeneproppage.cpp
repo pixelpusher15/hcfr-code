@@ -1515,7 +1515,13 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	m_dvCombo.AddString(LS(IDS_GEN_MURI_DV_VERIFY));
 	m_dvCombo.AddString(LS(IDS_GEN_MURI_DV_CALIBRATE));
 	m_dvCombo.AddString(LS(IDS_GEN_MURI_DV_PERCEPTUAL));
-	y += 20;
+	y += 16;
+	// What the two ranges should be for Dolby Vision (Kyle, rig 2026-11-17: the device at RGB
+	// Full all day, as ColourSpace's "RGB444 0-255" in DoVi mode - "Full means it won't
+	// unpredictably rescale our patches"; the tunnel carries video-range codes, see R19).
+	{ CPoint p = M.at(LX, y); m_dvRangeNote.Create(LS(IDS_GEN_MURI_DV_RANGE_NOTE), WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX,
+		CRect(p.x, p.y, p.x + M.w(LW + CW), p.y + M.ht(27)), this); m_dvRangeNote.SetFont(font); }
+	y += 31;
 	{ CPoint p = M.at(CX, y); m_applyBtn.Create(LS(IDS_GEN_APPLY), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, CRect(p.x, p.y, p.x + M.w(58), p.y + M.ht(14)), this, IDC_MURI_APPLY_BTN); m_applyBtn.SetFont(font); }
 	{ CPoint p = M.at(CX + 66, y); m_closeBtn.Create(LS(IDS_GEN_CLOSE), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, CRect(p.x, p.y, p.x + M.w(58), p.y + M.ht(14)), this, IDC_MURI_CLOSE_BTN); m_closeBtn.SetFont(font); }
 	int bottomY = y + 20;
