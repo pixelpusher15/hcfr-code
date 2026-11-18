@@ -603,6 +603,7 @@ namespace { bool DvdoOpen(const CString& comPort, int outputFormat, CString* fwO
 namespace { bool MuriConnect(bool useNet, const CString& ip, const CString& com, bool establish = false); void MuriDisconnect(); void MuriSetTcpPort(int port); void MuriClose(); }
 namespace { bool MuriDvEngage(int runMode, CString& msgOut); bool MuriDvLeaveForNormal(CString& msgOut, CString* noteOut = NULL); bool MuriDvIsEngaged(); }
 bool CGDIGenerator_MuriDvOnRelease();
+bool CGDIGenerator_MuriDvNeedsLimited(int dvSetting, BOOL b16_235, CString& msgOut);
 void CGDIGenerator_MuriSetModel(int model);		// 0 = Seven-G, 1 = SIX-G - defined with the Murideo tables below
 CString CGDIGenerator_MuriKey(LPCSTR muriKey);
 const char* CGDIGenerator_MuriModelName();
@@ -797,9 +798,8 @@ BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 				CString msg;
 				if ( DolbyVisionTunnel::SettingEngages(dvSetting) )
 				{
-					if ( ! m_b16_235 )
+					if ( CGDIGenerator_MuriDvNeedsLimited(dvSetting, m_b16_235, msg) )
 					{
-						msg.Format(LS(IDS_GEN_MURI_DV_NEEDS_LIMITED), CGDIGenerator_MuriModelName(), CGDIGenerator_MuriModelName());
 						CString more;		// a device engaged by an earlier run is not left armed
 						if ( ! MuriDvLeaveForNormal(more) ) { msg += _T(" "); msg += more; }
 					}
@@ -3591,6 +3591,17 @@ bool CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString
 // Off with nothing of HCFR's on the device sends nothing. False with msgOut set on a
 // failure (including an Off whose reads got no reply: the device's state is then not
 // known); the caller then keeps the stored setting.
+// The one rule for a Dolby Vision setting against HCFR's patch range, for Init and the Murideo
+// settings dialog's Apply (R19): the tunnel carries video levels only, so a setting that
+// engages with a 0-255 page is refused - never rewritten - with IDS_GEN_MURI_DV_NEEDS_LIMITED
+// (the decision #274 took for the PGenerator). True = refused, msgOut set.
+bool CGDIGenerator_MuriDvNeedsLimited(int dvSetting, BOOL b16_235, CString& msgOut)
+{
+	if (!DolbyVisionTunnel::SettingEngages(dvSetting) || b16_235) return false;
+	msgOut.Format(LS(IDS_GEN_MURI_DV_NEEDS_LIMITED), CGDIGenerator_MuriModelName(), CGDIGenerator_MuriModelName());
+	return true;
+}
+
 bool CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& comPort, int setting, CString& msgOut)
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );

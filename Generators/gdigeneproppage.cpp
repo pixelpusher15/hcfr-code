@@ -145,6 +145,7 @@ extern CString     CGDIGenerator_MuriKey(LPCSTR muriKey);
 extern bool        CGDIGenerator_SixGHdrSlots(const CString& comPort, int eotfOut[8]);
 extern bool        CGDIGenerator_SixGSurveyStep(const CString& comPort, int id, int& ack, int& readBack, CString* dvMsgOut = NULL);
 extern bool        CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& comPort, int setting, CString& msgOut);
+extern bool        CGDIGenerator_MuriDvNeedsLimited(int dvSetting, BOOL b16_235, CString& msgOut);
 extern bool        CGDIGenerator_MuriDvTransportCommitted(bool useNet, const CString& ip, const CString& comPort, CString& msgOut);
 extern bool        CGDIGenerator_MuriQueryState(bool useNet, const CString& ip, const CString& comPort, int& timingId, int& csId, int& bt2020, int& hdrMode, int& bitDepth);
 
@@ -1698,6 +1699,24 @@ void CMuriSettingsDlg::OnApply()
 	bool net; CString ip, com; MuriXport(net, ip, com);
 	if (net && ip.IsEmpty()) { m_status.SetWindowText(LS(IDS_GEN_ENTER_MURI_IP_FIRST)); return; }
 	if (!net && com.IsEmpty()) { m_status.SetWindowText(LS(IDS_GEN_SELECT_COM_FIRST)); return; }
+	// Engaging Dolby Vision with a 0-255 patch range is refused here as at the start of a
+	// measurement (R19: on the rig this Apply engaged at RGB_16_235=0), before anything is sent.
+	// The range is the generator page's as it stands (the one OK will commit), else the
+	// configuration's.
+	{
+		int dvSel = m_dvCombo.GetCurSel(); if (dvSel < 0) dvSel = 0;
+		BOOL lim = GetConfig()->GetProfileInt("GDIGenerator", "RGB_16_235", 1) ? TRUE : FALSE;
+		if (m_pParentWnd && m_pParentWnd->IsKindOf(RUNTIME_CLASS(CGDIGenePropPage)) && m_pParentWnd->GetSafeHwnd()
+			&& m_pParentWnd->GetDlgItem(IDC_RGBLEVEL_RADIO2))
+			lim = m_pParentWnd->IsDlgButtonChecked(IDC_RGBLEVEL_RADIO2) ? TRUE : FALSE;
+		CString refuse;
+		if (dvSel != m_initDv && CGDIGenerator_MuriDvNeedsLimited(dvSel, lim, refuse))
+		{
+			m_status.SetWindowText(refuse);
+			MessageBox(refuse, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
+			return;
+		}
+	}
 	// Sel() is -1 for "(unchanged)", which MuriApplyOutput skips like any unchanged value.
 	int tg = Sel(m_tgrpCombo), ti = Sel(m_timingCombo);
 	int timingId = (tg < 0 || ti < 0) ? -1 : CGDIGenerator_MuriTimingId(tg, ti);
