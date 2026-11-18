@@ -389,6 +389,29 @@ namespace DolbyVisionTunnel
 		return false;
 	}
 
+	// R8: a state found before the first engage that is itself Dolby Vision ON - VSIF mode
+	// User (1) sending the Dolby VSIF - whatever metadata it holds. Putting it back would turn
+	// Dolby Vision back on at "Off" (rig 2026-11-17 14:56: the found record held 7F 01 and the
+	// Dolby VSIF, so Off sent "7F 00 01"). Mode Auto or Stop, or another VSIF, is not DV on.
+	inline bool FoundStateIsDolbyVisionOn(int vsifMode, const unsigned char vsif[VSIF_BYTES])
+	{
+		if (vsifMode != 1) return false;
+		unsigned char v[VSIF_BYTES];
+		BuildDolbyVsif(v);
+		for (int i = 0; i < VSIF_BYTES; i++) if (v[i] != vsif[i]) return false;
+		return true;
+	}
+
+	// What such a found state is put back as, so that Off ends with Dolby Vision really off:
+	// VSIF mode Auto (0, the device's own state after a reboot, UART Table-38) and the
+	// device's default metadata block (no run-mode block). The VSIF itself is left as found:
+	// in Auto the device does not send the user VSIF.
+	inline void DolbyVisionOffFoundState(unsigned char* vsifMode, unsigned char meta[PACKET_BYTES])
+	{
+		*vsifMode = 0;
+		BuildMetadataPacket(RUN_MODE_DEFAULT, meta);
+	}
+
 	// Bytes <-> upper-case hex, for the found state kept in the INI. out needs 2n + 1 chars.
 	inline void BytesToHex(const unsigned char* b, int n, char* out)
 	{

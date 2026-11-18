@@ -8268,6 +8268,31 @@ static void RunT55()
         if (checked != 24 * 251)
             Fail("T55 (o) %d frames checked, want %d", checked, 24 * 251);
     }
+
+    // (p) R8: a found state that is Dolby Vision ON (VSIF mode User + the Dolby VSIF read back
+    // on 11-11) is put back as VSIF mode Auto + the default metadata block; mode Auto or Stop
+    // with the Dolby VSIF, or User with another VSIF, is not DV on
+    {
+        std::vector<unsigned char> dv = Hex(kFoundVsif);
+        std::vector<unsigned char> other = Hex(kManual0080);
+        if (dv.size() != 31 || other.size() != 41)
+            Fail("T55 (p) reference VSIFs are %d / %d bytes, not 31 / 41", (int)dv.size(), (int)other.size());
+        else
+        {
+            if (!FoundStateIsDolbyVisionOn(1, &dv[0]))
+                Fail("T55 (p) VSIF mode User + the Dolby VSIF not taken for DV on");
+            if (FoundStateIsDolbyVisionOn(0, &dv[0]) || FoundStateIsDolbyVisionOn(2, &dv[0]))
+                Fail("T55 (p) VSIF mode Auto / Stop with the Dolby VSIF taken for DV on");
+            if (FoundStateIsDolbyVisionOn(1, &other[9]))
+                Fail("T55 (p) VSIF mode User with the manual's VSIF taken for DV on");
+            unsigned char mode = 1, meta[PACKET_BYTES];
+            BuildMetadataPacket(RUN_MODE_ABSOLUTE, meta);
+            DolbyVisionOffFoundState(&mode, meta);
+            std::vector<unsigned char> want = Hex(kDefaultHex);
+            if (mode != 0 || want.size() != 128 || memcmp(meta, &want[0], 128) != 0)
+                Fail("T55 (p) DV-on found state not put back as VSIF mode Auto + the device's default packet (mode %d)", mode);
+        }
+    }
 }
 
 int main(int argc, char* argv[])

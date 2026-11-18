@@ -2859,6 +2859,15 @@ namespace {
 		if (!GetConfig()->WriteProfileString("GDIGenerator", MuriDvIniKey(d), hex))
 			MuriTraceNote(_T("Dolby Vision: writing the found state to the INI failed (") + MuriDvIniKey(d) + _T(")"));
 	}
+	// R8 (DolbyVisionTunnel::FoundStateIsDolbyVisionOn): a found state that is itself Dolby
+	// Vision on is put back as DV off - VSIF mode Auto and the default metadata - so that Off
+	// ends out of Dolby Vision. Noted in the device transcript.
+	void MuriDvOffIfFoundOn(MuriDvDevice& d)
+	{
+		if (!DolbyVisionTunnel::FoundStateIsDolbyVisionOn(d.foundMode, d.foundVsif)) return;
+		DolbyVisionTunnel::DolbyVisionOffFoundState(&d.foundMode, d.foundMeta);
+		MuriTraceNote(_T("Dolby Vision: the state found before the engage was DV on; Off restores VSIF mode Auto and the default metadata"));
+	}
 	void MuriDvForget(const MuriDvDevice& d)
 	{
 		GetConfig()->WriteProfileString("GDIGenerator", MuriDvIniKey(d), NULL);	// removes the key
@@ -2874,6 +2883,7 @@ namespace {
 		memcpy(d.foundMeta, all + 1 + VSIF_BYTES, PACKET_BYTES);
 		d.restoreAll = true;
 		d.haveFound = true;
+		MuriDvOffIfFoundOn(d);		// a record kept by an earlier build may hold DV on (R8)
 		return true;
 	}
 	// The record of the device addressed now, created on first use; when it holds no state,
@@ -3200,6 +3210,7 @@ namespace {
 				memcpy(d.foundMeta, &fm[0], PACKET_BYTES);
 				d.restoreAll = true;
 				d.haveFound = true;
+				MuriDvOffIfFoundOn(d);		// R8: a device found in Dolby Vision goes back to DV off
 				MuriDvPersist(d);
 			}
 		}
