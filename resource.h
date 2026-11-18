@@ -2251,6 +2251,8 @@
 // Next free above every local and remote branch and worktree on 2026-11-17
 // (seveng-dv ends at 60222).
 #define IDS_GEN_PATCH_LOST_RUN_STOPPED  60230
+#define IDS_GEN_MURI_DV_STATE_ON         60231
+#define IDS_GEN_MURI_DV_STATE_OFF        60232
 #define IDC_PROFILE_PANE                1558
 #define IDC_COMBO_DE_TOLERANCE          1549
 #define IDC_COMBO_UPDATE_RING           1550

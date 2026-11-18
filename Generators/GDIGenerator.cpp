@@ -3867,13 +3867,36 @@ bool CGDIGenerator_MuriPatternsOff(bool useNet, const CString& ip, const CString
 	return ok;
 }
 
+// The readout's Dolby Vision line (R1): whether HCFR has the device the transport addresses
+// engaged, and in which map mode (the settings dialog's names). HCFR's own record, so the
+// line costs no extra traffic; a device another tool put in DV shows "not engaged".
+static CString MuriDvReadoutLine()
+{
+	CString v;
+	const int i = MuriDvFind(MuriDvKeyNow());
+	if (i >= 0 && s_muriDvDevs[i].engaged)
+	{
+		const int rm = s_muriDvDevs[i].runMode;
+		UINT name = 0;
+		for (int setting = 1; setting <= 3 && !name; ++setting)
+			if (DolbyVisionTunnel::RunModeForSetting(setting) == rm)
+				name = (setting == 1) ? IDS_GEN_MURI_DV_VERIFY : (setting == 2) ? IDS_GEN_MURI_DV_CALIBRATE : IDS_GEN_MURI_DV_PERCEPTUAL;
+		v.Format(LS(IDS_GEN_MURI_DV_STATE_ON), name ? (LPCTSTR)LS(name) : _T("?"));
+	}
+	else
+		v = LS(IDS_GEN_MURI_DV_STATE_OFF);
+	return _T("\r\n") + LS(IDS_GEN_MURI_DV_LABEL) + _T("\t") + v;
+}
+
 // Multi-line labeled readout (label\tvalue lines) for the panel status box.
 bool CGDIGenerator_MuriQueryReadout(const CString& ip, CString& readoutOut)
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
 	// Ordinary read: use whatever address is live, never adopt the configured one.
 	if (!MuriConnect(true, ip, CString(), false)) { readoutOut.Empty(); return false; }
-	return MuriStatusReadout(readoutOut);
+	if (!MuriStatusReadout(readoutOut)) return false;
+	readoutOut += MuriDvReadoutLine();
+	return true;
 }
 
 // timing id -> resolution name (kMuriTimings command-id table); "id N" if unknown.
@@ -4153,6 +4176,7 @@ bool CGDIGenerator_MuriQueryReadoutSerial(const CString& comPort, CString& reado
 	bool wasOpen = s_muriOpen;	// only close what this readout opened (Show keeps the port)
 	if (!MuriConnect(false, CString(), comPort)) { readoutOut.Empty(); return false; }
 	bool ok = MuriSerialStatusReadout(readoutOut);
+	if (ok) readoutOut += MuriDvReadoutLine();		// before the close: the key names the open port
 	if (!wasOpen)
 		MuriClose();
 	return ok && !readoutOut.IsEmpty();
