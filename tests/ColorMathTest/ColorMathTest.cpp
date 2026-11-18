@@ -8155,6 +8155,15 @@ static void RunT55()
         refused[12] ^= 0x10;
         if (MurideoFindAck(&refused[0], 13, 0x007C) != -1)
             Fail("T55 (l) an acknowledgment with a wrong checksum was accepted");
+        // R6 (rig 2026-11-17): the late 0x007D acknowledgment arrived as CR LF, then the
+        // frame, then the 0x807D reply on the same connection
+        std::vector<unsigned char> late = Hex("0D0A");
+        late.insert(late.end(), acks.begin() + 13, acks.end());
+        if (late.size() != 153 || MurideoFindAck(&late[0], (int)late.size(), 0x007D) != 0)
+            Fail("T55 (l) a CR LF-prefixed 0x007D acknowledgment not read as status 0");
+        at = len = -1;
+        if (!MurideoFindReply(&late[0], (int)late.size(), 0x807D, &at, &len) || at != 2 + 13 + 9 || len != 128)
+            Fail("T55 (l) the 0x807D reply behind a CR LF-prefixed acknowledgment not found (at %d len %d)", at, len);
     }
 
     // (m) HCFR's armed state: VSIF mode User + the Dolby VSIF + one of HCFR's packets

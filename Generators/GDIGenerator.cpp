@@ -2142,8 +2142,9 @@ namespace {
 	}
 
 	// Serial write + read reply (for read commands: EDID, status, connection test). Reads
-	// until the stream stops (per the temporarily-widened read timeout) or wantBytes arrive.
-	bool MuriSerialXfer(const std::string& sendBytes, std::string& replyOut, size_t wantBytes)
+	// until the stream stops (per the temporarily-widened read timeout) or wantBytes arrive,
+	// or - with ackKeyword >= 0 - the acknowledgment of that set command has arrived.
+	bool MuriSerialXfer(const std::string& sendBytes, std::string& replyOut, size_t wantBytes, int ackKeyword = -1)
 	{
 		replyOut.clear();
 		if (!s_muriOpen || sendBytes.empty()) return false;
@@ -2159,7 +2160,12 @@ namespace {
 		{ s_muriOpen = false; return false; }
 		BYTE b;
 		while (replyOut.size() < wantBytes && s_muriPort.ReadByte(b))
+		{
 			replyOut.push_back((char)b);
+			if (ackKeyword >= 0 && replyOut.size() >= 13 && DolbyVisionTunnel::MurideoFindAck(
+					(const unsigned char*)replyOut.data(), (int)replyOut.size(), ackKeyword) >= 0)
+				break;
+		}
 		if (!s_muriPort.SetCommunicationTimeouts(20, 0, 80, 0, 300))	// restore send-oriented timeouts
 		{ s_muriOpen = false; return false; }
 		MuriTrace("RX", replyOut);
@@ -2908,12 +2914,27 @@ namespace {
 
 	// ---- wire ----
 	enum { DVSEND_NOT_SENT = -2, DVSEND_NO_ACK = -1, DVSET_UNREACHABLE = -1, DVSET_DIFFERS = -3 };
+	enum { DVSET_MAX_SENDS = 3 };
+
+	// How long a Dolby Vision command holds its connection for the acknowledgment: Debug
+	// MuriDvAckWaitMs, default 1500, bounded to [the linger, 5000] - never an unbounded wait.
+	// Measured on the rig (2026-11-17 transcripts): the 128-byte 0x007D is acknowledged 530-750
+	// ms after the send, 0x007F / 0x0080 / 0x007C at 310-345 ms. The 300 ms linger this used to
+	// close at sent the acknowledgment to the NEXT connection, where the read-back that stood in
+	// for it could still see the old value.
+	int MuriDvAckWaitMs(DWORD lingerMs)
+	{
+		static int ms = GetConfig()->GetProfileInt("Debug", "MuriDvAckWaitMs", 1500);
+		int floorMs = (lingerMs < 100) ? 100 : (int)lingerMs;
+		return (ms < floorMs) ? floorMs : (ms > 5000) ? 5000 : ms;
+	}
 
 	// A Dolby Vision command and its acknowledgment: the device's status (0 = executed), or
 	// DVSEND_NO_ACK when it was sent but no acknowledgment came back, or DVSEND_NOT_SENT. On
-	// TCP the connection stays open for the same linger the normal write path gives it (the
-	// device applies a command only when the connection lingers - see MuriTcpSendRaw) and the
-	// acknowledgment is read inside that window; on serial the read takes the 13-byte
+	// TCP the connection stays open until the acknowledgment arrives or MuriDvAckWaitMs ends,
+	// and at least the linger the normal write path gives every command (the device applies a
+	// command only when the connection lingers - see MuriTcpSendRaw); the device may put CR LF
+	// before it (MurideoFindAck skips stray bytes). On serial the read stops at the
 	// acknowledgment. A failed serial write releases the port (the transport functions do).
 	int MuriDvSend(int keyword, const BYTE* data, int n)
 	{
@@ -2932,12 +2953,12 @@ namespace {
 		bool sent = false;
 		if (s_muriUseNet)
 		{
-			const int ackWaitMs = (lingerMs < 100) ? 100 : (int)lingerMs;	// floored: never an unbounded wait
+			const int ackWaitMs = MuriDvAckWaitMs(lingerMs);
 			MuriTcpXfer(f, reply, ackWaitMs, 512, -1, keyword, ackWaitMs, (int)lingerMs, &sent);
 		}
 		else
 		{
-			MuriSerialXfer(f, reply, 13);
+			MuriSerialXfer(f, reply, 64, keyword);
 			sent = s_muriOpen;
 			if (sent) Sleep(lingerMs);		// the render pacing the normal write path gives a command
 		}
@@ -2969,20 +2990,38 @@ namespace {
 
 	// An engage / restore SET command (0x007F, 0x0080, 0x007D): 0 when it took - acknowledged
 	// with status 0, or, with no acknowledgment at all, the value read back (0x807F / 0x8080 /
-	// 0x807D) equals what was sent. Otherwise the refusal status (> 0), DVSET_DIFFERS (it
-	// answered with something else), DVSET_UNREACHABLE (no acknowledgment, no read reply) or
-	// DVSEND_NOT_SENT. Not betting on acknowledgments that are unverified on the hardware over
-	// one connection per command, yet a dead device still fails at once (its read gets no
-	// reply).
+	// 0x807D) equals what was sent. A read-back that differs means the SET was lost (rig
+	// 2026-11-17: the first SET after the device sat idle is dropped, no CR LF, no
+	// acknowledgment), so it is sent again, DVSET_MAX_SENDS sends in all. Otherwise the refusal
+	// status (> 0), DVSET_DIFFERS (every send answered with something else), DVSET_UNREACHABLE
+	// (no acknowledgment, no read reply) or DVSEND_NOT_SENT. A dead device still fails at once
+	// (its read gets no reply).
 	int MuriDvSet(int keyword, const BYTE* data, int n)
 	{
-		const int st = MuriDvSend(keyword, data, n);
-		if (st != DVSEND_NO_ACK) return st;
-		std::vector<BYTE> back;
-		if (!MuriDvRead(keyword | 0x8000, back, n)) return DVSET_UNREACHABLE;
-		if (memcmp(&back[0], data, n) != 0) return DVSET_DIFFERS;
-		MuriTraceNote(_T("Dolby Vision: no acknowledgment; the read-back matches"));
-		return 0;
+		for (int sendNo = 1; ; ++sendNo)
+		{
+			const int st = MuriDvSend(keyword, data, n);
+			if (st != DVSEND_NO_ACK)
+			{
+				if (sendNo > 1)
+				{
+					CString note; note.Format(_T("Dolby Vision: 0x%04X send %d of %d: status %d"), keyword, sendNo, (int)DVSET_MAX_SENDS, st);
+					MuriTraceNote(note);
+				}
+				return st;
+			}
+			std::vector<BYTE> back;
+			if (!MuriDvRead(keyword | 0x8000, back, n)) return DVSET_UNREACHABLE;
+			if (memcmp(&back[0], data, n) == 0)
+			{
+				MuriTraceNote(_T("Dolby Vision: no acknowledgment; the read-back matches"));
+				return 0;
+			}
+			CString note;
+			note.Format(_T("Dolby Vision: 0x%04X send %d of %d: no acknowledgment, the read-back differs"), keyword, sendNo, (int)DVSET_MAX_SENDS);
+			MuriTraceNote(note);
+			if (sendNo >= DVSET_MAX_SENDS) return DVSET_DIFFERS;
+		}
 	}
 
 	// One DV HDR patch: 0x007C, foreground even + odd pixel, background even + odd pixel,
