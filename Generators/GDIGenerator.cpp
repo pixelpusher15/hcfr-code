@@ -3519,6 +3519,18 @@ CString CGDIGenerator_MuriKey(LPCSTR muriKey)
 
 static bool MuriSendBlackKnown(int csId, int depth);	// defined after MuriSessionColorSpace
 
+// The one rule for a Dolby Vision setting against HCFR's patch range, for Init, the Murideo
+// settings dialog's Apply (R19) and the re-engage after an output Apply (R11): the tunnel
+// carries video levels only, so a setting that engages with a 0-255 page is refused - never
+// rewritten - with IDS_GEN_MURI_DV_NEEDS_LIMITED (the decision #274 took for the PGenerator).
+// True = refused, msgOut set.
+bool CGDIGenerator_MuriDvNeedsLimited(int dvSetting, BOOL b16_235, CString& msgOut)
+{
+	if (!DolbyVisionTunnel::SettingEngages(dvSetting) || b16_235) return false;
+	msgOut.Format(LS(IDS_GEN_MURI_DV_NEEDS_LIMITED), CGDIGenerator_MuriModelName(), CGDIGenerator_MuriModelName());
+	return true;
+}
+
 bool CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString& comPort,
 	int timingId, int csId, int bt2020, int hdrMode, int bitDepth, CString& msgOut, DWORD* appliedOut)
 {
@@ -3558,9 +3570,13 @@ bool CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString
 	const struct { int cat; int val; } cmds[] = {
 		{  97, timingId }, {  99, csId    }, { 112, bt2020 },
 		{ 111, hdrMode  }, { 100, bitDepth } };
-	// A category command is a normal-mode picture command: Dolby Vision is left first.
+	// A category command is a normal-mode picture command: Dolby Vision is left first. A device
+	// that was ENGAGED goes back into Dolby Vision right after the commands (R11, below).
 	bool anyCmd = false;
 	for (int i = 0; i < (int)(sizeof(cmds) / sizeof(cmds[0])); ++i) if (cmds[i].val >= 0) anyCmd = true;
+	int reengageMode = -1;
+	if (anyCmd && MuriDvIsEngaged())
+		reengageMode = s_muriDvDevs[MuriDvFind(MuriDvKeyNow())].runMode;
 	if (anyCmd && !MuriDvLeaveForNormal(msgOut)) return false;
 	DWORD landed = 0;
 	bool failed = false;
@@ -3577,9 +3593,28 @@ bool CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString
 	// offset on screen at 1080p24), which can be a bright measurement window left on the display.
 	// The patch re-asserts the colour space and depth just applied; one that was not part of this
 	// Apply is read back from the device, because the 0x008C colour-space byte rewrites cat 99.
-	if (landed)
+	//
+	// Dolby Vision was engaged when this Apply began (R11, rig 2026-11-17 11:46-11:55): the
+	// timing or format change dropped the sink to SDR, and HCFR used to re-engage only at the
+	// next patch, leaving SDR on screen under a held record. Now it re-engages at once, in the
+	// same run mode - the engage ends on the DV black - and the 0x008C black above is not sent.
+	// The patch-range rule still holds (CGDIGenerator_MuriDvNeedsLimited): refused, the device
+	// stays out of Dolby Vision and gets the normal black instead.
+	CString dvMsg;
+	bool dvFailed = false;
+	if (reengageMode >= 0)
+	{
+		const int setting = GetConfig()->GetProfileInt("GDIGenerator", CGDIGenerator_MuriKey("MuriDolbyVision"), 0);
+		const BOOL lim = GetConfig()->GetProfileInt("GDIGenerator", "RGB_16_235", 1) ? TRUE : FALSE;
+		if (CGDIGenerator_MuriDvNeedsLimited(setting, lim, dvMsg))
+			reengageMode = -1;
+		else if (!MuriDvEngage(reengageMode, dvMsg))
+			dvFailed = true;		// MuriDvEngage put back what it found and ended on a normal black
+	}
+	if (landed && reengageMode < 0)
 		MuriSendBlackKnown((landed & (1u << 1)) ? csId : -1, (landed & (1u << 4)) ? bitDepth : -1);
 	if (failed) return false;
+	if (dvFailed || !dvMsg.IsEmpty()) { msgOut = dvMsg; return false; }
 	msgOut.Format(LS(IDS_GEN_MURI_APPLIED), s_muriUseNet ? _T("HTTP") : _T("serial"), (LPCTSTR)diag);
 	return true;
 }
@@ -3591,17 +3626,6 @@ bool CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString
 // Off with nothing of HCFR's on the device sends nothing. False with msgOut set on a
 // failure (including an Off whose reads got no reply: the device's state is then not
 // known); the caller then keeps the stored setting.
-// The one rule for a Dolby Vision setting against HCFR's patch range, for Init and the Murideo
-// settings dialog's Apply (R19): the tunnel carries video levels only, so a setting that
-// engages with a 0-255 page is refused - never rewritten - with IDS_GEN_MURI_DV_NEEDS_LIMITED
-// (the decision #274 took for the PGenerator). True = refused, msgOut set.
-bool CGDIGenerator_MuriDvNeedsLimited(int dvSetting, BOOL b16_235, CString& msgOut)
-{
-	if (!DolbyVisionTunnel::SettingEngages(dvSetting) || b16_235) return false;
-	msgOut.Format(LS(IDS_GEN_MURI_DV_NEEDS_LIMITED), CGDIGenerator_MuriModelName(), CGDIGenerator_MuriModelName());
-	return true;
-}
-
 bool CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& comPort, int setting, CString& msgOut)
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
