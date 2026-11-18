@@ -254,10 +254,13 @@ namespace DolbyVisionTunnel
 	}
 
 	// The two tunnel pixels of the device's DV HDR triplet mode, measured at the
-	// rig (2026-11-11): byte 1 = chroma high 8 bits (128 neutral), byte 2 = luma
-	// high 8 bits, byte 3 = chroma low 4 bits in the high nibble, luma low 4 bits
-	// in the low nibble. The even pixel carries Cb (a raised byte 1 drew blue),
-	// the odd pixel Cr (drew red). Values are clamped to 0..4095 first.
+	// rig: byte 1 = chroma high 8 bits (128 neutral), byte 2 = luma high 8 bits
+	// (2026-11-11: the even pixel carries Cb - a raised byte 1 drew blue - the odd
+	// pixel Cr, which drew red); byte 3 = luma low 4 bits in the HIGH nibble,
+	// chroma low 4 bits in the low nibble (2026-11-17: with the nibbles this way
+	// round the seven colors at code 126 match ColourSpace within 1% and the
+	// 11-11 PGenerator run on all seven; the other way round they were 8-22% off).
+	// Values are clamped to 0..4095 first.
 	inline void TunnelPixels(const int ycc12[3], unsigned char even[3], unsigned char odd[3])
 	{
 		int v[3];
@@ -265,20 +268,20 @@ namespace DolbyVisionTunnel
 		const int y = v[0], cb = v[1], cr = v[2];
 		even[0] = (unsigned char)(cb >> 4);
 		even[1] = (unsigned char)(y >> 4);
-		even[2] = (unsigned char)(((cb & 15) << 4) | (y & 15));
+		even[2] = (unsigned char)(((y & 15) << 4) | (cb & 15));
 		odd[0]  = (unsigned char)(cr >> 4);
 		odd[1]  = (unsigned char)(y >> 4);
-		odd[2]  = (unsigned char)(((cr & 15) << 4) | (y & 15));
+		odd[2]  = (unsigned char)(((y & 15) << 4) | (cr & 15));
 	}
 
 	// The inverse of TunnelPixels: false when the two pixels disagree on luma.
 	inline bool Ycc12FromTunnelPixels(const unsigned char even[3], const unsigned char odd[3], int ycc12[3])
 	{
-		const int yEven = (even[1] << 4) | (even[2] & 15);
-		const int yOdd  = (odd[1] << 4) | (odd[2] & 15);
+		const int yEven = (even[1] << 4) | (even[2] >> 4);
+		const int yOdd  = (odd[1] << 4) | (odd[2] >> 4);
 		ycc12[0] = yEven;
-		ycc12[1] = (even[0] << 4) | (even[2] >> 4);
-		ycc12[2] = (odd[0] << 4) | (odd[2] >> 4);
+		ycc12[1] = (even[0] << 4) | (even[2] & 15);
+		ycc12[2] = (odd[0] << 4) | (odd[2] & 15);
 		return yEven == yOdd;
 	}
 
