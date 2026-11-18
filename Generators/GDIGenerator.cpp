@@ -121,14 +121,11 @@ CGDIGenerator::CGDIGenerator()
 	m_dvdoOutputFormat = GetConfig()->GetProfileInt("GDIGenerator","DvdoOutputFormat",0);
 	m_dvdoOutputRange  = GetConfig()->GetProfileInt("GDIGenerator","DvdoOutputRange",
 		GetConfig()->GetProfileInt("GDIGenerator","RGB_16_235",1) ? 1 : 0);
-	m_dvdoPatternCode = GetConfig()->GetProfileInt("GDIGenerator","DvdoPatternCode",0);
 	m_muriComPort = GetConfig()->GetProfileString("GDIGenerator","MuriComPort","");
 	m_muriIp = GetConfig()->GetProfileString("GDIGenerator","MuriIp","");
 	m_muriUseNetwork = GetConfig()->GetProfileInt("GDIGenerator","MuriUseNetwork",1);
 	m_muriTcpPort = GetConfig()->GetProfileInt("GDIGenerator","MuriTcpPort",23);
-	m_muriTimingId = GetConfig()->GetProfileInt("GDIGenerator","MuriTimingId",-1);
-	m_muriColorSpaceId = GetConfig()->GetProfileInt("GDIGenerator","MuriColorSpaceId",0);
-	m_muriPatternId = GetConfig()->GetProfileInt("GDIGenerator","MuriPatternId",-1);
+	m_muriColorSpaceId = GetConfig()->GetProfileInt("GDIGenerator","MuriColorSpaceId",-1);	// -1 = unknown, see Init
     m_madVR_3d = GetConfig()->GetProfileInt("GDIGenerator","MADVR3D",1);
     m_madVR_vLUT = GetConfig()->GetProfileInt("GDIGenerator","MADVRvLUT",1);
     m_madVR_HDR = GetConfig()->GetProfileInt("GDIGenerator","MADVRHDR",0);
@@ -181,14 +178,11 @@ CGDIGenerator::CGDIGenerator(int nDisplayMode, BOOL b16_235)
 	m_dvdoOutputFormat = GetConfig()->GetProfileInt("GDIGenerator","DvdoOutputFormat",0);
 	m_dvdoOutputRange  = GetConfig()->GetProfileInt("GDIGenerator","DvdoOutputRange",
 		GetConfig()->GetProfileInt("GDIGenerator","RGB_16_235",1) ? 1 : 0);
-	m_dvdoPatternCode = GetConfig()->GetProfileInt("GDIGenerator","DvdoPatternCode",0);
 	m_muriComPort = GetConfig()->GetProfileString("GDIGenerator","MuriComPort","");
 	m_muriIp = GetConfig()->GetProfileString("GDIGenerator","MuriIp","");
 	m_muriUseNetwork = GetConfig()->GetProfileInt("GDIGenerator","MuriUseNetwork",1);
 	m_muriTcpPort = GetConfig()->GetProfileInt("GDIGenerator","MuriTcpPort",23);
-	m_muriTimingId = GetConfig()->GetProfileInt("GDIGenerator","MuriTimingId",-1);
-	m_muriColorSpaceId = GetConfig()->GetProfileInt("GDIGenerator","MuriColorSpaceId",0);
-	m_muriPatternId = GetConfig()->GetProfileInt("GDIGenerator","MuriPatternId",-1);
+	m_muriColorSpaceId = GetConfig()->GetProfileInt("GDIGenerator","MuriColorSpaceId",-1);	// -1 = unknown, see Init
 	m_displayWindow.SetDisplayMode(nDisplayMode);
 
 	CString str;
@@ -612,6 +606,7 @@ void CGDIGenerator_MuriDvOnRelease();
 void CGDIGenerator_MuriSetModel(int model);		// 0 = Seven-G, 1 = SIX-G - defined with the Murideo tables below
 CString CGDIGenerator_MuriKey(LPCSTR muriKey);
 const char* CGDIGenerator_MuriModelName();
+static int MuriSessionColorSpace();
 
 BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 {
@@ -751,7 +746,7 @@ BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 		m_muriIp           = GetConfig()->GetProfileString("GDIGenerator",CGDIGenerator_MuriKey("MuriIp"),"");
 		// The SIX-G has no network interface.
 		m_muriUseNetwork   = ( m_nDisplayMode == DISPLAY_SIXG ) ? 0 : GetConfig()->GetProfileInt("GDIGenerator","MuriUseNetwork",1);
-		m_muriColorSpaceId = GetConfig()->GetProfileInt("GDIGenerator",CGDIGenerator_MuriKey("MuriColorSpaceId"),0);
+		m_muriColorSpaceId = GetConfig()->GetProfileInt("GDIGenerator",CGDIGenerator_MuriKey("MuriColorSpaceId"),-1);	// -1 = unknown
 		m_muriTcpPort      = GetConfig()->GetProfileInt("GDIGenerator","MuriTcpPort",23);
 
 		if ( m_nDisplayMode == DISPLAY_DVDO )
@@ -776,6 +771,13 @@ BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 			// the guard now only catches a hand-edited 0 in the INI.
 			MuriSetTcpPort((m_muriTcpPort > 0) ? m_muriTcpPort : 23);	// raw-TCP port for colour patches
 			BOOL connected = MuriConnect(m_muriUseNetwork != 0, m_muriIp, m_muriComPort);
+			// MuriColorSpaceId absent: nothing in this configuration ever told the device a color
+			// space, so ask the device for the one it is in and re-assert THAT with every patch.
+			// Session only, never persisted - it is the device's state, not a choice made here.
+			// Defaulting to 0 instead overwrote a front-panel YCbCr or limited-range setting with
+			// RGB Full on the first patch. Unreadable: 0, the value this always used.
+			if ( connected && m_muriColorSpaceId < 0 )
+				m_muriColorSpaceId = MuriSessionColorSpace();
 			if ( ! connected )
 			{
 				if ( ! m_initShowedError )
@@ -1206,6 +1208,10 @@ namespace {
 		for (size_t i = 0; i < pkt.size(); ++i)
 			if (!s_dvdoPort.WriteByte((BYTE)pkt[i]))
 			{
+				// Report it as what it is - a write that never left the host - rather than leave
+				// s_dvdoDiag holding the last open's success text. Formatted first: DvdoClose
+				// empties s_dvdoOpenPort.
+				s_dvdoDiag.Format(LS(IDS_GEN_DVDO_WRITE_FAIL), (LPCTSTR)s_dvdoOpenPort);
 				DvdoClose();	// see MuriSerialWriteRaw - a failed write leaves a dead, still-locked handle
 				return false;
 			}
@@ -1255,7 +1261,9 @@ namespace {
 		// instead of writing to - and later double-closing - a stale handle.
 		if (!s_dvdoPort.SetCommunicationTimeouts(40, 0, 500, 0, 300))	// wait for the reply
 		{ s_dvdoOpen = false; return false; }
-		for (size_t i = 0; i < q.size(); ++i) s_dvdoPort.WriteByte((BYTE)q[i]);
+		for (size_t i = 0; i < q.size(); ++i)
+			if (!s_dvdoPort.WriteByte((BYTE)q[i]))
+				{ DvdoClose(); return false; }	// see DvdoWrite - a dead handle must not stay adopted
 		FlushFileBuffers(s_dvdoPort.hComm);
 		std::string r; BYTE b; int guard = 0;
 		while (guard++ < 128 && s_dvdoPort.ReadByte(b)) { r += (char)b; if (b == 0x03) break; }
@@ -1368,6 +1376,11 @@ namespace {
 			if (outputFormat > 0)
 			{
 				char fc[8]; sprintf(fc, "%d", outputFormat); DvdoCommand("61", std::vector<std::string>(1, fc));
+				// The ack is not the test here; the write is. A write that never left the host fails
+				// the open: DvdoWrite has already closed the port (s_dvdoOpen false, port name and
+				// last pattern cleared) and put the reason in s_dvdoDiag, and there is no resolution
+				// change to settle.
+				if (!s_dvdoLastWriteOk) return false;
 				Sleep(GetConfig()->GetProfileInt("Debug", "DvdoFormatSettleMs", 2000));
 			}
 		}
@@ -1428,7 +1441,7 @@ bool CGDIGenerator_DvdoTestConnection(const CString& comPort, CString& msgOut)
 	if (!opened)
 	{
 		msgOut = s_dvdoDiag;
-		if (!wasOpen) DvdoClose();
+		DvdoClose();		// idempotent; nothing of ours may stay open after a failed probe
 		return false;
 	}
 	// Opening a COM port only proves the PORT exists - a port belonging to any other adapter
@@ -1441,7 +1454,14 @@ bool CGDIGenerator_DvdoTestConnection(const CString& comPort, CString& msgOut)
 	bool answered = DvdoQuery("A8", name) && !name.IsEmpty();
 	if (answered) msgOut.Format(LS(IDS_GEN_DVDO_CONNECTED), (LPCTSTR)comPort, (LPCTSTR)name);
 	else          msgOut.Format(LS(IDS_GEN_DVDO_NO_RESPOND), (LPCTSTR)comPort);
-	if (!wasOpen)
+	// A port that failed to identify is closed UNCONDITIONALLY, as Apply does. wasOpen
+	// was sampled before the adopting close above, so it describes whatever port was
+	// live BEFORE the switch - with a different port open on entry, the only-close-what-
+	// we-opened rule kept the just-adopted wrong port open, Close wrote nothing, and the
+	// next sweep reused that handle (DvdoOpen returns early on an open port).
+	if (!answered)
+		DvdoClose();
+	else if (!wasOpen)
 		DvdoClose();
 	return answered;
 }
@@ -1480,7 +1500,7 @@ static const DvdoPatEntry kDvdoPats[] =
 	{ "Windows (IRE)",      "Window 80%",               16 },
 	{ "Windows (IRE)",      "Window 90%",               17 },
 	{ "Windows (IRE)",      "Window 100%",              18 },
-	{ "Grayscale / Fields", "Grey ramp",                19 },
+	{ "Grayscale / Fields", "Gray ramp",                19 },
 	{ "Grayscale / Fields", "Full white (100%)",        28 },
 	{ "Grayscale / Fields", "Full black (0 IRE)",       35 },
 	{ "Grayscale / Fields", "Half black/white",         23 },
@@ -1675,7 +1695,7 @@ bool CGDIGenerator_DvdoApplyOutput(const CString& comPort, int colorSpace, int f
 	// in DisplayRGBColorDVDO) - it only catches the hard failure.
 	if (!s_dvdoLastWriteOk)
 	{
-		msgOut = s_dvdoDiag;
+		msgOut = s_dvdoDiag;	// IDS_GEN_DVDO_WRITE_FAIL, set by DvdoWrite before it closed the port
 		return false;
 	}
 	Sleep(GetConfig()->GetProfileInt("Debug", "DvdoApplySettleMs", 600));
@@ -3365,7 +3385,8 @@ int         CGDIGenerator_MuriPatId(int gi,int i)  { int idx[256]; int n=MuriIte
 int         CGDIGenerator_MuriPatBer(int gi,int i) { int idx[256]; int n=MuriItemsInGroup(MURI_PATS,MURI_PAT_N,gi,idx,256); return (i>=0&&i<n)?MURI_PATS[idx[i]].ber:0; }
 bool        CGDIGenerator_MuriFindPat(int id,int ber,int& gi,int& ii)
 {
-	// Match id AND bank: 111 of the 459 ids collide across bank 0 / bank 1, so id alone would
+	// Match id AND bank: the table has 555 rows and 232 NUM values recur in more than one bank,
+	// so id alone would
 	// resolve to whichever bank sorts first and restore the wrong group/pattern.
 	const char* g[24]; int ng=MuriGroups(MURI_PATS,MURI_PAT_N,g,24);
 	for (int a=0;a<ng;++a){int idx[256];int n=MuriItemsInGroup(MURI_PATS,MURI_PAT_N,a,idx,256);for(int b=0;b<n;++b)if(MURI_PATS[idx[b]].id==id&&MURI_PATS[idx[b]].ber==ber){gi=a;ii=b;return true;}}
@@ -3392,6 +3413,11 @@ bool CGDIGenerator_MuriTestConnection(bool useNet, const CString& ip, const CStr
 		HINTERNET hU = hI ? InternetOpenUrl(hI, url, NULL, 0, INTERNET_FLAG_NO_UI | INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE, 0) : NULL;
 		DWORD st = 0, len = sizeof(st), idx = 0; bool ok = (hU != NULL);
 		if (hU) { HttpQueryInfo(hU, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &st, &len, &idx); InternetCloseHandle(hU); }
+		// Unreached: forget the address again. Left in s_muriIp, a mistyped address would
+		// outlive this failure - the non-establishing MuriConnect keeps any non-empty live
+		// address, and the sweep's Retry re-tries the same one - until a Release. Empty,
+		// the next operation re-adopts the configured (last proven) address.
+		if (!ok) s_muriIp.Empty();
 		if (ok)
 		{
 			CString sum;
@@ -3407,7 +3433,12 @@ bool CGDIGenerator_MuriTestConnection(bool useNet, const CString& ip, const CStr
 	bool wasOpen = s_muriOpen;	// same only-close-what-we-opened rule as the DVDO probe
 	if (!MuriConnect(false, ip, comPort, true /*Detect/Test adopts the selected port*/)) { msgOut = s_muriDiag; return false; }
 	bool isMuri = MuriSerialIdentify(comPort, msgOut);
-	if (!wasOpen)
+	// Failed to identify: close UNCONDITIONALLY, as MuriApplyOutput does. MuriConnect
+	// (establish) closed whatever was open and opened the SELECTED port, so wasOpen says
+	// nothing about this one - and the measurement path reuses an open handle without
+	// re-checking it, with no reply read on a serial patch send. Left adopted, every
+	// patch of the next sweep would be written into the wrong adapter and "succeed".
+	if (!isMuri || !wasOpen)
 		MuriClose();
 	return isMuri;
 }
@@ -3418,7 +3449,7 @@ bool CGDIGenerator_MuriTestConnection(bool useNet, const CString& ip, const CStr
 CString CGDIGenerator_MuriActivePort() { CSingleLock lock ( &s_genSerialLock, TRUE ); return MuriActivePort(); }
 CString CGDIGenerator_MuriActiveIp()   { CSingleLock lock ( &s_genSerialLock, TRUE ); return MuriActiveIp(); }
 
-// Model selection for the shared Murideo code: 0 = Seven-G, 1 = SIX-G. Changing model
+// Model selection for the shared Murideo code: 0 = SEVEN-G, 1 = SIX-G. Changing model
 // releases the serial port, which belongs to the other device.
 int  CGDIGenerator_MuriModel() { return s_muriModel; }
 void CGDIGenerator_MuriSetModel(int model)
@@ -3427,14 +3458,16 @@ void CGDIGenerator_MuriSetModel(int model)
 	model = (model == 1) ? 1 : 0;
 	if (model != s_muriModel) { MuriDisconnect(); s_muriModel = model; }
 }
-const char* CGDIGenerator_MuriModelName() { return (s_muriModel == 1) ? "Murideo SIX-G" : "Murideo Seven-G"; }
-// The config key for the selected model: the Seven-G's Muri* keys, or the same names with
+const char* CGDIGenerator_MuriModelName() { return (s_muriModel == 1) ? "Murideo SIX-G" : "Murideo SEVEN-G"; }
+// The config key for the selected model: the SEVEN-G's Muri* keys, or the same names with
 // a SixG prefix, so the two devices never share a port or a setting.
 CString CGDIGenerator_MuriKey(LPCSTR muriKey)
 {
 	if (s_muriModel == 1 && strncmp(muriKey, "Muri", 4) == 0) return CString("SixG") + (muriKey + 4);
 	return CString(muriKey);
 }
+
+static bool MuriSendBlackKnown(int csId, int depth);	// defined after MuriSessionColorSpace
 
 bool CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString& comPort,
 	int timingId, int csId, int bt2020, int hdrMode, int bitDepth, CString& msgOut, DWORD* appliedOut)
@@ -3453,6 +3486,7 @@ bool CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString
 		if (!MuriHttpReachable(e))
 		{
 			msgOut.Format(LS(IDS_GEN_MURI_UNREACHABLE), (LPCTSTR)s_muriIp, (unsigned long)e);
+			s_muriIp.Empty();	// adopted on the way in; see the Detect arm
 			return false;
 		}
 	}
@@ -3478,13 +3512,25 @@ bool CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString
 	bool anyCmd = false;
 	for (int i = 0; i < (int)(sizeof(cmds) / sizeof(cmds[0])); ++i) if (cmds[i].val >= 0) anyCmd = true;
 	if (anyCmd && !MuriDvLeaveForNormal(msgOut)) return false;
+	DWORD landed = 0;
+	bool failed = false;
 	for (int i = 0; i < (int)(sizeof(cmds) / sizeof(cmds[0])); ++i)
 	{
 		if (cmds[i].val < 0) continue;		// unchanged since the dialog opened - nothing to send
-		if (!MuriCmdSingle(cmds[i].cat, cmds[i].val)) { msgOut = s_muriDiag; return false; }
-		if (appliedOut) *appliedOut |= (1u << i);	// the device took this one; it is now state
+		if (!MuriCmdSingle(cmds[i].cat, cmds[i].val)) { msgOut = s_muriDiag; failed = true; break; }
+		landed |= (1u << i);	// the device took this one; it is now state
 	}
-	msgOut.Format(LS(IDS_GEN_MURI_APPLIED), s_muriUseNet ? _T("HTTP") : _T("serial"), (LPCTSTR)s_muriDiag);
+	if (appliedOut) *appliedOut = landed;
+	CString diag = s_muriDiag;	// the last setting's report, before the black below replaces it
+	// Any setting that landed - a partial Apply included - ends on a full black patch. After an
+	// output change the device redraws the last patch it was given (seen on the rig 2026-11-17,
+	// offset on screen at 1080p24), which can be a bright measurement window left on the display.
+	// The patch re-asserts the colour space and depth just applied; one that was not part of this
+	// Apply is read back from the device, because the 0x008C colour-space byte rewrites cat 99.
+	if (landed)
+		MuriSendBlackKnown((landed & (1u << 1)) ? csId : -1, (landed & (1u << 4)) ? bitDepth : -1);
+	if (failed) return false;
+	msgOut.Format(LS(IDS_GEN_MURI_APPLIED), s_muriUseNet ? _T("HTTP") : _T("serial"), (LPCTSTR)diag);
 	return true;
 }
 
@@ -3671,6 +3717,19 @@ bool CGDIGenerator_MuriShowPattern(bool useNet, const CString& ip, const CString
 	return ok;
 }
 
+// "Patterns off" for the panel button. The UART document and the web interface give the SEVEN-G
+// no command that clears a built-in pattern, but any 0x008C patch takes the screen back from one
+// (rig, 2026-11-17), so this sends the full black one - which also leaves the device exactly where
+// the next sweep's first patch would. See MuriSendBlackKnown for the colour-space byte.
+bool CGDIGenerator_MuriPatternsOff(bool useNet, const CString& ip, const CString& comPort, CString& msgOut)
+{
+	CSingleLock lock ( &s_genSerialLock, TRUE );
+	if (!MuriConnect(useNet, ip, comPort)) { msgOut = s_muriDiag; return false; }
+	bool ok = MuriSendBlackKnown(-1, -1);
+	msgOut = s_muriDiag;
+	return ok;
+}
+
 // Multi-line labeled readout (label\tvalue lines) for the panel status box.
 bool CGDIGenerator_MuriQueryReadout(const CString& ip, CString& readoutOut)
 {
@@ -3700,6 +3759,150 @@ static int MuriSerialReadValue(int readKeyword)
 	for (size_t k = 0; k + 10 <= reply.size(); ++k)
 		if ((BYTE)reply[k] == 0xAB) return (BYTE)reply[k + 9];
 	return -1;
+}
+
+// The device's current cat-99 color space id (0..4), or -1 if it does not say. Assumes
+// MuriConnect has selected the transport. Serial reads cat 99 directly (0x8063, the same
+// enum - see MuriSerialStatusReadout). Network parses the VIDEOGEN status field the panel
+// readout already shows, e.g. "RGB(0-255)" or "YC444(16-235)" (see MuriStatusReadout).
+static int MuriReadColorSpaceId()
+{
+	if (!s_muriUseNet)
+	{
+		int cs = MuriSerialReadValue(0x8063);
+		return (cs >= 0 && cs <= 4) ? cs : -1;
+	}
+	CString body;
+	if (!MuriHttpGetBody("WebReq.CGI", "VIDEOGEN", body) || body.IsEmpty()) return -1;
+	CString cs;
+	int pos = 0, len = body.GetLength();
+	while (pos < len && cs.IsEmpty())
+	{
+		int d = pos; while (d < len) { TCHAR c = body[d]; if (c == _T('&') || c == _T('\r') || c == _T('\n')) break; d++; }
+		CString t = body.Mid(pos, d - pos); t.TrimLeft(); t.TrimRight();
+		int eq = t.Find(_T('=')); if (eq >= 0 && t.Left(eq).CompareNoCase(_T("VIDEOGEN")) == 0) t = t.Mid(eq + 1);
+		if (t.Find(_T("RGB")) >= 0 || t.Find(_T("YC")) >= 0) cs = t;
+		pos = d + 1;
+	}
+	if (cs.Find(_T("RGB")) >= 0) return (cs.Find(_T("0-255")) >= 0) ? 0 : (cs.Find(_T("16-235")) >= 0) ? 1 : -1;
+	if (cs.Find(_T("444")) >= 0) return 2;
+	if (cs.Find(_T("422")) >= 0) return 3;
+	if (cs.Find(_T("420")) >= 0) return 4;
+	return -1;
+}
+
+// The color space a session with no configured one re-asserts: the device's own, or 0
+// (RGB Full, what was always sent) when it cannot be read. See CGDIGenerator::Init.
+static int MuriSessionColorSpace()
+{
+	int cs = MuriReadColorSpaceId();
+	return (cs >= 0) ? cs : 0;
+}
+
+// The device's output settings as its status readout reports them, each in the value space the
+// settings dialog and the Apply commands use; -1 for a field the readout did not report.
+//   timing = cat 97 (kMuriTimings id), cs = cat 99 (0..4), gamut = cat 112 (0 = BT.709, 1 = BT.2020),
+//   hdr = cat 111 (0..10), depth = cat 100 (0 = 8, 1 = 10, 2 = 12 bit)
+struct MuriDevState { int timing, cs, gamut, hdr, depth; };
+
+// Read the state over the transport MuriConnect selected. Serial uses the read keywords
+// MuriSerialStatusReadout uses. Network uses the same WebReq.CGI VIDEOGEN body the panel readout
+// parses: its HEX<cat>NUM<id> echoes carry the command ids directly (hardware-verified to match
+// the serial reads - 0x8061 = 20 alongside HEX61NUM20), and the labelled fields the panel shows
+// stand in for colour space, depth and gamut when no echo carried them. Returns false when the
+// device did not answer at all.
+static bool MuriReadDevState(MuriDevState& st)
+{
+	st.timing = st.cs = st.gamut = st.hdr = st.depth = -1;
+	if (!s_muriUseNet)
+	{
+		st.timing = MuriSerialReadValue(0x8061);
+		st.cs     = MuriSerialReadValue(0x8063);
+		// Two silent reads: nothing is answering. Stop rather than wait out a read timeout on
+		// each remaining keyword, so an absent device costs the dialog two timeouts, not five.
+		if (st.timing < 0 && st.cs < 0) return false;
+		st.depth  = MuriSerialReadValue(0x8064);
+		st.hdr    = MuriSerialReadValue(0x806F);
+		st.gamut  = MuriSerialReadValue(0x8070);
+	}
+	else
+	{
+		CString body;
+		if (!MuriHttpGetBody("WebReq.CGI", "VIDEOGEN", body) || body.IsEmpty()) return false;
+		CString csText, depthText, gamutText;
+		int pos = 0, len = body.GetLength();
+		while (pos < len)
+		{
+			int d = pos; while (d < len) { TCHAR c = body[d]; if (c == _T('&') || c == _T('\r') || c == _T('\n')) break; d++; }
+			CString t = body.Mid(pos, d - pos); t.TrimLeft(); t.TrimRight();
+			int eq = t.Find(_T('=')); if (eq >= 0 && t.Left(eq).CompareNoCase(_T("VIDEOGEN")) == 0) t = t.Mid(eq + 1);
+			CString u = t; u.MakeUpper();
+			int np = u.Find(_T("NUM"));
+			if (u.Left(3) == _T("HEX") && np > 3)
+			{
+				// A pattern echo carries a bank (BER); no output setting does.
+				if (u.Find(_T("BER")) < 0)
+				{
+					int cat = (int)_tcstol(u.Mid(3, np - 3), NULL, 16);
+					int val = _ttoi(u.Mid(np + 3));
+					switch (cat)
+					{
+					case 0x61: if (st.timing < 0) st.timing = val; break;
+					case 0x63: if (st.cs     < 0) st.cs     = val; break;
+					case 0x64: if (st.depth  < 0) st.depth  = val; break;
+					case 0x6F: if (st.hdr    < 0) st.hdr    = val; break;
+					case 0x70: if (st.gamut  < 0) st.gamut  = val; break;
+					}
+				}
+			}
+			else if (csText.IsEmpty() && (t.Find(_T("RGB")) >= 0 || t.Find(_T("YC")) >= 0)) csText = t;
+			else if (depthText.IsEmpty() && t.GetLength() >= 4 && t.Right(3).CompareNoCase(_T("Bit")) == 0) depthText = t;
+			else if (gamutText.IsEmpty() && (t.CompareNoCase(_T("Enable")) == 0 || t.CompareNoCase(_T("Disable")) == 0)) gamutText = t;
+			pos = d + 1;
+		}
+		// The labelled fields, mapped as MuriReadColorSpaceId and MuriStatusReadout map them.
+		if (st.cs < 0 && !csText.IsEmpty())
+		{
+			if (csText.Find(_T("RGB")) >= 0) st.cs = (csText.Find(_T("0-255")) >= 0) ? 0 : (csText.Find(_T("16-235")) >= 0) ? 1 : -1;
+			else if (csText.Find(_T("444")) >= 0) st.cs = 2;
+			else if (csText.Find(_T("422")) >= 0) st.cs = 3;
+			else if (csText.Find(_T("420")) >= 0) st.cs = 4;
+		}
+		if (st.depth < 0 && !depthText.IsEmpty())
+		{
+			int bits = _ttoi(depthText);
+			st.depth = (bits == 8) ? 0 : (bits == 10) ? 1 : (bits == 12) ? 2 : -1;
+		}
+		if (st.gamut < 0 && !gamutText.IsEmpty())
+			st.gamut = (gamutText.CompareNoCase(_T("Enable")) == 0) ? 1 : 0;
+	}
+	// A value outside the device's own enum is not a reading of it.
+	if (st.cs    > 4)  st.cs    = -1;
+	if (st.depth > 2)  st.depth = -1;
+	if (st.hdr   > 10) st.hdr   = -1;
+	if (st.gamut > 1)  st.gamut = -1;
+	return st.timing >= 0 || st.cs >= 0 || st.gamut >= 0 || st.hdr >= 0 || st.depth >= 0;
+}
+
+// A full black 0x008C patch on the transport MuriConnect selected: code 0 over a code-0 surround,
+// full size. The colour-space byte rewrites the device's cat-99 register (see MuriCmdRgbTriplet),
+// so it must be the one the device is in: the caller's when it knows it, else the device's own,
+// else the last one Apply recorded, else 0 - what an unconfigured session sends (see Init).
+// The depth byte follows the same order, ending at the page's level depth.
+static bool MuriSendBlackKnown(int csId, int depth)
+{
+	if (csId < 0 || depth < 0)
+	{
+		MuriDevState st;
+		MuriReadDevState(st);
+		if (csId < 0)  csId  = st.cs;
+		if (depth < 0) depth = st.depth;
+	}
+	if (csId < 0) csId = GetConfig()->GetProfileInt("GDIGenerator","MuriColorSpaceId",-1);
+	if (csId < 0 || csId > 4) csId = 0;
+	if (depth < 0 || depth > 2) depth = GetConfig()->GetUse10bitLevels() ? 1 : 0;
+	MuriSetTcpPort(GetConfig()->GetProfileInt("GDIGenerator","MuriTcpPort",23));	// network patches go over raw TCP
+	return MuriCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100, depth, csId);
 }
 
 // Serial equivalent of MuriStatusReadout: query the individual read keywords and map
@@ -3816,6 +4019,27 @@ bool CGDIGenerator_MuriQueryReadoutSerial(const CString& comPort, CString& reado
 	return ok && !readoutOut.IsEmpty();
 }
 
+// The device's current output settings, for the settings dialog to start from (see
+// CMuriSettingsDlg::OnReadDeviceState). Same readout, transport rules and timeouts as the panel's
+// status query: the network side uses whatever address is live and never adopts one; the serial
+// side closes only a port it opened itself. Each field is -1 where the readout did not report it;
+// false when the device did not answer at all.
+bool CGDIGenerator_MuriQueryState(bool useNet, const CString& ip, const CString& comPort,
+	int& timingId, int& csId, int& bt2020, int& hdrMode, int& bitDepth)
+{
+	CSingleLock lock ( &s_genSerialLock, TRUE );
+	timingId = csId = bt2020 = hdrMode = bitDepth = -1;
+	bool wasOpen = s_muriOpen;
+	if (!MuriConnect(useNet, ip, useNet ? CString() : comPort, false)) return false;
+	MuriDevState st;
+	bool ok = MuriReadDevState(st);
+	if (!useNet && !wasOpen)
+		MuriClose();
+	if (!ok) return false;
+	timingId = st.timing; csId = st.cs; bt2020 = st.gamut; hdrMode = st.hdr; bitDepth = st.depth;
+	return true;
+}
+
 BOOL CGDIGenerator::DisplayRGBColorDVDO( const ColorRGBDisplay& clr, bool /*first*/, UINT /*nPattern*/ )
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
@@ -3838,6 +4062,7 @@ BOOL CGDIGenerator::DisplayRGBColorDVDO( const ColorRGBDisplay& clr, bool /*firs
 	if (maxTries > 10) maxTries = 10;
 	const DWORD dwRetryPause = 200;
 	bool sent = false;
+	int sentCode[3] = { -1, -1, -1 };	// R G B of the AA frame the device acknowledged
 
 	// Outer loop = the user's decision; inner loop = the automatic attempts. Retry runs the
 	// attempts again, so a device that is still disconnected simply brings the box straight
@@ -3916,8 +4141,16 @@ BOOL CGDIGenerator::DisplayRGBColorDVDO( const ColorRGBDisplay& clr, bool /*firs
 			char val[96];
 			sprintf(val, "%d %d %d %d %d %d %d %d", r, g, b, win, bg, rng, m_dvdoColorSpace, rng);
 			sent = DvdoCommand("AA", std::vector<std::string>(1, val));
+			if (sent)
+				sentCode[0] = r, sentCode[1] = g, sentCode[2] = b;
 		}
 		if (sent) break;
+		// Off the UI thread there is no box: that is Cancel. Continuous measurement calls
+		// DisplayRGBColor on BkgndThreadFunc's AfxBeginThread worker, inside s_genSerialLock,
+		// while Stop waits INFINITE for that thread on the UI thread - and InMeasureMessageBox
+		// calls BringPatternWindowToTop cross-thread. FALSE ends that loop (see BkgndThreadFunc).
+		if (GetCurrentThreadId() != AfxGetApp()->m_nThreadID)
+			break;
 		// MB_TOPMOST|MB_SETFOREGROUND because InMeasureMessageBox owns the box to NULL; without
 		// them it can end up behind the main window, where it blocks the app invisibly.
 		if (GetColorApp()->InMeasureMessageBox(LS(IDS_GEN_SERIAL_LINK_LOST), "DVDO AVLab TPG",
@@ -3932,6 +4165,24 @@ BOOL CGDIGenerator::DisplayRGBColorDVDO( const ColorRGBDisplay& clr, bool /*firs
 
 	if (!sent)
 		return FALSE;		// stop the sequence rather than measure a stale patch
+
+	{
+		// Wire-setup record (WireSetup.h), only now that the device acknowledged the AA
+		// frame (a failed send returned above, leaving DisplayRGBColor's invalidation in
+		// place). The codes are the R G B of that frame: always 8-bit, in HCFR's encoding
+		// (m_b16_235). The device's output range is the 6th AA field HCFR sent, but the
+		// device does not report it back - its ack carries no value - so it stays unknown.
+		CColorWireSetup wire;
+		wire.wireBits = 8;
+		wire.encodingRange = m_b16_235 ? WIRE_RANGE_LIMITED : WIRE_RANGE_FULL;
+		wire.generatorId = WIRE_GENERATOR_GDI;
+		wire.outputMode = DISPLAY_DVDO;
+		wire.wireCode[0] = sentCode[0];
+		wire.wireCode[1] = sentCode[1];
+		wire.wireCode[2] = sentCode[2];
+		const double stim[3] = { clr[0], clr[1], clr[2] };
+		WireDisplayRecord::Record ( stim, wire );
+	}
 
 	// Courtesy settle wait, mirroring the other external wires.
 	DWORD dwWait = GetConfig()->GetProfileInt("Debug","WaitAfterDisplayPattern",80);
@@ -3966,7 +4217,10 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 	// re-asserts it - see MuriCmdRgbTriplet for why the byte takes the full cat-99 enum.
 	// Range for RGB rides in the id (0 = full, 1 = limited), so there is no separate range to
 	// send; YCbCr is 16-235 by definition.
-	int devCs = m_muriColorSpaceId;
+	// Clamped here rather than trusting MuriCmdRgbTriplet's own 0..4 clamp: -1 (unknown, Init
+	// could not connect) must never reach the wire, and the value sent should not depend on a
+	// callee's guard. Resolved for real below, once a connect succeeds.
+	int devCs = (m_muriColorSpaceId >= 0 && m_muriColorSpaceId <= 4) ? m_muriColorSpaceId : 0;
 	double bgstim = m_displayWindow.m_bgStimPercent / 100.;
 	double rect   = (double)m_displayWindow.m_rectSizePercent;
 	double R1 = 0., G1 = 0., B1 = 0.;
@@ -4042,9 +4296,16 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 			else if (s_muriModel == 1)
 				sent = SixGCmdRgbTriplet(r, g, b, bgR, bgG, bgB, win);
 			else
+			{
+				if (m_muriColorSpaceId < 0)		// still unknown: Init's connect failed - see Init
+					devCs = m_muriColorSpaceId = MuriSessionColorSpace();
 				sent = MuriCmdRgbTriplet(r, g, b, bgR, bgG, bgB, win, (bits == 10) ? 1 : 0, devCs);
+			}
 		}
 		if (sent || dvRefused) break;
+		// Off the UI thread there is no box: that is Cancel - see the DVDO loop.
+		if (GetCurrentThreadId() != AfxGetApp()->m_nThreadID)
+			break;
 		// Same message pair serves every wired generator; the caption names the device. The
 		// Seven-G reaches both arms of this depending on the transport it is configured for.
 		UINT nLostMsg = m_muriUseNetwork ? IDS_GEN_NETWORK_LINK_LOST : IDS_GEN_SERIAL_LINK_LOST;
@@ -4070,6 +4331,25 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 	}
 	if (!sent)
 		return FALSE;		// stop the sequence rather than measure a stale patch
+
+	{
+		// Wire-setup record (WireSetup.h), only now that the 0x008C frame was sent (a
+		// failed send returned above, leaving DisplayRGBColor's invalidation in place).
+		// As on the PGenerator path: the codes HCFR computed and handed to the device in
+		// this frame, at the depth the frame declared, in HCFR's encoding (m_b16_235).
+		// The device's own range rides in the color-space byte HCFR sent, but the device
+		// does not report it back for this patch, so it stays unknown.
+		CColorWireSetup wire;
+		wire.wireBits = bits;
+		wire.encodingRange = lim ? WIRE_RANGE_LIMITED : WIRE_RANGE_FULL;
+		wire.generatorId = WIRE_GENERATOR_GDI;
+		wire.outputMode = DISPLAY_MURIDEO;
+		wire.wireCode[0] = r;
+		wire.wireCode[1] = g;
+		wire.wireCode[2] = b;
+		const double stim[3] = { clr[0], clr[1], clr[2] };
+		WireDisplayRecord::Record ( stim, wire );
+	}
 	return TRUE;
 }
 
@@ -4211,10 +4491,16 @@ BOOL CGDIGenerator::DisplayRGBColor( const ColorRGBDisplay& clr , MeasureType nP
 			&& shown[0] == p_clr[0] && shown[1] == p_clr[1] && shown[2] == p_clr[2] )
 		{
 			int codes[3] = { -1, -1, -1 };
-			if ( wire.outputMode == DISPLAY_rPI && ( wire.wireBits == 8 || wire.wireBits == 10 ) )
+			if ( ( wire.outputMode == DISPLAY_rPI || wire.outputMode == DISPLAY_MURIDEO )
+				&& ( wire.wireBits == 8 || wire.wireBits == 10 ) )
 			{
 				for ( int c = 0; c < 3; c ++ )
 					codes[c] = PiPercentToCode ( clr[c], !!m_b16_235, wire.wireBits );
+			}
+			else if ( wire.outputMode == DISPLAY_DVDO && wire.wireBits == 8 )
+			{
+				for ( int c = 0; c < 3; c ++ )
+					codes[c] = ColorRGBDisplay::ConvertPercentToBYTE ( clr[c], m_b16_235 != 0 );
 			}
 			else if ( wire.outputMode == DISPLAY_GDI || wire.outputMode == DISPLAY_GDI_nBG )
 			{
@@ -4709,12 +4995,68 @@ void CGDIGenerator_OpenGeneratorComPorts(std::vector<std::string>& out)
 	if (s_muriOpen && !s_muriOpenPort.IsEmpty()) out.push_back((LPCSTR)s_muriOpenPort);
 }
 
+// Run end on a wired generator: put a full black field on screen before the transport is
+// let go. Release is where every measurement run ends - normal completion, Escape/Stop, a
+// sensor-error Abort, a lost patch (DisplayRGBColor returned FALSE and the caller released),
+// the continuous-measurement worker stopping, and the pattern tools closing - so this is the
+// one place that covers them all, as CGenerator::Release does for PGenerator with its black
+// PatternDynamic template. Without it the device kept the last patch the sweep sent (on an
+// SDR sweep, a bright white window) on an unattended display: an OLED burn-in risk.
+//
+// One attempt, no Retry/Cancel box: this also runs on the continuous-measurement worker and
+// after a lost-patch abort, where the device may be gone. The cost is then bounded by the
+// transport's own timeouts (a failed COM open returns at once; a TCP connect is capped at 3 s).
+//
+// DVDO: an AA frame, not 80=35. AA always renders, while an 80 pattern renders only in the
+// "Test Patterns" pass-through mode (see NOTE 1 in DvdoOpen). The frame is the black AA patch
+// CGDIGenerator_DvdoApplyOutput already sends, with the session's colour space and output range,
+// so it changes nothing about the device's format. Code 0 is black in either range: it IS black
+// for a full-range output and at or below black for a limited one.
+static void DvdoRunEndBlack(const CString& comPort, int colorSpace, int outputRange)
+{
+	CSingleLock lock ( &s_genSerialLock, TRUE );
+	if (!s_dvdoOpen)
+	{
+		CString fw;
+		if (comPort.IsEmpty() || !DvdoOpen(comPort, 0, &fw, false /*no setup*/)) return;
+	}
+	if (!s_dvdoArmed) { DvdoSendPattern(kDvdoArmPattern); s_dvdoArmed = true; }	// AA renders only once armed
+	int rng = (outputRange != 0) ? 0 : 1;	// AA range field: 0 = Limited, 1 = Full (see DisplayRGBColorDVDO)
+	char v[96];
+	sprintf(v, "%d %d %d %d %d %d %d %d", 0, 0, 0, 100, 0, rng, colorSpace, rng);
+	DvdoCommand("AA", std::vector<std::string>(1, v));		// ack not required: see DvdoApplyOutput
+	FlushFileBuffers(s_dvdoPort.hComm);
+}
+
+// Murideo: a 0x008C patch of code 0 at full size over a code-0 surround - the black PGenerator
+// gets outside Dolby Vision (PGenBlackCode). The colour-space byte rewrites the device's cat-99
+// register (see MuriCmdRgbTriplet), so it carries the session's id, exactly as the sweep's own
+// patches did, and the depth byte the sweep's depth.
+static void MuriRunEndBlack(bool useNet, const CString& ip, const CString& comPort, int tcpPort, int csId, int depth)
+{
+	CSingleLock lock ( &s_genSerialLock, TRUE );
+	MuriSetTcpPort((tcpPort > 0) ? tcpPort : 23);
+	if (!MuriConnect(useNet, ip, comPort)) return;
+	if (csId < 0 || csId > 4) csId = MuriSessionColorSpace();	// never learned this session: as Init does
+	MuriCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100, depth, csId);
+}
+
 BOOL CGDIGenerator::Release(INT nbNext)
 {
 	GetColorApp() -> SetPatternWindow ( NULL );
 	// Dolby Vision engaged: the end of a run, an abort and a disconnect all leave the DV
 	// black up, never a normal-mode black while DV is engaged (unattended-OLED rule).
 	CGDIGenerator_MuriDvOnRelease();
+	// Black first, while the transport is still up - see DvdoRunEndBlack. Keyed on the output the
+	// patches were routed to (DisplayRGBColor routes on the page's mode), so a GDI or madVR run
+	// never touches a wired device the user may have left showing a pattern of their own.
+	// There is no queued inter-run hold in HCFR to exempt: nbNext is only PGenerator's
+	// "End of sequence" caption and the Ki/manual-DVD remaining-count, and both still end black.
+	if (m_GDIGenePropertiesPage.m_nDisplayMode == DISPLAY_DVDO)
+		DvdoRunEndBlack(m_dvdoComPort, m_dvdoColorSpace, m_dvdoOutputRange);
+	else if (m_GDIGenePropertiesPage.m_nDisplayMode == DISPLAY_MURIDEO)
+		MuriRunEndBlack(m_muriUseNetwork != 0, m_muriIp, m_muriComPort, m_muriTcpPort, m_muriColorSpaceId,
+			GetConfig()->GetUse10bitLevels() ? 1 : 0);
 	// Unconditional: Show and Apply deliberately leave the port open, so a session that
 	// ends after the user has switched the output back to GDI would otherwise strand the
 	// handle. Both closers are no-ops when nothing is open.

@@ -2023,10 +2023,16 @@
 #define IDS_PP_MINUTES                  59628
 #define IDS_PP_HOURS                    59629
 // --- Generator (DVDO/Murideo) localized UI strings (generators branch) ---
-// IDs 59635-59721; the first three moved to 60204-60206 when main's 59632-59634 landed.
-#define IDS_GEN_PATTERN_GROUP             60204
-#define IDS_GEN_PATTERN                   60205
-#define IDS_GEN_SHOW_PATTERN              60206
+// IDs start at 59635; 59630/59631 are reserved by csv-patchlist (IDS_CSV_*), and
+// 59632-59634 went to the 3D viewer (IDS_3DVIEW_GAMUTCOV/GAMUTVOL) and the profile
+// pane (IDS_PP_MEASURINGREFS) while this branch was open. The three that had claimed
+// them moved to 60000-60002: a second string on an id is a resource-compiler error
+// (RC2151), not a runtime mislabel.
+#define IDS_GEN_PATTERN_GROUP             60000
+#define IDS_GEN_PATTERN                   60001
+#define IDS_GEN_SHOW_PATTERN              60002
+#define IDS_GEN_UNCHANGED                 60003
+#define IDS_GEN_DVDO_WRITE_FAIL           60004
 #define IDS_GEN_PATTERNS_OFF              59635
 #define IDS_GEN_REFRESH                   59636
 #define IDS_GEN_COM_PORT                  59637
@@ -2242,6 +2248,9 @@
 #define IDS_GEN_MURI_DV_FORGET           60220
 #define IDS_GEN_MURI_DV_BLACK_FAILED     60221
 #define IDS_GEN_MURI_DV_OFF_NO_REPLY     60222
+// Next free above every local and remote branch and worktree on 2026-11-17
+// (seveng-dv ends at 60222).
+#define IDS_GEN_PATCH_LOST_RUN_STOPPED  60230
 #define IDC_PROFILE_PANE                1558
 #define IDC_COMBO_DE_TOLERANCE          1549
 #define IDC_COMBO_UPDATE_RING           1550

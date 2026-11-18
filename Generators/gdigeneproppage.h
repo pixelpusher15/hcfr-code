@@ -105,7 +105,7 @@ public:
 	CStatic		*m_lblMuriPatGrp, *m_lblMuriPat;
 	CComboBox	m_muriPatGrpCombo, m_muriPatCombo;
 	CEdit		m_muriReadout;
-	CButton		m_muriShowBtn, m_muriRefreshBtn, m_muriSettingsBtn, m_muriEdidBtn;
+	CButton		m_muriShowBtn, m_muriOffBtn, m_muriRefreshBtn, m_muriSettingsBtn, m_muriEdidBtn;
 	CStatic		m_muriStatus;
 	int			m_muriPickerModel;	// which Murideo model's catalog the pattern picker holds (-1 = not built)
 	CButton		m_sixgSurveyBtn;		// SIX-G only: opens the pattern survey
@@ -150,6 +150,7 @@ protected:
 	afx_msg void OnDvdoCatChange();
 	void PopulateDvdoPatternCombo(int cat);
 	afx_msg void OnMuriShow();
+	afx_msg void OnMuriOff();
 	afx_msg void OnMuriRefresh();
 	afx_msg void OnMuriSettings();
 	afx_msg void OnMuriEdid();
@@ -257,6 +258,7 @@ protected:
 	afx_msg void OnTgrpChange();
 	afx_msg void OnFmtChange();
 	afx_msg void OnNetToggle();
+	afx_msg LRESULT OnReadDeviceState(WPARAM, LPARAM);
 	void UpdateTransportEnable();
 	DECLARE_MESSAGE_MAP()
 };
