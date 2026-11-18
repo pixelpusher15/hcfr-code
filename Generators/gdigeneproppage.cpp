@@ -507,7 +507,7 @@ void CGDIGenePropPage::BuildRuntimeLayout()
 		m_outputCombo.AddString(LS(IDS_GEN_OUT_PGEN));
 		m_outputCombo.AddString(_T("DVDO AVLab TPG"));
 		m_outputCombo.AddString(CString(CGDIGenerator_MuriModelNameOf(0)));
-		m_outputCombo.AddString(CString(CGDIGenerator_MuriModelNameOf(1)));
+		m_outputCombo.AddString(CString(CGDIGenerator_MuriModelNameOf(1)) + LS(IDS_DEVICE_UNVERIFIED));	// never run on hardware
 	}
 	m_outputCombo.SetCurSel(ModeToCombo(m_nDisplayMode));
 

@@ -150,8 +150,11 @@ void CSensorSelectionPropPage::DoDataExchange(CDataExchange* pDX)
             AddSensor(argyllMeters[i]->getMeterName().c_str(), (int)argyllMeters[i]);
         }
         AddSensor(_T("Simulated sensor"), 1);
-        AddSensor(_T("Colorimetry Research CR-100/250/300"), 7);
-        AddSensor(_T("Admesy PCM2X / Prometheus"), 8);
+        // Never run on hardware: the list says so. The sensor's own name (GetName) has no
+        // suffix, and the saved default still selects it - CB_SELECTSTRING matches a prefix.
+        CString unverified; unverified.LoadString(IDS_DEVICE_UNVERIFIED);
+        AddSensor(CString(_T("Colorimetry Research CR-100/250/300")) + unverified, 7);
+        AddSensor(CString(_T("Admesy PCM2X / Prometheus")) + unverified, 8);
 #ifdef USE_NON_FREE_CODE //all should run under ArgyllCMS license
         AddSensor(_T("Spyder II"), 2);
         AddSensor(_T("Eye One"), 4);

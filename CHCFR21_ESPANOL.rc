@@ -4450,6 +4450,7 @@ BEGIN
     IDS_GEN_PATCH_LOST_RUN_STOPPED  "El patrón no llegó al %s, por lo que se detuvieron las medidas continuas.\nCompruebe la conexión con el generador y vuelva a iniciar las medidas."
     IDS_GEN_MURI_DV_STATE_ON        "Activado, %s"
     IDS_GEN_MURI_DV_STATE_OFF       "No activado"
+    IDS_DEVICE_UNVERIFIED           " (sin verificar)"
     IDS_GEN_CONFIGURED              "(configurado)"
     IDS_GEN_DVDO_CONNECTED          "Conectado al DVDO AVLab TPG en %s (%s) - usando parches AA de triplete completo."
     IDS_GEN_DVDO_NO_RESPOND         "Se abrió %s pero ningún DVDO AVLab respondió - ¿puerto incorrecto o dispositivo apagado?"

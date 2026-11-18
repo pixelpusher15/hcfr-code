@@ -4558,6 +4558,7 @@ BEGIN
     IDS_GEN_PATCH_LOST_RUN_STOPPED  "La mire n'est pas parvenue au %s : les mesures en continu ont été arrêtées.\nVérifiez la connexion au générateur, puis relancez les mesures."
     IDS_GEN_MURI_DV_STATE_ON        "Activé, %s"
     IDS_GEN_MURI_DV_STATE_OFF       "Non activé"
+    IDS_DEVICE_UNVERIFIED           " (non vérifié)"
     IDS_GEN_CONFIGURED              "(configuré)"
     IDS_GEN_DVDO_CONNECTED          "Connecté au DVDO AVLab TPG sur %s (%s) - mires via triplet complet AA."
     IDS_GEN_DVDO_NO_RESPOND         "Port %s ouvert mais aucune réponse du DVDO AVLab - mauvais port, ou appareil éteint ?"
