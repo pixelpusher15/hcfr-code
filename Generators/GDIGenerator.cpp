@@ -1864,6 +1864,7 @@ namespace {
 	int			s_muriModel   = 0;				// 0 = Seven-G, 1 = SIX-G (serial only, 8-bit 0x006C patches, acknowledged commands)
 	int			s_sixgLastAck = -1;				// status of the last SIX-G acknowledgment; -1 = none received
 	const DWORD	MURI_BAUD = 115200;				// 115200 8N1, no flow control - per the official UART document
+	void MuriTraceNote(const CString& text);	// the device transcript - see MuriTrace below
 
 	// ---- HTTP transport ----
 	// One reusable session. DIRECT (not PRECONFIG) so we never trigger WPAD proxy
@@ -1927,6 +1928,7 @@ namespace {
 		if (ok) s_muriDiag.Format(_T("HTTP %lu  %s"), (unsigned long)status, (LPCTSTR)url);
 		else if (hU) s_muriDiag.Format(_T("HTTP %lu  %s"), (unsigned long)status, (LPCTSTR)url);
 		else { DWORD e = GetLastError(); s_muriDiag.Format(LS(IDS_GEN_HTTP_GET_FAIL), (unsigned long)e, (LPCTSTR)url); }
+		MuriTraceNote(CString(_T("HTTP GET ")) + (ok ? _T("ok: ") : _T("FAILED: ")) + s_muriDiag);
 		return ok;
 	}
 
@@ -1940,11 +1942,12 @@ namespace {
 		url.Format(_T("http://%s/%s?button=%s+%u"), (LPCTSTR)s_muriIp, CString(cgi), CString(button.c_str()), (unsigned)GetTickCount());
 		HINTERNET hU = InternetOpenUrl(hI, url, NULL, 0,
 			INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_PRAGMA_NOCACHE | INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_UI | INTERNET_FLAG_KEEP_CONNECTION, 0);
-		if (!hU) return false;
+		if (!hU) { CString n; n.Format(_T("HTTP GET FAILED (error %lu): %s"), (unsigned long)GetLastError(), (LPCTSTR)url); MuriTraceNote(n); return false; }
 		std::string body; char buf[513]; DWORD rd = 0;
 		while (InternetReadFile(hU, buf, sizeof(buf) - 1, &rd) && rd) { buf[rd] = 0; body += buf; }
 		InternetCloseHandle(hU);
 		bodyOut = CString(body.c_str());
+		MuriTraceNote(_T("HTTP GET ") + url + _T(" -> ") + bodyOut);
 		return true;
 	}
 
@@ -2085,15 +2088,27 @@ namespace {
 
 	void MuriClose() { CSingleLock lock ( &s_genSerialLock, TRUE ); if (s_muriOpen) { FlushFileBuffers(s_muriPort.hComm); Sleep(40); s_muriPort.ClosePort(); s_muriOpen = false; s_muriOpenPort.Empty(); } }
 
-	// SIX-G traffic is recorded in the device transcript: the field-test build's account of
-	// what was sent and answered on a protocol not yet confirmed on hardware.
+	// Traffic recorded in the device transcript (Tools/DeviceTranscript.h, whose [Debug]
+	// DeviceTranscript switch governs all of it). The SIX-G, unverified on hardware, is always
+	// recorded. The SEVEN-G only on request - [Debug] DeviceTranscriptSevenG=1, off by default,
+	// read once - since it is a verified device that sends a frame per patch (R7: the rig
+	// session of 2026-11-17 could not be diagnosed without it). Both transports are recorded:
+	// serial frames, raw-TCP sends and transfers with the time the connection stayed open,
+	// the HTTP GETs of the network transport, and each Dolby Vision SET's result.
+	bool MuriTraceOn()
+	{
+		if (s_muriModel == 1) return true;
+		static const bool sevenG = GetConfig()->GetProfileInt("Debug", "DeviceTranscriptSevenG", 0) != 0;
+		return sevenG;
+	}
+	const char* MuriTraceName() { return (s_muriModel == 1) ? "SIX-G" : "SEVEN-G"; }
 	void MuriTrace(const char* dir, const std::string& bytes)
 	{
-		if (s_muriModel == 1) DeviceTranscriptBytes("SIX-G", dir, bytes);
+		if (MuriTraceOn()) DeviceTranscriptBytes(MuriTraceName(), dir, bytes);
 	}
 	void MuriTraceNote(const CString& text)
 	{
-		if (s_muriModel == 1) DeviceTranscriptNote("SIX-G", (LPCSTR)text);
+		if (MuriTraceOn()) DeviceTranscriptNote(MuriTraceName(), (LPCSTR)text);
 	}
 
 	// ---- binary UART protocol (official SEVEN-G UART API) --------------------
@@ -2178,6 +2193,8 @@ namespace {
 	{
 		if (bytes.empty()) return false;
 		if (s_muriIp.IsEmpty()) { s_muriDiag = LS(IDS_GEN_NO_IP_SET); return false; }
+		MuriTrace("TX", bytes);
+		const DWORD traceT0 = GetTickCount();
 		static bool wsaInit = false;
 		if (!wsaInit) { WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w) != 0) { s_muriDiag = LS(IDS_GEN_WSASTARTUP_FAIL); return false; } wsaInit = true; }
 		SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -2225,6 +2242,7 @@ namespace {
 		if (ok) s_muriDiag.Format(LS(IDS_GEN_TCP_SENT), (int)bytes.size(), (LPCTSTR)s_muriIp, s_muriTcpPort);
 		else    s_muriDiag.Format(LS(IDS_GEN_TCP_SEND_FAIL), (LPCTSTR)s_muriIp, s_muriTcpPort);
 		closesocket(s);
+		{ CString n; n.Format(_T("tcp send %s, connection %lu ms"), ok ? _T("ok") : _T("FAILED"), (unsigned long)(GetTickCount() - traceT0)); MuriTraceNote(n); }
 		return ok;
 	}
 
@@ -2244,6 +2262,8 @@ namespace {
 		if (sentOut) *sentOut = false;
 		if (sendBytes.empty()) return false;
 		if (s_muriIp.IsEmpty()) { s_muriDiag = LS(IDS_GEN_NO_IP_SET); return false; }
+		MuriTrace("TX", sendBytes);
+		const DWORD traceT0 = GetTickCount();
 		static bool wsaInit = false;
 		if (!wsaInit) { WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w) != 0) { s_muriDiag = LS(IDS_GEN_WSASTARTUP_FAIL); return false; } wsaInit = true; }
 		SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -2309,6 +2329,9 @@ namespace {
 			}
 		}
 		closesocket(s);
+		MuriTrace("RX", replyOut);
+		{ CString n; n.Format(_T("tcp transfer: %s, %d reply bytes, connection %lu ms"), ok ? _T("reply") : _T("no reply"),
+			(int)replyOut.size(), (unsigned long)(GetTickCount() - traceT0)); MuriTraceNote(n); }
 		return ok;
 	}
 
@@ -3011,6 +3034,12 @@ namespace {
 		for (int sendNo = 1; ; ++sendNo)
 		{
 			const int st = MuriDvSend(keyword, data, n);
+			{
+				CString note;
+				note.Format(_T("Dolby Vision: SET 0x%04X send %d: %s (%d)"), keyword, sendNo,
+					st == 0 ? _T("acknowledged") : st > 0 ? _T("REFUSED") : st == DVSEND_NO_ACK ? _T("no acknowledgment") : _T("NOT SENT"), st);
+				MuriTraceNote(note);
+			}
 			if (st != DVSEND_NO_ACK)
 			{
 				if (sendNo > 1)
