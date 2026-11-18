@@ -3217,6 +3217,14 @@ namespace {
 			}
 			s_muriDvDevs[i].proven = true;
 		}
+		// One normal-mode black first, every engage (R18). An acknowledged 0x007C does not take
+		// the screen back from a built-in pattern - the generator went on showing pattern 28
+		// under DV patches that were all acknowledged - while a 0x008C patch does (rig
+		// 2026-11-17 14:47-15:05). Sent before the VSIF is armed, so it is an ordinary SDR
+		// black; the DV black below then replaces it. Not a condition of the engage: a black
+		// that did not go out is noted and the SETs below still decide.
+		if (!MuriNormalBlack())
+			MuriTraceNote(_T("Dolby Vision: the normal black before the engage did not go out"));
 		if ((st = MuriDvSet(0x007F, &user, 1)) != 0) kw = 0x007F;
 		else if ((st = MuriDvSet(0x0080, vsif, VSIF_BYTES)) != 0) kw = 0x0080;
 		else if ((st = MuriDvSet(0x007D, pkt, PACKET_BYTES)) != 0) kw = 0x007D;
