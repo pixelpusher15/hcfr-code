@@ -8208,6 +8208,50 @@ static void RunT55()
         if (HexToBytes(longer.c_str(), back, 160))
             Fail("T55 (n) a hex string longer than the record accepted");
     }
+
+    // (o) SEVEN-G frames are byte-identical to the pre-SIX-G builder. Reference: the
+    // MuriBuildFrame of GDIGenerator.cpp at 12f5a0ff (before the SIX-G and DV commits),
+    // transcribed. Every keyword the SEVEN-G paths send (category settings 0x61-0x70, the
+    // 0x008C triplet, the pattern id, the reads, EDID, the DV commands) at every data length
+    // up to the one-byte LEN's limit (250), with fixed-seed data.
+    {
+        struct Old
+        {
+            static std::vector<unsigned char> Frame(int keyword, const std::vector<unsigned char>& data)
+            {
+                std::vector<unsigned char> f;
+                f.push_back(0xAA); f.push_back(0x00); f.push_back(0x00);
+                f.push_back((unsigned char)(5 + data.size()));
+                f.push_back(0x00); f.push_back(0x00); f.push_back(0x00);
+                f.push_back((unsigned char)(keyword & 0xFF));
+                f.push_back((unsigned char)((keyword >> 8) & 0xFF));
+                f.insert(f.end(), data.begin(), data.end());
+                int sum = 0; for (size_t i = 0; i < f.size(); ++i) sum += f[i];
+                f.push_back((unsigned char)((0x100 - (sum & 0xFF)) & 0xFF));
+                return f;
+            }
+        };
+        static const int kws[] = { 0x0061, 0x0062, 0x0063, 0x0064, 0x006F, 0x0070, 0x008C, 0x78FB,
+            0x8061, 0x8062, 0x8063, 0x8064, 0x8065, 0x8066, 0x806F, 0x8070, 0xB838,
+            0x007C, 0x007D, 0x007F, 0x0080, 0x807D, 0x807F, 0x8080 };
+        unsigned int seed = 12345u;
+        int bad = 0, checked = 0;
+        for (size_t k = 0; k < sizeof(kws) / sizeof(kws[0]); k++)
+            for (int n = 0; n <= 250; n++)
+            {
+                std::vector<unsigned char> d(n);
+                for (int i = 0; i < n; i++) { seed = seed * 1103515245u + 12345u; d[i] = (unsigned char)(seed >> 16); }
+                const std::vector<unsigned char> want = Old::Frame(kws[k], d);
+                unsigned char got[260];
+                const int len = MurideoFrame(kws[k], n ? &d[0] : NULL, n, got, (int)sizeof(got));
+                checked++;
+                if (len != (int)want.size() || memcmp(got, &want[0], want.size()) != 0)
+                    if (bad++ < 5)
+                        Fail("T55 (o) keyword 0x%04X, %d data bytes: frame differs from the pre-SIX-G builder", kws[k], n);
+            }
+        if (checked != 24 * 251)
+            Fail("T55 (o) %d frames checked, want %d", checked, 24 * 251);
+    }
 }
 
 int main(int argc, char* argv[])

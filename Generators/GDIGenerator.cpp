@@ -602,10 +602,11 @@ namespace
 namespace { bool DvdoOpen(const CString& comPort, int outputFormat, CString* fwOut, bool sendSetup); void DvdoClose(); }
 namespace { bool MuriConnect(bool useNet, const CString& ip, const CString& com, bool establish = false); void MuriDisconnect(); void MuriSetTcpPort(int port); void MuriClose(); }
 namespace { bool MuriDvEngage(int runMode, CString& msgOut); bool MuriDvLeaveForNormal(CString& msgOut, CString* noteOut = NULL); bool MuriDvIsEngaged(); }
-void CGDIGenerator_MuriDvOnRelease();
+bool CGDIGenerator_MuriDvOnRelease();
 void CGDIGenerator_MuriSetModel(int model);		// 0 = Seven-G, 1 = SIX-G - defined with the Murideo tables below
 CString CGDIGenerator_MuriKey(LPCSTR muriKey);
 const char* CGDIGenerator_MuriModelName();
+const char* CGDIGenerator_MuriModelNameOf(int model);
 static int MuriSessionColorSpace();
 
 BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
@@ -3458,7 +3459,9 @@ void CGDIGenerator_MuriSetModel(int model)
 	model = (model == 1) ? 1 : 0;
 	if (model != s_muriModel) { MuriDisconnect(); s_muriModel = model; }
 }
-const char* CGDIGenerator_MuriModelName() { return (s_muriModel == 1) ? "Murideo SIX-G" : "Murideo SEVEN-G"; }
+// The product name the user sees, for a model (0 = SEVEN-G, 1 = SIX-G) or the selected one.
+const char* CGDIGenerator_MuriModelNameOf(int model) { return (model == 1) ? "Murideo SIX-G" : "Murideo SEVEN-G"; }
+const char* CGDIGenerator_MuriModelName() { return CGDIGenerator_MuriModelNameOf(s_muriModel); }
 // The config key for the selected model: the SEVEN-G's Muri* keys, or the same names with
 // a SixG prefix, so the two devices never share a port or a setting.
 CString CGDIGenerator_MuriKey(LPCSTR muriKey)
@@ -3589,26 +3592,29 @@ bool CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& co
 // the configured output's; either way the black and any restore go only to the device the
 // record was read from. A device that refuses the black is disengaged (restore, normal
 // black). Silent by ruling (no box at the end of a run); a failure is noted in the device
-// transcript.
-void CGDIGenerator_MuriDvOnRelease()
+// transcript. True when a device was engaged: the black (DV, or the normal one after a
+// refused DV black and its restore) is then this path's, and Release sends no normal-mode
+// run-end black on top of it, which would drop the sink out of Dolby Vision.
+bool CGDIGenerator_MuriDvOnRelease()
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
 	int i = MuriDvFind(MuriDvKeyNow());
 	if (i < 0 || !s_muriDvDevs[i].engaged)
 		i = MuriDvFind(MuriDvSelectedKey());
 	if (i < 0 || !s_muriDvDevs[i].engaged || s_muriDvDevs[i].model != s_muriModel)
-		return;
+		return false;
 	const MuriDvDevice d = s_muriDvDevs[i];
 	if (MuriDvKeyNow() != d.key)
 		MuriConnect(d.useNet, d.ip, d.com, true);
 	if (MuriDvKeyNow() != d.key)
-		return;
+		return true;		// engaged but not reachable: a normal black could not get there either
 	if (MuriDvBlack() > 0)
 	{
 		int kw = 0;
 		if (!MuriDvRestore(i, &kw))
 			MuriTraceNote(MuriDvRestoreFailText(kw));
 	}
+	return true;
 }
 
 // The two commit paths (below): restore every device record with state that the filter
@@ -3642,7 +3648,7 @@ static bool MuriDvCommitRestore(bool (*keep)(const MuriDvDevice&, const CString&
 	for (size_t k = 0; k < askKeys.size(); ++k)
 	{
 		CString q, addr = askKeys[k].Mid(askKeys[k].Find(_T('@')) + 1);
-		q.Format(LS(IDS_GEN_MURI_DV_FORGET), askModels[k] == 1 ? _T("Murideo SIX-G") : _T("Murideo Seven-G"), (LPCTSTR)addr);
+		q.Format(LS(IDS_GEN_MURI_DV_FORGET), CGDIGenerator_MuriModelNameOf(askModels[k]), (LPCTSTR)addr);
 		if (AfxMessageBox(q, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) continue;
 		CSingleLock lock ( &s_genSerialLock, TRUE );
 		const int i = MuriDvFind(askKeys[k]);
@@ -3725,7 +3731,16 @@ bool CGDIGenerator_MuriPatternsOff(bool useNet, const CString& ip, const CString
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
 	if (!MuriConnect(useNet, ip, comPort)) { msgOut = s_muriDiag; return false; }
-	bool ok = MuriSendBlackKnown(-1, -1);
+	// While Dolby Vision is engaged no built-in pattern can be up (showing one leaves DV first),
+	// and a 0x008C black would drop the sink out of DV under a held record: the DV black instead.
+	bool ok;
+	if (MuriDvIsEngaged())
+	{
+		const int st = MuriDvBlack();
+		ok = (st == 0 || st == DVSEND_NO_ACK);
+	}
+	else
+		ok = MuriSendBlackKnown(-1, -1);
 	msgOut = s_muriDiag;
 	return ok;
 }
@@ -3876,10 +3891,11 @@ static bool MuriReadDevState(MuriDevState& st)
 		if (st.gamut < 0 && !gamutText.IsEmpty())
 			st.gamut = (gamutText.CompareNoCase(_T("Enable")) == 0) ? 1 : 0;
 	}
-	// A value outside the device's own enum is not a reading of it.
+	// A value outside the device's own enum is not a reading of it. The SIX-G's 0x6F is 0-8
+	// (off, DRM slot 1-8) and its depth 0-3 (8/10/12/16 bit, Table-8).
 	if (st.cs    > 4)  st.cs    = -1;
-	if (st.depth > 2)  st.depth = -1;
-	if (st.hdr   > 10) st.hdr   = -1;
+	if (st.depth > ((s_muriModel == 1) ? 3 : 2))  st.depth = -1;
+	if (st.hdr   > ((s_muriModel == 1) ? 8 : 10)) st.hdr   = -1;
 	if (st.gamut > 1)  st.gamut = -1;
 	return st.timing >= 0 || st.cs >= 0 || st.gamut >= 0 || st.hdr >= 0 || st.depth >= 0;
 }
@@ -3891,6 +3907,7 @@ static bool MuriReadDevState(MuriDevState& st)
 // The depth byte follows the same order, ending at the page's level depth.
 static bool MuriSendBlackKnown(int csId, int depth)
 {
+	if (s_muriModel == 1) return SixGCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100);	// 0x006C has no depth or colour-space byte
 	if (csId < 0 || depth < 0)
 	{
 		MuriDevState st;
@@ -3898,7 +3915,7 @@ static bool MuriSendBlackKnown(int csId, int depth)
 		if (csId < 0)  csId  = st.cs;
 		if (depth < 0) depth = st.depth;
 	}
-	if (csId < 0) csId = GetConfig()->GetProfileInt("GDIGenerator","MuriColorSpaceId",-1);
+	if (csId < 0) csId = GetConfig()->GetProfileInt("GDIGenerator",CGDIGenerator_MuriKey("MuriColorSpaceId"),-1);
 	if (csId < 0 || csId > 4) csId = 0;
 	if (depth < 0 || depth > 2) depth = GetConfig()->GetUse10bitLevels() ? 1 : 0;
 	MuriSetTcpPort(GetConfig()->GetProfileInt("GDIGenerator","MuriTcpPort",23));	// network patches go over raw TCP
@@ -4332,6 +4349,9 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 	if (!sent)
 		return FALSE;		// stop the sequence rather than measure a stale patch
 
+	// A DV tunnel pixel is not the RGB code a CColorWireSetup states (see the DV note above):
+	// no record, so those readings keep realDrive false.
+	if (!dv)
 	{
 		// Wire-setup record (WireSetup.h), only now that the 0x008C frame was sent (a
 		// failed send returned above, leaving DisplayRGBColor's invalidation in place).
@@ -4343,7 +4363,7 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 		wire.wireBits = bits;
 		wire.encodingRange = lim ? WIRE_RANGE_LIMITED : WIRE_RANGE_FULL;
 		wire.generatorId = WIRE_GENERATOR_GDI;
-		wire.outputMode = DISPLAY_MURIDEO;
+		wire.outputMode = (s_muriModel == 1) ? DISPLAY_SIXG : DISPLAY_MURIDEO;	// SIX-G: 8-bit 0x006C codes
 		wire.wireCode[0] = r;
 		wire.wireCode[1] = g;
 		wire.wireCode[2] = b;
@@ -4491,7 +4511,7 @@ BOOL CGDIGenerator::DisplayRGBColor( const ColorRGBDisplay& clr , MeasureType nP
 			&& shown[0] == p_clr[0] && shown[1] == p_clr[1] && shown[2] == p_clr[2] )
 		{
 			int codes[3] = { -1, -1, -1 };
-			if ( ( wire.outputMode == DISPLAY_rPI || wire.outputMode == DISPLAY_MURIDEO )
+			if ( ( wire.outputMode == DISPLAY_rPI || wire.outputMode == DISPLAY_MURIDEO || wire.outputMode == DISPLAY_SIXG )
 				&& ( wire.wireBits == 8 || wire.wireBits == 10 ) )
 			{
 				for ( int c = 0; c < 3; c ++ )
@@ -5032,11 +5052,13 @@ static void DvdoRunEndBlack(const CString& comPort, int colorSpace, int outputRa
 // gets outside Dolby Vision (PGenBlackCode). The colour-space byte rewrites the device's cat-99
 // register (see MuriCmdRgbTriplet), so it carries the session's id, exactly as the sweep's own
 // patches did, and the depth byte the sweep's depth.
+// The SIX-G gets its own 0x006C black (8-bit, no colour-space byte; see SixGCmdRgbTriplet).
 static void MuriRunEndBlack(bool useNet, const CString& ip, const CString& comPort, int tcpPort, int csId, int depth)
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
 	MuriSetTcpPort((tcpPort > 0) ? tcpPort : 23);
 	if (!MuriConnect(useNet, ip, comPort)) return;
+	if (s_muriModel == 1) { SixGCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100); return; }
 	if (csId < 0 || csId > 4) csId = MuriSessionColorSpace();	// never learned this session: as Init does
 	MuriCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100, depth, csId);
 }
@@ -5046,7 +5068,7 @@ BOOL CGDIGenerator::Release(INT nbNext)
 	GetColorApp() -> SetPatternWindow ( NULL );
 	// Dolby Vision engaged: the end of a run, an abort and a disconnect all leave the DV
 	// black up, never a normal-mode black while DV is engaged (unattended-OLED rule).
-	CGDIGenerator_MuriDvOnRelease();
+	const bool dvBlack = CGDIGenerator_MuriDvOnRelease();
 	// Black first, while the transport is still up - see DvdoRunEndBlack. Keyed on the output the
 	// patches were routed to (DisplayRGBColor routes on the page's mode), so a GDI or madVR run
 	// never touches a wired device the user may have left showing a pattern of their own.
@@ -5054,7 +5076,8 @@ BOOL CGDIGenerator::Release(INT nbNext)
 	// "End of sequence" caption and the Ki/manual-DVD remaining-count, and both still end black.
 	if (m_GDIGenePropertiesPage.m_nDisplayMode == DISPLAY_DVDO)
 		DvdoRunEndBlack(m_dvdoComPort, m_dvdoColorSpace, m_dvdoOutputRange);
-	else if (m_GDIGenePropertiesPage.m_nDisplayMode == DISPLAY_MURIDEO)
+	else if ((m_GDIGenePropertiesPage.m_nDisplayMode == DISPLAY_MURIDEO || m_GDIGenePropertiesPage.m_nDisplayMode == DISPLAY_SIXG)
+		&& !dvBlack)
 		MuriRunEndBlack(m_muriUseNetwork != 0, m_muriIp, m_muriComPort, m_muriTcpPort, m_muriColorSpaceId,
 			GetConfig()->GetUse10bitLevels() ? 1 : 0);
 	// Unconditional: Show and Apply deliberately leave the port open, so a session that

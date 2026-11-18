@@ -137,8 +137,8 @@ static CString BkgndGeneratorName ( CGenerator * pGenerator )
 		int nMode = ( (CGDIGenerator *) pGenerator ) -> m_nDisplayMode;
 		if ( nMode == DISPLAY_DVDO )
 			return _T("DVDO AVLab TPG");
-		if ( nMode == DISPLAY_MURIDEO )
-			return _T("Murideo SEVEN-G");
+		if ( nMode == DISPLAY_MURIDEO || nMode == DISPLAY_SIXG )
+			return CString ( CGDIGenerator_MuriModelNameOf ( nMode == DISPLAY_SIXG ? 1 : 0 ) );
 	}
 	return pGenerator -> GetName ();
 }

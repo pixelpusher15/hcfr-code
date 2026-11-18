@@ -139,6 +139,7 @@ extern bool        CGDIGenerator_MuriQueryReadoutSerial(const CString& comPort, 
 extern int         CGDIGenerator_MuriModel();
 extern void        CGDIGenerator_MuriSetModel(int model);
 extern const char* CGDIGenerator_MuriModelName();
+extern const char* CGDIGenerator_MuriModelNameOf(int model);
 extern CString     CGDIGenerator_MuriKey(LPCSTR muriKey);
 #define MURIKEY(key) ((LPCSTR)CGDIGenerator_MuriKey(key))
 extern bool        CGDIGenerator_SixGHdrSlots(const CString& comPort, int eotfOut[8]);
@@ -504,8 +505,8 @@ void CGDIGenePropPage::BuildRuntimeLayout()
 		m_outputCombo.AddString(LS(IDS_GEN_OUT_CAST));
 		m_outputCombo.AddString(LS(IDS_GEN_OUT_PGEN));
 		m_outputCombo.AddString(_T("DVDO AVLab TPG"));
-		m_outputCombo.AddString(_T("Murideo SEVEN-G"));
-		m_outputCombo.AddString(_T("Murideo SIX-G"));
+		m_outputCombo.AddString(CString(CGDIGenerator_MuriModelNameOf(0)));
+		m_outputCombo.AddString(CString(CGDIGenerator_MuriModelNameOf(1)));
 	}
 	m_outputCombo.SetCurSel(ModeToCombo(m_nDisplayMode));
 
@@ -1586,6 +1587,7 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 			if (CGDIGenerator_SixGHdrSlots(com, eotf))
 			{
 				int sel = m_hdrCombo.GetCurSel();
+				const int first = HasUnchangedEntry(m_hdrCombo) ? 2 : 1;	// "(unchanged)", "SDR (HDR off)", slot 1...
 				for (int s = 0; s < 8; ++s)
 				{
 					if (eotf[s] < 0) continue;
@@ -1593,8 +1595,8 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 					label.Format(_T("HDR (DRM %d): %s"), s + 1,
 						eotf[s] == 2 ? _T("HDR10 (PQ)") : eotf[s] == 3 ? _T("HLG") :
 						eotf[s] == 0 ? _T("SDR gamma") : eotf[s] == 1 ? _T("HDR gamma") : _T("other EOTF"));
-					m_hdrCombo.DeleteString(s + 1);
-					m_hdrCombo.InsertString(s + 1, label);
+					m_hdrCombo.DeleteString(first + s);
+					m_hdrCombo.InsertString(first + s, label);
 				}
 				m_hdrCombo.SetCurSel(sel);
 			}
@@ -1668,7 +1670,8 @@ LRESULT CMuriSettingsDlg::OnReadDeviceState(WPARAM, LPARAM)
 	if (hdr >= 0)   { SelValue(m_hdrCombo,   hdr);   m_initHdr   = hdr; }
 	if (depth >= 0)
 	{
-		int d = (depth <= 1) ? depth : -1;	// the combo offers 8 and 10 bit only
+		// The combo offers 8 and 10 bit on the SEVEN-G, 8/10/12/16 on the SIX-G.
+		int d = (depth <= ((CGDIGenerator_MuriModel() == 1) ? 3 : 1)) ? depth : -1;
 		SelValue(m_depthCombo, d); m_initDepth = d;
 	}
 	return 0;

@@ -3258,7 +3258,10 @@ void CMainView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 						dName = "DVDO AVLab TPG";
 						break;
 						case 9:
-						dName = "Murideo SEVEN-G";
+						dName = CGDIGenerator_MuriModelNameOf(0);
+						break;
+						case 10:
+						dName = CGDIGenerator_MuriModelNameOf(1);
 						break;
 				}
 				m_generatorName.SetString(dName);
@@ -8463,7 +8466,10 @@ void CMainView::InitGroups()
 			dName = "DVDO AVLab TPG";
 			break;
 			case 9:
-			dName = "Murideo SEVEN-G";
+			dName = CGDIGenerator_MuriModelNameOf(0);
+			break;
+			case 10:
+			dName = CGDIGenerator_MuriModelNameOf(1);
 			break;
 		}
 		m_generatorName.SetString(dName);
