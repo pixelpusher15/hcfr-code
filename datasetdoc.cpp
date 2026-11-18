@@ -390,7 +390,8 @@ BOOL StartBackgroundMeasures ( CDataSetDoc * pDoc )
 
 					Msg.LoadString ( IDS_ERRINITGENERATOR );
 					Title.LoadString ( IDS_ERROR );
-					GetColorApp()->InMeasureMessageBox(Msg,Title,MB_ICONERROR | MB_OK);
+					if ( ! pDoc->GetGenerator()->m_initShowedError )	// Init already said why
+						GetColorApp()->InMeasureMessageBox(Msg,Title,MB_ICONERROR | MB_OK);
 					return FALSE;
 				}
 
@@ -2509,6 +2510,7 @@ void CDataSetDoc::OnCalibrationManual()
 		if(m_pGenerator->Init(5) != TRUE)
 		{
 			Title.LoadString ( IDS_ERROR );
+			if ( m_pGenerator->m_initShowedError ) return;	// Init already said why
 			strMsg.LoadString ( IDS_ERRINITGENERATOR );
 			GetColorApp()->InMeasureMessageBox(strMsg,Title,MB_ICONERROR | MB_OK);
 			return;
@@ -2877,6 +2879,7 @@ void CDataSetDoc::OnCalibrationSpectralSample()
 		if(m_pGenerator->Init(5) != TRUE)
 		{
 			Title.LoadString ( IDS_ERROR );
+			if ( m_pGenerator->m_initShowedError ) return;	// Init already said why
 			strMsg.LoadString ( IDS_ERRINITGENERATOR );
 			GetColorApp()->InMeasureMessageBox(strMsg,Title,MB_ICONERROR | MB_OK);
 			return;
