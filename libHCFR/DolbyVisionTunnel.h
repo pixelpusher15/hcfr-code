@@ -531,6 +531,23 @@ namespace DolbyVisionTunnel
 		return n;
 	}
 
+	// The whole restore, in this order: the SETs above (RestoreKeywords), then the normal-mode
+	// black (RESTORE_STEP_NORMAL_BLACK), then - when it was recorded and is not 0 - the
+	// generator's cat-0x70 value found before the first engage, LAST. The black must not come
+	// after it: measured 2026-11-19 16:10:36 (bench traces/real-gen5-bt2020/transcript.log), an
+	// Off sent 0x007D, 0x0080, 0x007F, then HEX70NUM1 (the found BT.2020 setting, HTTP 200),
+	// then the black 0x008C; the device's status read 360 ms later showed HEX70NUM0 - the
+	// black's frame had switched the setting off again. So nothing of the restore follows the
+	// cat-0x70 command. Returns the count.
+	enum { RESTORE_STEP_NORMAL_BLACK = -1, RESTORE_MAX_STEPS = RESTORE_MAX_SETS + 2 };
+	inline int RestoreSteps(bool restoreAll, int foundGamut, int step[RESTORE_MAX_STEPS])
+	{
+		int n = RestoreKeywords(restoreAll, step);
+		step[n++] = RESTORE_STEP_NORMAL_BLACK;
+		if (foundGamut > 0) step[n++] = 0x0070;
+		return n;
+	}
+
 	// Bytes <-> upper-case hex, for the found state kept in the INI. out needs 2n + 1 chars.
 	inline void BytesToHex(const unsigned char* b, int n, char* out)
 	{

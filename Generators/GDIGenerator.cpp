@@ -3155,12 +3155,13 @@ namespace {
 
 	// Disengage the device record i, which the transport must address: the metadata, VSIF
 	// and VSIF mode found before the first engage go back in that order (each must take,
-	// MuriDvSet; DolbyVisionTunnel::RestoreKeywords), then
-	// a normal black. The FIRST command the device does not take ends it (no further
+	// MuriDvSet), then a normal black, then the cat-0x70 value found before the first engage
+	// (DolbyVisionTunnel::RestoreSteps - that value last, after the black, which would switch it
+	// off again). The FIRST command the device does not take ends it (no further
 	// timeouts): the state is kept, in memory and in the INI, for a later attempt, and
 	// *failKw names the command. A device that answered (it refused, or read back something
-	// else) still gets the normal black as the black of last resort. Only a complete restore
-	// clears the state. *autoOnly says the restore was the default metadata and VSIF mode Auto
+	// else) to a command before the black still gets the normal black as the black of last
+	// resort. Only a complete restore clears the state. *autoOnly says the restore was the default metadata and VSIF mode Auto
 	// only (no record of the rest); *blackFailed that the state went back but the closing black
 	// did not go out.
 	// A record no Murideo has answered for in THIS session (taken from the INI) names an
@@ -3191,45 +3192,60 @@ namespace {
 			d.proven = true;
 		}
 		int st = 0;
+		bool blackSent = false, blackOk = false;
 		if (d.haveFound)
 		{
-			// Metadata, [VSIF,] VSIF mode - DolbyVisionTunnel::RestoreKeywords; the first one
-			// the device does not take ends it.
-			int kws[DolbyVisionTunnel::RESTORE_MAX_SETS];
-			const int n = DolbyVisionTunnel::RestoreKeywords(d.restoreAll, kws);
+			// Metadata, [VSIF,] VSIF mode, the normal black, then the cat-0x70 value found
+			// before the first engage (MuriDvEnsureGamutOff) when it was recorded and was not 0
+			// - with Dolby Vision off it is the device's own setting again - LAST:
+			// DolbyVisionTunnel::RestoreSteps. The first SET the device does not take ends it;
+			// a black that did not go out does not (it is reported, as before). The cat-0x70
+			// SET not taken keeps the record, like a DV SET that was not taken: the user sees
+			// IDS_GEN_MURI_DV_RESTORE_FAILED naming 0x0070, and the next Off, output change or
+			// exit sends the whole restore again.
+			int steps[DolbyVisionTunnel::RESTORE_MAX_STEPS];
+			const int n = DolbyVisionTunnel::RestoreSteps(d.restoreAll, d.foundGamut, steps);
 			for (int s = 0; s < n && st == 0; ++s)
 			{
-				const BYTE* data = (kws[s] == 0x007D) ? d.foundMeta : (kws[s] == 0x0080) ? d.foundVsif : &d.foundMode;
-				const int len = (kws[s] == 0x007D) ? DolbyVisionTunnel::PACKET_BYTES : (kws[s] == 0x0080) ? DolbyVisionTunnel::VSIF_BYTES : 1;
-				if ((st = MuriDvSet(kws[s], data, len)) != 0) *failKw = kws[s];
-			}
-			// Then the cat-0x70 value found before the first engage (MuriDvEnsureGamutOff), when
-			// it was recorded and was not 0 - with Dolby Vision off it is the device's own setting
-			// again. Not taken: the record is kept, like a SET that was not taken.
-			if (st == 0 && d.foundGamut > 0 && !MuriCmdSingle(0x70, d.foundGamut))
-			{
-				st = DVSET_UNREACHABLE;
-				*failKw = 0x0070;
+				const int kw = steps[s];
+				if (kw == DolbyVisionTunnel::RESTORE_STEP_NORMAL_BLACK)
+				{
+					blackSent = true;
+					blackOk = MuriNormalBlack();
+				}
+				else if (kw == 0x0070)
+				{
+					if (!MuriCmdSingle(0x70, d.foundGamut)) { st = DVSET_UNREACHABLE; *failKw = 0x0070; }
+				}
+				else
+				{
+					const BYTE* data = (kw == 0x007D) ? d.foundMeta : (kw == 0x0080) ? d.foundVsif : &d.foundMode;
+					const int len = (kw == 0x007D) ? DolbyVisionTunnel::PACKET_BYTES : (kw == 0x0080) ? DolbyVisionTunnel::VSIF_BYTES : 1;
+					if ((st = MuriDvSet(kw, data, len)) != 0) *failKw = kw;
+				}
 			}
 		}
 		if (st != 0)
 		{
-			// The black of last resort, whenever the command reached the device (it refused,
-			// answered something else, answered wrongly or not at all after taking the frame);
-			// only a frame that could not be sent at all skips it. Costs at least one linger;
-			// on TCP after an unreachable result the black's own connect can take the connect
-			// timeout. Decided from st, before and independently of clearing `proven`.
-			if (st != DVSEND_NOT_SENT)
+			// The black of last resort, when the restore stopped before its own black and the
+			// command reached the device (it refused, answered something else, answered wrongly
+			// or not at all after taking the frame); only a frame that could not be sent at all
+			// skips it. Costs at least one linger; on TCP after an unreachable result the black's
+			// own connect can take the connect timeout. Decided from st, before and independently
+			// of clearing `proven`. A stop after the black (the cat-0x70 SET) sends no second
+			// black: the first is up, and another would switch off a 0x70 that did land.
+			if (st != DVSEND_NOT_SENT && !blackSent)
 				MuriNormalBlack();
 			if (st == DVSEND_NOT_SENT || st == DVSET_UNREACHABLE)
 				d.proven = false;
 			return false;
 		}
+		if (!blackSent) blackOk = MuriNormalBlack();	// engaged with no record: the black alone
 		d.engaged = false;
 		d.haveFound = false;
 		d.foundGamut = DolbyVisionTunnel::FOUND_GAMUT_NOT_RECORDED;
 		MuriDvForget(d);
-		if (!MuriNormalBlack() && blackFailed) *blackFailed = true;	// restored; only the black is missing
+		if (!blackOk && blackFailed) *blackFailed = true;	// restored; only the black is missing
 		return true;
 	}
 

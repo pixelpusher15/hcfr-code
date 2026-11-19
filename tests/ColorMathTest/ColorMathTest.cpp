@@ -8509,6 +8509,34 @@ static void RunT55()
         if (x2.size() != 128 || memcmp(lp, &x2[0], 128) != 0)
             Fail("T55 (s) the full-range Verify packet differs from the rig's X2 packet");
     }
+
+    // (t) the order of a whole restore (RestoreSteps): the DV SETs, the normal black, then the
+    // found cat-0x70 value LAST - never before the black (rig 2026-11-19 16:10:36, bench
+    // traces/real-gen5-bt2020/transcript.log: HEX70NUM1 then the black read back HEX70NUM0).
+    // A value of 0 or not recorded sends no cat-0x70 command. Exact sequences.
+    {
+        struct Rs { bool all; int gamut; int n; int want[RESTORE_MAX_STEPS]; };
+        const int B = RESTORE_STEP_NORMAL_BLACK;
+        const Rs rs[] = {
+            { true,  1,                        5, { 0x007D, 0x0080, 0x007F, B, 0x0070 } },
+            { false, 1,                        4, { 0x007D, 0x007F, B, 0x0070 } },
+            { true,  0,                        4, { 0x007D, 0x0080, 0x007F, B } },
+            { true,  FOUND_GAMUT_NOT_RECORDED, 4, { 0x007D, 0x0080, 0x007F, B } },
+            { false, 0,                        3, { 0x007D, 0x007F, B } },
+        };
+        for (int k = 0; k < (int)(sizeof(rs) / sizeof(rs[0])); k++)
+        {
+            int got[RESTORE_MAX_STEPS];
+            const int n = RestoreSteps(rs[k].all, rs[k].gamut, got);
+            bool same = (n == rs[k].n);
+            for (int s = 0; same && s < n; s++) if (got[s] != rs[k].want[s]) same = false;
+            if (!same)
+                Fail("T55 (t) restore %d (record %s, cat-0x70 %d): %d steps, last %d, want %d steps ending %d",
+                     k, rs[k].all ? "full" : "R8", rs[k].gamut, n, n > 0 ? got[n - 1] : 0, rs[k].n, rs[k].want[rs[k].n - 1]);
+        }
+        if (RESTORE_STEP_NORMAL_BLACK >= 0 || RESTORE_MAX_STEPS != 5)
+            Fail("T55 (t) black step %d / max steps %d: want a negative marker / 5", (int)RESTORE_STEP_NORMAL_BLACK, (int)RESTORE_MAX_STEPS);
+    }
 }
 
 int main(int argc, char* argv[])
