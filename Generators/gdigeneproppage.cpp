@@ -2204,6 +2204,16 @@ void CGDIGenePropPage::OnOK()
 	// clamping super-white (it no-ops unless CC mode is USER and the set is Extended).
 	if ((m_b16_235 ? TRUE : FALSE) != oldRange)
 		GuardCCModeOutputRange(GetConfig()->m_CCMode);
+	// Murideo output with Dolby Vision engaged or set to engage (the stored setting of the model
+	// this page addresses - an engage stores it, a failed Off keeps it): the switch to 0 - 255 is
+	// accepted, but the user is told now, once, that a Dolby Vision measurement will refuse it -
+	// the same rule and text as that refusal (CGDIGenerator_MuriDvNeedsLimited), which stays as it is.
+	if ((m_nDisplayMode == DISPLAY_MURIDEO || m_nDisplayMode == DISPLAY_SIXG) && oldRange && !m_b16_235)
+	{
+		CString warn;
+		if (CGDIGenerator_MuriDvNeedsLimited(GetConfig()->GetProfileInt("GDIGenerator", MURIKEY("MuriDolbyVision"), 0), FALSE, warn))
+			MessageBox(warn, CString(CGDIGenerator_MuriModelName()), MB_ICONWARNING);
+	}
 	if (m_nDisplayMode == DISPLAY_ccast && m_castHasDevice)
 	{
 		// Save the selected entry's own address (item data), never a lookup by the
