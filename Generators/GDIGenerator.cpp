@@ -1987,6 +1987,15 @@ namespace {
 		return true;
 	}
 
+	// The readout's color-format line carries the signal range too, "RGB Full" / "YCbCr 4:2:2
+	// Limited" (Kyle, 2026-11-19): with the Dolby Vision line the Murideo readout had ten lines in
+	// a pane sized for eight. "?" alone when neither is known. Network and serial readouts alike.
+	CString MuriFormatRangeValue(const CString& fmt, const CString& rng)
+	{
+		if (fmt == _T("?") && rng == _T("?")) return CString(_T("?"));
+		return fmt + _T(" ") + rng;
+	}
+
 	// Multi-line labeled readout (tab-separated label\tvalue) like the PGenerator panel.
 	bool MuriStatusReadout(CString& out)
 	{
@@ -2045,8 +2054,7 @@ namespace {
 		MURI_LINE(LS(IDS_GEN_RESOLUTION),   res);
 		MURI_LINE(LS(IDS_GEN_BIT_DEPTH),    depth);
 		out += (LS(IDS_GEN_COLOR_SPACE) + _T("\t"))  + colorSpace + _T("\r\n");
-		out += (LS(IDS_GEN_COLOR_FORMAT) + _T("\t")) + fmt + _T("\r\n");
-		out += (LS(IDS_GEN_SIGNAL_RANGE) + _T("\t")) + rng + _T("\r\n");
+		out += (LS(IDS_GEN_COLOR_FORMAT) + _T("\t")) + MuriFormatRangeValue(fmt, rng) + _T("\r\n");
 		MURI_LINE(LS(IDS_GEN_LBL_OUTPUT),       output);
 		out += CString(_T("HDCP\t")) + (hdcp.IsEmpty()?CString(_T("?")):hdcp);
 		#undef MURI_LINE
@@ -3955,8 +3963,9 @@ static CString MuriDvReadoutLine()
 
 // The Dolby Vision line goes directly under the resolution line, so it is on screen without
 // scrolling (rig 2026-11-19: as the last line it was the one that scrolled). The panel shows
-// these nine lines under its own address line, ten in all, in a pane sized for eight
-// (gdigeneproppage.cpp, Relayout): Output and HDCP are now the ones below the fold.
+// these eight lines under its own address line, nine in all, in a pane sized for eight
+// (gdigeneproppage.cpp, Relayout): HDCP, the last, is the one below the fold. (Color format and
+// signal range share one line, MuriFormatRangeValue; before that it was ten lines.)
 // A readout without a resolution line gets the line at the end, as before.
 static void MuriAddDvReadoutLine(CString& readout)
 {
@@ -4224,8 +4233,7 @@ static bool MuriSerialStatusReadout(CString& out)
 	out += (LS(IDS_GEN_RESOLUTION) + _T("\t"))    + res   + _T("\r\n");
 	out += (LS(IDS_GEN_BIT_DEPTH) + _T("\t"))     + dep   + _T("\r\n");
 	out += (LS(IDS_GEN_COLOR_SPACE) + _T("\t"))   + gamut + _T("\r\n");
-	out += (LS(IDS_GEN_COLOR_FORMAT) + _T("\t"))  + fmt   + _T("\r\n");
-	out += (LS(IDS_GEN_SIGNAL_RANGE) + _T("\t"))  + rng   + _T("\r\n");
+	out += (LS(IDS_GEN_COLOR_FORMAT) + _T("\t"))  + MuriFormatRangeValue(fmt, rng) + _T("\r\n");
 	out += (LS(IDS_GEN_LBL_OUTPUT) + _T("\t"))        + outp  + _T("\r\n");
 	out += CString(_T("HDCP\t"))          + hdcpS;
 	return true;
