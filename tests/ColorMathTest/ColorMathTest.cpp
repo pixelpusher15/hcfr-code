@@ -8292,6 +8292,31 @@ static void RunT55()
             if (mode != 0 || want.size() != 128 || memcmp(meta, &want[0], 128) != 0)
                 Fail("T55 (p) DV-on found state not put back as VSIF mode Auto + the device's default packet (mode %d)", mode);
         }
+        // The SETs of an Off (real-gen3-r8, 2026-11-19 10:53:43: a device found holding HCFR's
+        // armed state got only 0x007F 00). Found armed (restoreAll false): the default packet
+        // 0x007D, then 0x007F - no 0x0080, the VSIF stays. A full record: 0x007D, 0x0080, 0x007F.
+        int kw[RESTORE_MAX_SETS];
+        int n = RestoreKeywords(false, kw);
+        if (n != 2 || kw[0] != 0x007D || kw[1] != 0x007F)
+            Fail("T55 (p) Off after a found armed state: %d SETs (%04X %04X), want 0x007D then 0x007F",
+                 n, n > 0 ? kw[0] : 0, n > 1 ? kw[1] : 0);
+        n = RestoreKeywords(true, kw);
+        if (n != 3 || kw[0] != 0x007D || kw[1] != 0x0080 || kw[2] != 0x007F)
+            Fail("T55 (p) Off with a full record: %d SETs, want 0x007D, 0x0080, 0x007F", n);
+        // What a found armed state holds for the 0x007D: HCFR's packet becomes the default one,
+        // and the VSIF mode Auto.
+        {
+            unsigned char v[VSIF_BYTES], armedMeta[PACKET_BYTES];
+            BuildDolbyVsif(v);
+            BuildMetadataPacket(RUN_MODE_ABSOLUTE, armedMeta);
+            unsigned char m = 1;
+            if (!IsHcfrArmedState(m, v, armedMeta))
+                Fail("T55 (p) HCFR's armed Verify state not recognized");
+            DolbyVisionOffFoundState(&m, armedMeta);
+            std::vector<unsigned char> want = Hex(kDefaultHex);
+            if (m != 0 || want.size() != 128 || memcmp(armedMeta, &want[0], 128) != 0)
+                Fail("T55 (p) found armed state not put back as VSIF mode Auto + the default packet");
+        }
     }
 
     // (q) the black a settings Apply / "Patterns off" sends is the black of HCFR's patch range

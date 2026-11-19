@@ -2819,7 +2819,7 @@ namespace {
 		int		runMode;		// DolbyVisionTunnel::RunMode of that packet
 		bool	haveFound;		// found*: what to put back
 		bool	proven;			// a Murideo answered at this address in THIS session (else: prove it first)
-		bool	restoreAll;		// false: only the VSIF mode (no record of the rest - see MuriDvEngage)
+		bool	restoreAll;		// false: the default metadata and VSIF mode Auto, no VSIF (no record of the rest - see MuriDvEngage)
 		BYTE	foundMode;
 		BYTE	foundVsif[DolbyVisionTunnel::VSIF_BYTES];
 		BYTE	foundMeta[DolbyVisionTunnel::PACKET_BYTES];
@@ -3100,13 +3100,15 @@ namespace {
 	}
 
 	// Disengage the device record i, which the transport must address: the metadata, VSIF
-	// and VSIF mode found before the first engage go back (each must take, MuriDvSet), then
+	// and VSIF mode found before the first engage go back in that order (each must take,
+	// MuriDvSet; DolbyVisionTunnel::RestoreKeywords), then
 	// a normal black. The FIRST command the device does not take ends it (no further
 	// timeouts): the state is kept, in memory and in the INI, for a later attempt, and
 	// *failKw names the command. A device that answered (it refused, or read back something
 	// else) still gets the normal black as the black of last resort. Only a complete restore
-	// clears the state. *autoOnly says the restore was VSIF mode Auto only (no record of the
-	// rest); *blackFailed that the state went back but the closing black did not go out.
+	// clears the state. *autoOnly says the restore was the default metadata and VSIF mode Auto
+	// only (no record of the rest); *blackFailed that the state went back but the closing black
+	// did not go out.
 	// A record no Murideo has answered for in THIS session (taken from the INI) names an
 	// address nobody has proven - an open port is not a device: before the first SET the
 	// device must identify itself (serial: MuriSerialIdentify, as Detect and Apply do) and
@@ -3137,12 +3139,16 @@ namespace {
 		int st = 0;
 		if (d.haveFound)
 		{
-			if (d.restoreAll)
+			// Metadata, [VSIF,] VSIF mode - DolbyVisionTunnel::RestoreKeywords; the first one
+			// the device does not take ends it.
+			int kws[DolbyVisionTunnel::RESTORE_MAX_SETS];
+			const int n = DolbyVisionTunnel::RestoreKeywords(d.restoreAll, kws);
+			for (int s = 0; s < n && st == 0; ++s)
 			{
-				if ((st = MuriDvSet(0x007D, d.foundMeta, DolbyVisionTunnel::PACKET_BYTES)) != 0) *failKw = 0x007D;
-				else if ((st = MuriDvSet(0x0080, d.foundVsif, DolbyVisionTunnel::VSIF_BYTES)) != 0) *failKw = 0x0080;
+				const BYTE* data = (kws[s] == 0x007D) ? d.foundMeta : (kws[s] == 0x0080) ? d.foundVsif : &d.foundMode;
+				const int len = (kws[s] == 0x007D) ? DolbyVisionTunnel::PACKET_BYTES : (kws[s] == 0x0080) ? DolbyVisionTunnel::VSIF_BYTES : 1;
+				if ((st = MuriDvSet(kws[s], data, len)) != 0) *failKw = kws[s];
 			}
-			if (st == 0 && (st = MuriDvSet(0x007F, &d.foundMode, 1)) != 0) *failKw = 0x007F;
 		}
 		if (st != 0)
 		{
@@ -3224,11 +3230,12 @@ namespace {
 			d.proven = true;			// it answered all three reads
 			if (IsHcfrArmedState(mode[0], &fv[0], &fm[0]))
 			{
-				// Left engaged by an earlier session with no record of what it had: only the
-				// VSIF mode goes back, to Auto - the device's own state after a reboot (UART
-				// document Table-38: "It always sets to auto mode after reboot") - and the
-				// VSIF and metadata are left as they are. Nothing is kept in the INI.
-				d.foundMode = 0;
+				// Left engaged by an earlier session with no record of what it had: the R8 rule
+				// (DolbyVisionOffFoundState) - the default metadata block goes back, then the VSIF
+				// mode, to Auto - the device's own state after a reboot (UART document Table-38:
+				// "It always sets to auto mode after reboot") - and the VSIF is left as it is
+				// (RestoreKeywords). Nothing is kept in the INI.
+				DolbyVisionOffFoundState(&d.foundMode, d.foundMeta);
 				d.restoreAll = false;
 				d.haveFound = true;
 			}
@@ -3662,7 +3669,8 @@ bool CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString
 // The settings dialog's Dolby Vision choice (DolbyVisionTunnel's setting index), for the
 // device the dialog addresses: engage in that run mode and read back; or Off - put back
 // what was found before the first engage (this session's record, else the one kept in the
-// INI, else - for a device left armed with no record - VSIF mode Auto), then a normal black.
+// INI, else - for a device left armed with no record - the default metadata and VSIF mode
+// Auto), then a normal black.
 // Off with nothing of HCFR's on the device sends nothing. False with msgOut set on a
 // failure (including an Off whose reads got no reply: the device's state is then not
 // known); the caller then keeps the stored setting.
@@ -3676,8 +3684,8 @@ bool CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& co
 	const int i = MuriDvNow();		// takes in the INI's record when memory has none
 	if (!MuriDvHasState(i))
 	{
-		// No record: put the VSIF mode back to Auto only when the device holds HCFR's armed
-		// state (see MuriDvEngage); otherwise there is nothing of HCFR's on it.
+		// No record: put the default metadata and VSIF mode Auto back only when the device holds
+		// HCFR's armed state (see MuriDvEngage); otherwise there is nothing of HCFR's on it.
 		std::vector<BYTE> mode, fv, fm;
 		int kw = 0;
 		if (!MuriDvRead(0x807F, mode, 1)) kw = 0x807F;
@@ -3692,7 +3700,7 @@ bool CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& co
 		if (!DolbyVisionTunnel::IsHcfrArmedState(mode[0], &fv[0], &fm[0]))
 			return true;
 		MuriDvDevice& d = s_muriDvDevs[i];
-		d.foundMode = 0;
+		DolbyVisionTunnel::DolbyVisionOffFoundState(&d.foundMode, d.foundMeta);	// as in MuriDvEngage
 		d.restoreAll = false;
 		d.haveFound = true;
 		d.proven = true;		// it answered all three reads (no fourth read, no forget question later)

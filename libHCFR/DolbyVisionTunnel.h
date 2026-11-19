@@ -424,6 +424,23 @@ namespace DolbyVisionTunnel
 		BuildMetadataPacket(RUN_MODE_DEFAULT, meta);
 	}
 
+	// The SETs that put a found state back at Off, in this order, each one acknowledged like
+	// every other DV SET: the metadata block, then - only when the whole state was recorded -
+	// the VSIF, then the VSIF mode. restoreAll false is a device found holding HCFR's own armed
+	// state with no record of what it had before: the R8 rule, VSIF mode Auto plus the default
+	// metadata block (DolbyVisionOffFoundState), the VSIF left as it is. The default packet goes
+	// back BEFORE the VSIF mode (rig 2026-11-19 10:53:43, real-gen3-r8: such an Off sent only
+	// 0x007F 00 and the black, leaving HCFR's packet on the device). Returns the count.
+	enum { RESTORE_MAX_SETS = 3 };
+	inline int RestoreKeywords(bool restoreAll, int kw[RESTORE_MAX_SETS])
+	{
+		int n = 0;
+		kw[n++] = 0x007D;
+		if (restoreAll) kw[n++] = 0x0080;
+		kw[n++] = 0x007F;
+		return n;
+	}
+
 	// Bytes <-> upper-case hex, for the found state kept in the INI. out needs 2n + 1 chars.
 	inline void BytesToHex(const unsigned char* b, int n, char* out)
 	{
