@@ -4560,6 +4560,7 @@ BEGIN
     IDS_DEVICE_UNVERIFIED           " (non vérifié)"
     IDS_GEN_MURI_DV_RANGE_NOTE      "Dolby Vision : laissez la plage du signal sur Full, le générateur ne remet alors jamais les mires à l'échelle. La plage des mires de HCFR (16 - 235 ou 0 - 255) doit être celle dans laquelle votre écran lit le Dolby Vision - 16 - 235 sauf indication contraire."
     IDS_GEN_MURI_DV_GAMUT_FAIL      "Le Dolby Vision exige le réglage Espace colorimétrique du %s sur BT.709 - avec BT.2020, toutes les couleurs sont mal mesurées - et l'appareil n'a pas accepté ce réglage. Dolby Vision n'est pas activé."
+    IDS_GEN_MURI_DV_HDR_FAIL        "Le Dolby Vision exige le réglage Plage dynamique du %s sur SDR - avec un mode HDR actif, une infoframe HDR10 ou HLG part avec le signal Dolby Vision - et l'appareil n'a pas accepté ce réglage. Dolby Vision n'est pas activé."
     IDS_GEN_MURI_DV_FULL_RANGE      "Dolby Vision avec la plage 0 - 255 : HCFR envoie des niveaux en plage complète et l'indique dans les métadonnées Dolby Vision. Les écrans qui suivent les métadonnées mesurent de la même façon dans les deux cas ; certains utilisent plutôt leur propre plage - les modèles LG jusqu'à 2025 lisent les niveaux vidéo (16 - 235) en Calibrate, les modèles LG webOS à partir de 2026 la plage complète. Utilisez la plage que lit votre écran."
     IDS_GEN_CONFIGURED              "(configuré)"
     IDS_GEN_DVDO_CONNECTED          "Connecté au DVDO AVLab TPG sur %s (%s) - mires via triplet complet AA."

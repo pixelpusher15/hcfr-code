@@ -532,18 +532,24 @@ namespace DolbyVisionTunnel
 	}
 
 	// The whole restore, in this order: the SETs above (RestoreKeywords), then the normal-mode
-	// black (RESTORE_STEP_NORMAL_BLACK), then - when it was recorded and is not 0 - the
-	// generator's cat-0x70 value found before the first engage, LAST. The black must not come
-	// after it: measured 2026-11-19 16:10:36 (bench traces/real-gen5-bt2020/transcript.log), an
-	// Off sent 0x007D, 0x0080, 0x007F, then HEX70NUM1 (the found BT.2020 setting, HTTP 200),
-	// then the black 0x008C; the device's status read 360 ms later showed HEX70NUM0 - the
-	// black's frame had switched the setting off again. So nothing of the restore follows the
-	// cat-0x70 command. Returns the count.
-	enum { RESTORE_STEP_NORMAL_BLACK = -1, RESTORE_MAX_STEPS = RESTORE_MAX_SETS + 2 };
-	inline int RestoreSteps(bool restoreAll, int foundGamut, int step[RESTORE_MAX_STEPS])
+	// black (RESTORE_STEP_NORMAL_BLACK), then - each when it was recorded and is not 0 - the
+	// generator's HDR mode (cat 0x6F) and its cat-0x70 setting found before the first engage,
+	// cat 0x70 LAST. The black must not come before either: measured 2026-11-19 16:10:36 (bench
+	// traces/real-gen5-bt2020/transcript.log), an Off sent 0x007D, 0x0080, 0x007F, then
+	// HEX70NUM1 (the found BT.2020 setting, HTTP 200), then the black 0x008C; the device's status
+	// read 360 ms later showed HEX70NUM0 - the black's frame had switched the setting off again.
+	// Whether the black resets cat 0x6F the same way was not measured; it goes after the black
+	// all the same. Cat 0x6F before cat 0x70: that the black undoes cat 0x70 is the one measured
+	// interaction, and nothing shows that a cat-0x6F command leaves cat 0x70 alone (on the rig
+	// 2026-11-19 14:57-15:00, hdrpreset-m1.txt, HEX6fNUM1 / 2 / 3 left HEX70NUM0 at 0, which
+	// says nothing about a 1), so cat 0x70 is the last command of the restore - the reverse of
+	// the engage, which sets cat 0x70 to 0 first. Returns the count.
+	enum { RESTORE_STEP_NORMAL_BLACK = -1, RESTORE_MAX_STEPS = RESTORE_MAX_SETS + 3 };
+	inline int RestoreSteps(bool restoreAll, int foundGamut, int foundHdr, int step[RESTORE_MAX_STEPS])
 	{
 		int n = RestoreKeywords(restoreAll, step);
 		step[n++] = RESTORE_STEP_NORMAL_BLACK;
+		if (foundHdr > 0) step[n++] = 0x006F;
 		if (foundGamut > 0) step[n++] = 0x0070;
 		return n;
 	}
@@ -572,41 +578,52 @@ namespace DolbyVisionTunnel
 	}
 
 	// The found state as GDIGenerator.cpp keeps it in the INI (MuriDvFound_<device>), as
-	// upper-case hex: VSIF mode, the VSIF, the metadata packet, then one byte - the generator's
-	// cat-0x70 setting found before the first engage (0 = BT.709, 1 = BT.2020; the settings
-	// dialog's "Color space"), or 0xFF when it was not recorded. Dolby Vision needs it at 0
-	// (rig 2026-11-19, bench traces/srcrange/hdrpreset-h1.txt); the engage sets it there and
-	// Off puts the recorded value back. A record written by an earlier build has no such byte
-	// (FOUND_RECORD_V1_BYTES, 320 hex digits): it reads with the setting not recorded
-	// (FOUND_GAMUT_NOT_RECORDED), and Off then leaves the setting alone.
-	enum { FOUND_RECORD_V1_BYTES = 1 + VSIF_BYTES + PACKET_BYTES, FOUND_RECORD_BYTES = FOUND_RECORD_V1_BYTES + 1 };
-	enum { FOUND_GAMUT_NOT_RECORDED = -1 };
+	// upper-case hex: VSIF mode, the VSIF, the metadata packet, then two bytes - the generator's
+	// cat-0x70 setting (0 = BT.709, 1 = BT.2020; the settings dialog's "Color space") and its
+	// cat-0x6F HDR mode (0 = SDR; the dialog's "Dynamic range") found before the first engage,
+	// each 0xFF when it was not recorded. Dolby Vision needs both at 0 (rig 2026-11-19, bench
+	// traces/srcrange/hdrpreset-h1.txt for cat 0x70, hdrpreset-m1.txt for cat 0x6F); the engage
+	// sets them there and Off puts the recorded values back. Records written by earlier builds
+	// are shorter and read with the missing fields not recorded, so Off leaves those settings
+	// alone: round 3's (FOUND_RECORD_V2_BYTES, 322 hex digits) has the cat-0x70 byte and no
+	// HDR mode; the one before (FOUND_RECORD_V1_BYTES, 320 digits) has neither.
+	enum { FOUND_RECORD_V1_BYTES = 1 + VSIF_BYTES + PACKET_BYTES, FOUND_RECORD_V2_BYTES = FOUND_RECORD_V1_BYTES + 1,
+		   FOUND_RECORD_BYTES = FOUND_RECORD_V2_BYTES + 1 };
+	enum { FOUND_GAMUT_NOT_RECORDED = -1, FOUND_HDR_NOT_RECORDED = -1 };
 	inline void FoundRecordToHex(unsigned char mode, const unsigned char vsif[VSIF_BYTES],
-		const unsigned char meta[PACKET_BYTES], int gamut, char out[2 * FOUND_RECORD_BYTES + 1])
+		const unsigned char meta[PACKET_BYTES], int gamut, int hdr, char out[2 * FOUND_RECORD_BYTES + 1])
 	{
 		unsigned char all[FOUND_RECORD_BYTES];
 		all[0] = mode;
 		for (int i = 0; i < VSIF_BYTES; i++) all[1 + i] = vsif[i];
 		for (int i = 0; i < PACKET_BYTES; i++) all[1 + VSIF_BYTES + i] = meta[i];
 		all[FOUND_RECORD_V1_BYTES] = (unsigned char)((gamut >= 0 && gamut < 0xFF) ? gamut : 0xFF);
+		all[FOUND_RECORD_V2_BYTES] = (unsigned char)((hdr >= 0 && hdr < 0xFF) ? hdr : 0xFF);
 		BytesToHex(all, FOUND_RECORD_BYTES, out);
 	}
-	// Either length of record, exactly; anything else is false and leaves the outputs alone.
+	// Any of the three lengths of record, exactly; anything else is false and leaves the
+	// outputs alone.
 	inline bool FoundRecordFromHex(const char* s, unsigned char* mode, unsigned char vsif[VSIF_BYTES],
-		unsigned char meta[PACKET_BYTES], int* gamut)
+		unsigned char meta[PACKET_BYTES], int* gamut, int* hdr)
 	{
 		unsigned char all[FOUND_RECORD_BYTES];
-		int g;
+		int g = FOUND_GAMUT_NOT_RECORDED, h = FOUND_HDR_NOT_RECORDED;
 		if (HexToBytes(s, all, FOUND_RECORD_BYTES))
-			g = (all[FOUND_RECORD_V1_BYTES] == 0xFF) ? (int)FOUND_GAMUT_NOT_RECORDED : (int)all[FOUND_RECORD_V1_BYTES];
-		else if (HexToBytes(s, all, FOUND_RECORD_V1_BYTES))
-			g = FOUND_GAMUT_NOT_RECORDED;
-		else
+		{
+			if (all[FOUND_RECORD_V1_BYTES] != 0xFF) g = all[FOUND_RECORD_V1_BYTES];
+			if (all[FOUND_RECORD_V2_BYTES] != 0xFF) h = all[FOUND_RECORD_V2_BYTES];
+		}
+		else if (HexToBytes(s, all, FOUND_RECORD_V2_BYTES))
+		{
+			if (all[FOUND_RECORD_V1_BYTES] != 0xFF) g = all[FOUND_RECORD_V1_BYTES];
+		}
+		else if (!HexToBytes(s, all, FOUND_RECORD_V1_BYTES))
 			return false;
 		*mode = all[0];
 		for (int i = 0; i < VSIF_BYTES; i++) vsif[i] = all[1 + i];
 		for (int i = 0; i < PACKET_BYTES; i++) meta[i] = all[1 + VSIF_BYTES + i];
 		*gamut = g;
+		*hdr = h;
 		return true;
 	}
 }

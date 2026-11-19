@@ -604,7 +604,7 @@ namespace { bool MuriConnect(bool useNet, const CString& ip, const CString& com,
 namespace { bool MuriDvEngage(int runMode, CString& msgOut); bool MuriDvLeaveForNormal(CString& msgOut, CString* noteOut = NULL); bool MuriDvIsEngaged(); }
 bool CGDIGenerator_MuriDvOnRelease();
 bool CGDIGenerator_MuriDvFullRangeNote(int dvSetting, BOOL b16_235, CString& msgOut, bool onlyIfNotShown);
-static int MuriReadGamutSetting();		// the device's cat-0x70 value; defined after MuriReadDevState
+static void MuriReadDvOutputSettings(int* hdr, int* gamut);	// cat 0x6F and 0x70; defined after MuriReadDevState
 void CGDIGenerator_MuriSetModel(int model);		// 0 = Seven-G, 1 = SIX-G - defined with the Murideo tables below
 CString CGDIGenerator_MuriKey(LPCSTR muriKey);
 const char* CGDIGenerator_MuriModelName();
@@ -2834,9 +2834,11 @@ namespace {
 		BYTE	foundMode;
 		BYTE	foundVsif[DolbyVisionTunnel::VSIF_BYTES];
 		BYTE	foundMeta[DolbyVisionTunnel::PACKET_BYTES];
-		int		foundGamut;		// cat 0x70 before the first engage, or FOUND_GAMUT_NOT_RECORDED (MuriDvEnsureGamutOff)
+		int		foundGamut;		// cat 0x70 before the first engage, or FOUND_GAMUT_NOT_RECORDED (MuriDvEnsureOutputOff)
+		int		foundHdr;		// cat 0x6F (HDR mode) before the first engage, or FOUND_HDR_NOT_RECORDED (MuriDvEnsureOutputOff)
 		MuriDvDevice() : model(0), useNet(false), engaged(false), runMode(DolbyVisionTunnel::RUN_MODE_DEFAULT), fullRange(false),
-			haveFound(false), proven(false), restoreAll(true), foundMode(0), foundGamut(DolbyVisionTunnel::FOUND_GAMUT_NOT_RECORDED)
+			haveFound(false), proven(false), restoreAll(true), foundMode(0), foundGamut(DolbyVisionTunnel::FOUND_GAMUT_NOT_RECORDED),
+			foundHdr(DolbyVisionTunnel::FOUND_HDR_NOT_RECORDED)
 		{
 			memset(foundVsif, 0, sizeof(foundVsif));
 			memset(foundMeta, 0, sizeof(foundMeta));
@@ -2878,15 +2880,15 @@ namespace {
 	}
 	bool MuriDvIsEngaged() { return MuriDvIsEngagedKey(MuriDvKeyNow()); }
 
-	// ---- the found state in the INI: VSIF mode, VSIF, metadata, cat-0x70 value as 322 hex
-	// digits (DolbyVisionTunnel::FoundRecordToHex; an earlier build's 320-digit record reads
-	// with the cat-0x70 value not recorded) ----
+	// ---- the found state in the INI: VSIF mode, VSIF, metadata, cat-0x70 value, cat-0x6F
+	// value as 324 hex digits (DolbyVisionTunnel::FoundRecordToHex; round 3's 322-digit record
+	// reads with the HDR mode not recorded, the 320-digit one before it with neither) ----
 	CString MuriDvIniKey(const MuriDvDevice& d) { return _T("MuriDvFound_") + d.key; }
 	void MuriDvPersist(const MuriDvDevice& d)
 	{
 		using namespace DolbyVisionTunnel;
 		char hex[2 * FOUND_RECORD_BYTES + 1];
-		FoundRecordToHex(d.foundMode, d.foundVsif, d.foundMeta, d.foundGamut, hex);
+		FoundRecordToHex(d.foundMode, d.foundVsif, d.foundMeta, d.foundGamut, d.foundHdr, hex);
 		// A failed write is noted and the session carries on: the record in memory still
 		// restores this session; only a later session would lack it.
 		if (!GetConfig()->WriteProfileString("GDIGenerator", MuriDvIniKey(d), hex))
@@ -2909,7 +2911,7 @@ namespace {
 	{
 		using namespace DolbyVisionTunnel;
 		CString hex = GetConfig()->GetProfileString("GDIGenerator", MuriDvIniKey(d), "");
-		if (!FoundRecordFromHex((LPCSTR)hex, &d.foundMode, d.foundVsif, d.foundMeta, &d.foundGamut)) return false;
+		if (!FoundRecordFromHex((LPCSTR)hex, &d.foundMode, d.foundVsif, d.foundMeta, &d.foundGamut, &d.foundHdr)) return false;
 		d.restoreAll = true;
 		d.haveFound = true;
 		MuriDvOffIfFoundOn(d);		// a record kept by an earlier build may hold DV on (R8)
@@ -3134,23 +3136,44 @@ namespace {
 	// session put it back (MuriDvRestore). Read where the transport can: network - the VIDEOGEN
 	// status's HEX70 field; serial - 0x8070, the read the status readout uses. A value that
 	// cannot be read is set to 0 all the same and stays "not recorded": Off then leaves it alone.
-	// False when the device did not take the 0 (the engage then fails rather than measure wrong
-	// colors).
-	bool MuriDvEnsureGamutOff(int i)
+	//
+	// The generator's HDR mode (cat 0x6F, the dialog's "Dynamic range") gets exactly the same
+	// treatment, in the same read: measured 2026-11-19 14:57-15:00 (bench
+	// traces/srcrange/hdrpreset-m1.txt, Verify, A80J), with Dolby Vision engaged HEX6fNUM1 / 2 /
+	// 3 made the receiver report HDR10 / HLG / HDR10 instead of Dolby Vision - an HDR infoframe
+	// added to the Dolby one. The A80J stayed in Dolby Vision (readings within 1%, one green
+	// outlier in mode 3), but a TV-led Dolby Vision signal must not carry an HDR10 infoframe,
+	// and another display may follow it. Network: the same VIDEOGEN read's HEX6f field; serial:
+	// 0x806F, the read the status readout uses. Cat 0x70 is set first, then cat 0x6F (Off puts
+	// them back in the reverse order, DolbyVisionTunnel::RestoreSteps).
+	// 0 when both are at 0; otherwise the message ID of the setting the device did not take
+	// (the engage then fails rather than measure wrong colors or send a wrong infoframe).
+	UINT MuriDvEnsureOutputOff(int i)
 	{
 		MuriDvDevice& d = s_muriDvDevs[i];
-		const int now = MuriReadGamutSetting();
-		if (d.haveFound && d.foundGamut < 0 && now >= 0)
+		int hdr = -1, gamut = -1;
+		MuriReadDvOutputSettings(&hdr, &gamut);
+		bool record = false;
+		if (d.haveFound && d.foundGamut < 0 && gamut >= 0) { d.foundGamut = gamut; record = true; }
+		if (d.haveFound && d.foundHdr < 0 && hdr >= 0)     { d.foundHdr = hdr;     record = true; }
+		if (record && d.restoreAll) MuriDvPersist(d);
+		if (gamut != 0)
 		{
-			d.foundGamut = now;
-			if (d.restoreAll) MuriDvPersist(d);
+			const bool ok = MuriCmdSingle(0x70, 0);
+			CString note;
+			note.Format(_T("Dolby Vision: cat 0x70 read %d; set to 0: %s"), gamut, ok ? _T("sent") : _T("FAILED"));
+			MuriTraceNote(note);
+			if (!ok) return IDS_GEN_MURI_DV_GAMUT_FAIL;
 		}
-		if (now == 0) return true;
-		const bool ok = MuriCmdSingle(0x70, 0);
-		CString note;
-		note.Format(_T("Dolby Vision: cat 0x70 read %d; set to 0: %s"), now, ok ? _T("sent") : _T("FAILED"));
-		MuriTraceNote(note);
-		return ok;
+		if (hdr != 0)
+		{
+			const bool ok = MuriCmdSingle(0x6F, 0);
+			CString note;
+			note.Format(_T("Dolby Vision: cat 0x6F read %d; set to 0: %s"), hdr, ok ? _T("sent") : _T("FAILED"));
+			MuriTraceNote(note);
+			if (!ok) return IDS_GEN_MURI_DV_HDR_FAIL;
+		}
+		return 0;
 	}
 
 	// Disengage the device record i, which the transport must address: the metadata, VSIF
@@ -3195,16 +3218,16 @@ namespace {
 		bool blackSent = false, blackOk = false;
 		if (d.haveFound)
 		{
-			// Metadata, [VSIF,] VSIF mode, the normal black, then the cat-0x70 value found
-			// before the first engage (MuriDvEnsureGamutOff) when it was recorded and was not 0
-			// - with Dolby Vision off it is the device's own setting again - LAST:
-			// DolbyVisionTunnel::RestoreSteps. The first SET the device does not take ends it;
-			// a black that did not go out does not (it is reported, as before). The cat-0x70
-			// SET not taken keeps the record, like a DV SET that was not taken: the user sees
-			// IDS_GEN_MURI_DV_RESTORE_FAILED naming 0x0070, and the next Off, output change or
-			// exit sends the whole restore again.
+			// Metadata, [VSIF,] VSIF mode, the normal black, then the HDR mode (cat 0x6F) and the
+			// cat-0x70 value found before the first engage (MuriDvEnsureOutputOff), each when it
+			// was recorded and was not 0 - with Dolby Vision off they are the device's own
+			// settings again - cat 0x70 LAST: DolbyVisionTunnel::RestoreSteps. The first SET the
+			// device does not take ends it; a black that did not go out does not (it is
+			// reported, as before). A cat-0x6F / 0x70 SET not taken keeps the record, like a DV
+			// SET that was not taken: the user sees IDS_GEN_MURI_DV_RESTORE_FAILED naming 0x006F
+			// or 0x0070, and the next Off, output change or exit sends the whole restore again.
 			int steps[DolbyVisionTunnel::RESTORE_MAX_STEPS];
-			const int n = DolbyVisionTunnel::RestoreSteps(d.restoreAll, d.foundGamut, steps);
+			const int n = DolbyVisionTunnel::RestoreSteps(d.restoreAll, d.foundGamut, d.foundHdr, steps);
 			for (int s = 0; s < n && st == 0; ++s)
 			{
 				const int kw = steps[s];
@@ -3213,9 +3236,9 @@ namespace {
 					blackSent = true;
 					blackOk = MuriNormalBlack();
 				}
-				else if (kw == 0x0070)
+				else if (kw == 0x006F || kw == 0x0070)
 				{
-					if (!MuriCmdSingle(0x70, d.foundGamut)) { st = DVSET_UNREACHABLE; *failKw = 0x0070; }
+					if (!MuriCmdSingle(kw, (kw == 0x006F) ? d.foundHdr : d.foundGamut)) { st = DVSET_UNREACHABLE; *failKw = kw; }
 				}
 				else
 				{
@@ -3232,8 +3255,8 @@ namespace {
 			// or not at all after taking the frame); only a frame that could not be sent at all
 			// skips it. Costs at least one linger; on TCP after an unreachable result the black's
 			// own connect can take the connect timeout. Decided from st, before and independently
-			// of clearing `proven`. A stop after the black (the cat-0x70 SET) sends no second
-			// black: the first is up, and another would switch off a 0x70 that did land.
+			// of clearing `proven`. A stop after the black (the cat-0x6F / 0x70 SETs) sends no
+			// second black: the first is up, and another would switch off a 0x70 that did land.
 			if (st != DVSEND_NOT_SENT && !blackSent)
 				MuriNormalBlack();
 			if (st == DVSEND_NOT_SENT || st == DVSET_UNREACHABLE)
@@ -3244,6 +3267,7 @@ namespace {
 		d.engaged = false;
 		d.haveFound = false;
 		d.foundGamut = DolbyVisionTunnel::FOUND_GAMUT_NOT_RECORDED;
+		d.foundHdr = DolbyVisionTunnel::FOUND_HDR_NOT_RECORDED;
 		MuriDvForget(d);
 		if (!blackOk && blackFailed) *blackFailed = true;	// restored; only the black is missing
 		return true;
@@ -3267,12 +3291,13 @@ namespace {
 		return s;
 	}
 
-	// The engage failed because the device did not take cat 0x70 = 0 (MuriDvEnsureGamutOff):
-	// the message names the setting, and what was found goes back (MuriDvRestore), as after any
-	// other failed engage. Returns false for the caller to return.
-	bool MuriDvGamutFailed(int i, CString& msgOut)
+	// The engage failed because the device did not take cat 0x70 = 0 or cat 0x6F = 0
+	// (MuriDvEnsureOutputOff; failId is its message, IDS_GEN_MURI_DV_GAMUT_FAIL or
+	// IDS_GEN_MURI_DV_HDR_FAIL): the message names the setting, and what was found goes back
+	// (MuriDvRestore), as after any other failed engage. Returns false for the caller to return.
+	bool MuriDvOutputFailed(int i, UINT failId, CString& msgOut)
 	{
-		msgOut.Format(LS(IDS_GEN_MURI_DV_GAMUT_FAIL), CGDIGenerator_MuriModelName());
+		msgOut.Format(LS(failId), CGDIGenerator_MuriModelName());
 		int rk = 0;
 		bool autoOnly = false, blackFailed = false;
 		msgOut += _T(" ");
@@ -3309,7 +3334,10 @@ namespace {
 			std::vector<BYTE> mode;
 			if (MuriDvRead(0x807F, mode, 1) && mode[0] == 1
 				&& MuriDvRead(0x807D, got, PACKET_BYTES) && memcmp(&got[0], pkt, PACKET_BYTES) == 0)
-				return MuriDvEnsureGamutOff(i) || MuriDvGamutFailed(i, msgOut);	// cat 0x70 still 0
+			{
+				const UINT failId = MuriDvEnsureOutputOff(i);	// cat 0x70 and 0x6F still 0
+				return failId == 0 || MuriDvOutputFailed(i, failId, msgOut);
+			}
 			s_muriDvDevs[i].engaged = false;		// not as we left it: arm again below
 		}
 		// No record (in memory or in the INI): read what the device holds. Only a state that
@@ -3328,7 +3356,8 @@ namespace {
 			}
 			MuriDvDevice& d = s_muriDvDevs[i];
 			d.proven = true;			// it answered all three reads
-			d.foundGamut = FOUND_GAMUT_NOT_RECORDED;	// read by MuriDvEnsureGamutOff below
+			d.foundGamut = FOUND_GAMUT_NOT_RECORDED;	// read by MuriDvEnsureOutputOff below
+			d.foundHdr = FOUND_HDR_NOT_RECORDED;
 			if (IsHcfrArmedState(mode[0], &fv[0], &fm[0]))
 			{
 				// Left engaged by an earlier session with no record of what it had: the R8 rule
@@ -3365,11 +3394,13 @@ namespace {
 			}
 			s_muriDvDevs[i].proven = true;
 		}
-		// The generator's cat-0x70 setting at 0 before anything is armed (MuriDvEnsureGamutOff);
+		// The generator's cat-0x70 setting and HDR mode at 0 before anything is armed (MuriDvEnsureOutputOff);
 		// not taken, the engage fails here, before any Dolby Vision SET, and what was found goes
 		// back.
-		if (!MuriDvEnsureGamutOff(i))
-			return MuriDvGamutFailed(i, msgOut);
+		{
+			const UINT failId = MuriDvEnsureOutputOff(i);
+			if (failId) return MuriDvOutputFailed(i, failId, msgOut);
+		}
 		// One normal-mode black first, every engage (R18). An acknowledged 0x007C does not take
 		// the screen back from a built-in pattern - the generator went on showing pattern 28
 		// under DV patches that were all acknowledged - while a 0x008C patch does (rig
@@ -3894,6 +3925,7 @@ static bool MuriDvCommitRestore(bool (*keep)(const MuriDvDevice&, const CString&
 		s_muriDvDevs[i].haveFound = false;
 		s_muriDvDevs[i].engaged = false;
 		s_muriDvDevs[i].foundGamut = DolbyVisionTunnel::FOUND_GAMUT_NOT_RECORDED;
+		s_muriDvDevs[i].foundHdr = DolbyVisionTunnel::FOUND_HDR_NOT_RECORDED;
 	}
 	return msgOut.IsEmpty();
 }
@@ -4183,19 +4215,26 @@ static bool MuriReadDevState(MuriDevState& st)
 	return st.timing >= 0 || st.cs >= 0 || st.gamut >= 0 || st.hdr >= 0 || st.depth >= 0;
 }
 
-// The device's cat-0x70 value (0 = BT.709, 1 = BT.2020), or -1 when it did not say, over the
-// transport MuriConnect selected: serial reads 0x8070 alone (as MuriSerialStatusReadout does);
-// network takes the VIDEOGEN status's HEX70 field (MuriReadDevState). For MuriDvEnsureGamutOff.
-static int MuriReadGamutSetting()
+// The device's HDR mode (cat 0x6F: 0 = SDR; SEVEN-G 1 - 10, SIX-G DRM slot 1 - 8) and cat-0x70
+// value (0 = BT.709, 1 = BT.2020), each -1 when the device did not say, over the transport
+// MuriConnect selected: serial reads 0x806F and 0x8070 (as MuriSerialStatusReadout does);
+// network takes the VIDEOGEN status's HEX6f and HEX70 fields from one read (MuriReadDevState).
+// For MuriDvEnsureOutputOff.
+static void MuriReadDvOutputSettings(int* hdr, int* gamut)
 {
+	*hdr = *gamut = -1;
 	if (!s_muriUseNet)
 	{
-		const int v = MuriSerialReadValue(0x8070);
-		return (v == 0 || v == 1) ? v : -1;
+		const int h = MuriSerialReadValue(0x806F);
+		const int g = MuriSerialReadValue(0x8070);
+		*hdr = (h >= 0 && h <= ((s_muriModel == 1) ? 8 : 10)) ? h : -1;
+		*gamut = (g == 0 || g == 1) ? g : -1;
+		return;
 	}
 	MuriDevState st;
-	if (!MuriReadDevState(st)) return -1;
-	return st.gamut;
+	if (!MuriReadDevState(st)) return;
+	*hdr = st.hdr;
+	*gamut = st.gamut;
 }
 
 // A full black 0x008C patch on the transport MuriConnect selected: the black of HCFR's patch range

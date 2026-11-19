@@ -1443,9 +1443,10 @@ void CMuriSettingsDlg::OnFmtChange()
 // neither (OnApply). Dolby Vision needs cat 0x70 at 0 (BT.709): with it at 1 every color
 // measured wrong (rig 2026-11-19, bench traces/srcrange/hdrpreset-h1.txt), and the engage
 // itself now sets it to 0 and puts the found value back at Off (GDIGenerator.cpp,
-// MuriDvEnsureGamutOff). An HDR10 / HLG / Custom choice under a Dolby Vision signal has no
-// meaning either. The stored MuriBt2020 and MuriHdrMode stay as they are, for when Dolby Vision
-// is Off again.
+// MuriDvEnsureOutputOff). An HDR10 / HLG / Custom choice under a Dolby Vision signal adds an HDR
+// infoframe to it (rig 2026-11-19, hdrpreset-m1.txt: the receiver reported HDR10 / HLG instead
+// of Dolby Vision), so the engage sets cat 0x6F to 0 the same way and Off puts it back. The
+// stored MuriBt2020 and MuriHdrMode stay as they are, for when Dolby Vision is Off again.
 void CMuriSettingsDlg::OnDvChange()
 {
 	int dv = m_dvCombo.GetCurSel(); if (dv < 0) dv = 0;

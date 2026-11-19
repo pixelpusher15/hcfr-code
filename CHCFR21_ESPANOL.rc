@@ -4452,6 +4452,7 @@ BEGIN
     IDS_DEVICE_UNVERIFIED           " (sin verificar)"
     IDS_GEN_MURI_DV_RANGE_NOTE      "Dolby Vision: deje el rango de señal en Full, así el generador nunca reescala los parches. El rango de parches de HCFR (16 - 235 o 0 - 255) debe ser el rango en que su pantalla lee Dolby Vision: 16 - 235 salvo que sepa otra cosa."
     IDS_GEN_MURI_DV_GAMUT_FAIL      "Dolby Vision necesita el ajuste Espacio de color del %s en BT.709 - con BT.2020 todos los colores se miden mal - y el dispositivo no aceptó ese ajuste. Dolby Vision no está activado."
+    IDS_GEN_MURI_DV_HDR_FAIL        "Dolby Vision necesita el ajuste Rango dinámico del %s en SDR - con un modo HDR activo, junto a la señal Dolby Vision sale un infoframe HDR10 o HLG - y el dispositivo no aceptó ese ajuste. Dolby Vision no está activado."
     IDS_GEN_MURI_DV_FULL_RANGE      "Dolby Vision con el rango 0 - 255: HCFR envía niveles de rango completo y lo indica en los metadatos de Dolby Vision. Las pantallas que siguen los metadatos miden igual en ambos casos; algunas usan en su lugar su propio rango: los modelos LG hasta 2025 leen niveles de vídeo (16 - 235) en Calibrate, los modelos LG webOS desde 2026, rango completo. Use el rango que lee su pantalla."
     IDS_GEN_CONFIGURED              "(configurado)"
     IDS_GEN_DVDO_CONNECTED          "Conectado al DVDO AVLab TPG en %s (%s) - usando parches AA de triplete completo."

@@ -2256,6 +2256,7 @@
 #define IDS_GEN_MURI_DV_RANGE_NOTE       60234
 #define IDS_GEN_MURI_DV_GAMUT_FAIL       60235
 #define IDS_GEN_MURI_DV_FULL_RANGE       60236
+#define IDS_GEN_MURI_DV_HDR_FAIL         60237
 #define IDC_PROFILE_PANE                1558
 #define IDC_COMBO_DE_TOLERANCE          1549
 #define IDC_COMBO_UPDATE_RING           1550

@@ -8352,50 +8352,77 @@ static void RunT55()
     }
 
     // (r) the found state's INI record: VSIF mode, VSIF, metadata, then the generator's cat-0x70
-    // setting found before the first engage (0 / 1), 0xFF when not recorded - 161 bytes, 322 hex
-    // digits. A record of the previous build (160 bytes, 320 digits) reads with the setting not
-    // recorded, so Off leaves it alone. Exact bytes; nothing else is a record.
+    // setting (0 / 1) and its cat-0x6F HDR mode (0 - 10) found before the first engage, each 0xFF
+    // when not recorded - 162 bytes, 324 hex digits. Older records read with the missing fields
+    // not recorded, so Off leaves those settings alone: round 3's 161 bytes / 322 digits (cat 0x70
+    // only) and the build before it's 160 / 320 (neither). Exact bytes; nothing else is a record.
     {
         unsigned char v[VSIF_BYTES], m[PACKET_BYTES], v2[VSIF_BYTES], m2[PACKET_BYTES], mode2 = 9;
         BuildDolbyVsif(v);
         BuildMetadataPacket(RUN_MODE_RELATIVE, m);
-        if (FOUND_RECORD_V1_BYTES != 160 || FOUND_RECORD_BYTES != 161 || FOUND_GAMUT_NOT_RECORDED != -1)
-            Fail("T55 (r) record sizes %d / %d, not-recorded %d: want 160 / 161 / -1",
-                 (int)FOUND_RECORD_V1_BYTES, (int)FOUND_RECORD_BYTES, (int)FOUND_GAMUT_NOT_RECORDED);
+        if (FOUND_RECORD_V1_BYTES != 160 || FOUND_RECORD_V2_BYTES != 161 || FOUND_RECORD_BYTES != 162
+            || FOUND_GAMUT_NOT_RECORDED != -1 || FOUND_HDR_NOT_RECORDED != -1)
+            Fail("T55 (r) record sizes %d / %d / %d, not-recorded %d / %d: want 160 / 161 / 162 / -1 / -1",
+                 (int)FOUND_RECORD_V1_BYTES, (int)FOUND_RECORD_V2_BYTES, (int)FOUND_RECORD_BYTES,
+                 (int)FOUND_GAMUT_NOT_RECORDED, (int)FOUND_HDR_NOT_RECORDED);
         char hex[2 * FOUND_RECORD_BYTES + 1];
-        const int gamuts[3] = { 0, 1, FOUND_GAMUT_NOT_RECORDED };
-        const char* tails[3] = { "00", "01", "FF" };
+        struct Rv { int gamut, hdr; const char* tail; };
+        const Rv rv[] = {
+            { 0, 0, "0000" }, { 1, 0, "0100" }, { 0, 1, "0001" }, { 1, 3, "0103" }, { 0, 10, "000A" },
+            { FOUND_GAMUT_NOT_RECORDED, 2, "FF02" }, { 1, FOUND_HDR_NOT_RECORDED, "01FF" },
+            { FOUND_GAMUT_NOT_RECORDED, FOUND_HDR_NOT_RECORDED, "FFFF" },
+        };
+        for (int k = 0; k < (int)(sizeof(rv) / sizeof(rv[0])); k++)
+        {
+            FoundRecordToHex(1, v, m, rv[k].gamut, rv[k].hdr, hex);
+            int g = 77, h = 77; mode2 = 9;
+            memset(v2, 0, sizeof(v2)); memset(m2, 0, sizeof(m2));
+            if (strlen(hex) != 324 || strcmp(hex + 320, rv[k].tail) != 0)
+                Fail("T55 (r) cat-0x70 %d, cat-0x6F %d written as \"%s\", want 324 digits ending %s",
+                     rv[k].gamut, rv[k].hdr, hex + 320, rv[k].tail);
+            if (!FoundRecordFromHex(hex, &mode2, v2, m2, &g, &h) || mode2 != 1 || g != rv[k].gamut || h != rv[k].hdr
+                || memcmp(v, v2, VSIF_BYTES) != 0 || memcmp(m, m2, PACKET_BYTES) != 0)
+                Fail("T55 (r) record with cat-0x70 %d, cat-0x6F %d does not round-trip (mode %d, %d, %d)",
+                     rv[k].gamut, rv[k].hdr, mode2, g, h);
+        }
+        // the first 320 digits are the record of two builds ago, the first 322 round 3's, byte for byte
+        unsigned char all[161];
+        all[0] = 1; memcpy(all + 1, v, VSIF_BYTES); memcpy(all + 1 + VSIF_BYTES, m, PACKET_BYTES);
+        char old[321], r3[323];
+        BytesToHex(all, 160, old);
+        FoundRecordToHex(1, v, m, 1, 2, hex);
+        all[160] = 1;
+        BytesToHex(all, 161, r3);
+        if (strncmp(hex, old, 320) != 0 || strncmp(hex, r3, 322) != 0)
+            Fail("T55 (r) the first 320 / 322 digits differ from the earlier builds' records");
+        // two builds ago, 320 digits: neither setting recorded
+        int g = 5, h = 5; mode2 = 9;
+        memset(v2, 0, sizeof(v2)); memset(m2, 0, sizeof(m2));
+        if (!FoundRecordFromHex(old, &mode2, v2, m2, &g, &h) || g != FOUND_GAMUT_NOT_RECORDED || h != FOUND_HDR_NOT_RECORDED
+            || mode2 != 1 || memcmp(v, v2, VSIF_BYTES) != 0 || memcmp(m, m2, PACKET_BYTES) != 0)
+            Fail("T55 (r) a 320-digit record not read with both settings not recorded (%d, %d)", g, h);
+        // round 3, 322 digits: cat 0x70 as recorded (00, 01, FF), the HDR mode not recorded
+        const int r3g[3] = { 0, 1, 0xFF };
         for (int k = 0; k < 3; k++)
         {
-            FoundRecordToHex(1, v, m, gamuts[k], hex);
-            int g = 77; mode2 = 9;
+            all[160] = (unsigned char)r3g[k];
+            BytesToHex(all, 161, r3);
+            const int wantG = (r3g[k] == 0xFF) ? (int)FOUND_GAMUT_NOT_RECORDED : r3g[k];
+            g = 5; h = 5; mode2 = 9;
             memset(v2, 0, sizeof(v2)); memset(m2, 0, sizeof(m2));
-            if (strlen(hex) != 322 || strcmp(hex + 320, tails[k]) != 0)
-                Fail("T55 (r) cat-0x70 value %d written as \"%s\", want 322 digits ending %s", gamuts[k], hex + 320, tails[k]);
-            if (!FoundRecordFromHex(hex, &mode2, v2, m2, &g) || mode2 != 1 || g != gamuts[k]
-                || memcmp(v, v2, VSIF_BYTES) != 0 || memcmp(m, m2, PACKET_BYTES) != 0)
-                Fail("T55 (r) record with cat-0x70 value %d does not round-trip (mode %d, value %d)", gamuts[k], mode2, g);
+            if (!FoundRecordFromHex(r3, &mode2, v2, m2, &g, &h) || g != wantG || h != FOUND_HDR_NOT_RECORDED
+                || mode2 != 1 || memcmp(v, v2, VSIF_BYTES) != 0 || memcmp(m, m2, PACKET_BYTES) != 0)
+                Fail("T55 (r) a 322-digit record ending %02X read as cat-0x70 %d, cat-0x6F %d; want %d, not recorded",
+                     r3g[k], g, h, wantG);
         }
-        // the first 320 digits are the previous build's record, byte for byte
-        unsigned char all[160];
-        all[0] = 1; memcpy(all + 1, v, VSIF_BYTES); memcpy(all + 1 + VSIF_BYTES, m, PACKET_BYTES);
-        char old[321];
-        BytesToHex(all, 160, old);
-        if (strncmp(hex, old, 320) != 0)
-            Fail("T55 (r) the first 320 digits differ from the previous build's record");
-        int g = 5; mode2 = 9;
-        memset(v2, 0, sizeof(v2)); memset(m2, 0, sizeof(m2));
-        if (!FoundRecordFromHex(old, &mode2, v2, m2, &g) || g != FOUND_GAMUT_NOT_RECORDED || mode2 != 1
-            || memcmp(v, v2, VSIF_BYTES) != 0 || memcmp(m, m2, PACKET_BYTES) != 0)
-            Fail("T55 (r) a 320-digit record of the previous build not read with the setting not recorded (value %d)", g);
-        // 321 and 324 digits, a bad last digit, an empty value: refused, outputs untouched
-        FoundRecordToHex(1, v, m, 1, hex);
-        const std::string s322(hex);
-        const std::string bad[4] = { s322.substr(0, 321), s322 + "00", s322.substr(0, 321) + "G", std::string() };
-        for (int k = 0; k < 4; k++)
+        // 321, 323 and 326 digits, a bad last digit, an empty value: refused, outputs untouched
+        FoundRecordToHex(1, v, m, 1, 2, hex);
+        const std::string s324(hex);
+        const std::string bad[5] = { s324.substr(0, 321), s324.substr(0, 323), s324 + "00", s324.substr(0, 323) + "G", std::string() };
+        for (int k = 0; k < 5; k++)
         {
-            mode2 = 9; g = 5;
-            if (FoundRecordFromHex(bad[k].c_str(), &mode2, v2, m2, &g) || mode2 != 9 || g != 5)
+            mode2 = 9; g = 5; h = 5;
+            if (FoundRecordFromHex(bad[k].c_str(), &mode2, v2, m2, &g, &h) || mode2 != 9 || g != 5 || h != 5)
                 Fail("T55 (r) malformed record %d (%d digits) accepted or outputs changed", k, (int)bad[k].size());
         }
     }
@@ -8511,31 +8538,39 @@ static void RunT55()
     }
 
     // (t) the order of a whole restore (RestoreSteps): the DV SETs, the normal black, then the
-    // found cat-0x70 value LAST - never before the black (rig 2026-11-19 16:10:36, bench
-    // traces/real-gen5-bt2020/transcript.log: HEX70NUM1 then the black read back HEX70NUM0).
-    // A value of 0 or not recorded sends no cat-0x70 command. Exact sequences.
+    // found HDR mode (cat 0x6F), then the found cat-0x70 value LAST - neither before the black
+    // (rig 2026-11-19 16:10:36, bench traces/real-gen5-bt2020/transcript.log: HEX70NUM1 then the
+    // black read back HEX70NUM0). A value of 0 or not recorded sends no command for that
+    // setting. Exact sequences.
     {
-        struct Rs { bool all; int gamut; int n; int want[RESTORE_MAX_STEPS]; };
+        struct Rs { bool all; int gamut; int hdr; int n; int want[RESTORE_MAX_STEPS]; };
         const int B = RESTORE_STEP_NORMAL_BLACK;
+        const int NG = FOUND_GAMUT_NOT_RECORDED, NH = FOUND_HDR_NOT_RECORDED;
         const Rs rs[] = {
-            { true,  1,                        5, { 0x007D, 0x0080, 0x007F, B, 0x0070 } },
-            { false, 1,                        4, { 0x007D, 0x007F, B, 0x0070 } },
-            { true,  0,                        4, { 0x007D, 0x0080, 0x007F, B } },
-            { true,  FOUND_GAMUT_NOT_RECORDED, 4, { 0x007D, 0x0080, 0x007F, B } },
-            { false, 0,                        3, { 0x007D, 0x007F, B } },
+            { true,  1,  0,  5, { 0x007D, 0x0080, 0x007F, B, 0x0070 } },
+            { false, 1,  0,  4, { 0x007D, 0x007F, B, 0x0070 } },
+            { true,  0,  0,  4, { 0x007D, 0x0080, 0x007F, B } },
+            { true,  NG, NH, 4, { 0x007D, 0x0080, 0x007F, B } },
+            { false, 0,  NH, 3, { 0x007D, 0x007F, B } },
+            { true,  1,  2,  6, { 0x007D, 0x0080, 0x007F, B, 0x006F, 0x0070 } },
+            { false, 1,  10, 5, { 0x007D, 0x007F, B, 0x006F, 0x0070 } },
+            { true,  0,  3,  5, { 0x007D, 0x0080, 0x007F, B, 0x006F } },
+            { true,  NG, 1,  5, { 0x007D, 0x0080, 0x007F, B, 0x006F } },
+            { true,  1,  NH, 5, { 0x007D, 0x0080, 0x007F, B, 0x0070 } },
         };
         for (int k = 0; k < (int)(sizeof(rs) / sizeof(rs[0])); k++)
         {
             int got[RESTORE_MAX_STEPS];
-            const int n = RestoreSteps(rs[k].all, rs[k].gamut, got);
+            const int n = RestoreSteps(rs[k].all, rs[k].gamut, rs[k].hdr, got);
             bool same = (n == rs[k].n);
             for (int s = 0; same && s < n; s++) if (got[s] != rs[k].want[s]) same = false;
             if (!same)
-                Fail("T55 (t) restore %d (record %s, cat-0x70 %d): %d steps, last %d, want %d steps ending %d",
-                     k, rs[k].all ? "full" : "R8", rs[k].gamut, n, n > 0 ? got[n - 1] : 0, rs[k].n, rs[k].want[rs[k].n - 1]);
+                Fail("T55 (t) restore %d (record %s, cat-0x70 %d, cat-0x6F %d): %d steps, last two %d %d, want %d steps ending %d %d",
+                     k, rs[k].all ? "full" : "R8", rs[k].gamut, rs[k].hdr, n, n > 1 ? got[n - 2] : 0, n > 0 ? got[n - 1] : 0,
+                     rs[k].n, rs[k].want[rs[k].n - 2], rs[k].want[rs[k].n - 1]);
         }
-        if (RESTORE_STEP_NORMAL_BLACK >= 0 || RESTORE_MAX_STEPS != 5)
-            Fail("T55 (t) black step %d / max steps %d: want a negative marker / 5", (int)RESTORE_STEP_NORMAL_BLACK, (int)RESTORE_MAX_STEPS);
+        if (RESTORE_STEP_NORMAL_BLACK >= 0 || RESTORE_MAX_STEPS != 6)
+            Fail("T55 (t) black step %d / max steps %d: want a negative marker / 6", (int)RESTORE_STEP_NORMAL_BLACK, (int)RESTORE_MAX_STEPS);
     }
 }
 
