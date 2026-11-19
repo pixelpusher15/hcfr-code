@@ -258,8 +258,10 @@ namespace DolbyVisionTunnel
 	// (2026-11-11: the even pixel carries Cb - a raised byte 1 drew blue - the odd
 	// pixel Cr, which drew red); byte 3 = luma low 4 bits in the HIGH nibble,
 	// chroma low 4 bits in the low nibble (2026-11-17: with the nibbles this way
-	// round the seven colors at code 126 match ColourSpace within 1% and the
-	// 11-11 PGenerator run on all seven; the other way round they were 8-22% off).
+	// round the seven colors at code 126 read 0.962 - 1.000 of ColourSpace and
+	// match the 11-11 PGenerator run on all seven; the other way round they were
+	// 8-22% off. 2026-11-19, SEVEN-DV-gen3-colors.chc: all within 1.8% of
+	// ColourSpace except blue at 50%, 2.6%).
 	// Values are clamped to 0..4095 first.
 	inline void TunnelPixels(const int ycc12[3], unsigned char even[3], unsigned char odd[3])
 	{
