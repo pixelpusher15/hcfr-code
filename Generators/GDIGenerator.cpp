@@ -3893,7 +3893,28 @@ static CString MuriDvReadoutLine()
 	}
 	else
 		v = LS(IDS_GEN_MURI_DV_STATE_OFF);
-	return _T("\r\n") + LS(IDS_GEN_MURI_DV_LABEL) + _T("\t") + v;
+	return LS(IDS_GEN_MURI_DV_LABEL) + _T("\t") + v;
+}
+
+// The Dolby Vision line goes directly under the resolution line, so it is on screen without
+// scrolling (rig 2026-11-19: as the last line it was the one that scrolled). The panel shows
+// these nine lines under its own address line, ten in all, in a pane sized for eight
+// (gdigeneproppage.cpp, Relayout): Output and HDCP are now the ones below the fold.
+// A readout without a resolution line gets the line at the end, as before.
+static void MuriAddDvReadoutLine(CString& readout)
+{
+	const CString line = MuriDvReadoutLine();
+	const CString res = LS(IDS_GEN_RESOLUTION) + _T("\t");
+	int at = -1;
+	if (readout.Left(res.GetLength()) == res) at = 0;
+	else
+	{
+		const int k = readout.Find(_T("\r\n") + res);
+		if (k >= 0) at = k + 2;
+	}
+	const int eol = (at >= 0) ? readout.Find(_T("\r\n"), at) : -1;
+	if (eol >= 0) readout.Insert(eol + 2, line + _T("\r\n"));
+	else readout += _T("\r\n") + line;
 }
 
 // Multi-line labeled readout (label\tvalue lines) for the panel status box.
@@ -3903,7 +3924,7 @@ bool CGDIGenerator_MuriQueryReadout(const CString& ip, CString& readoutOut)
 	// Ordinary read: use whatever address is live, never adopt the configured one.
 	if (!MuriConnect(true, ip, CString(), false)) { readoutOut.Empty(); return false; }
 	if (!MuriStatusReadout(readoutOut)) return false;
-	readoutOut += MuriDvReadoutLine();
+	MuriAddDvReadoutLine(readoutOut);
 	return true;
 }
 
@@ -4194,7 +4215,7 @@ bool CGDIGenerator_MuriQueryReadoutSerial(const CString& comPort, CString& reado
 	bool wasOpen = s_muriOpen;	// only close what this readout opened (Show keeps the port)
 	if (!MuriConnect(false, CString(), comPort)) { readoutOut.Empty(); return false; }
 	bool ok = MuriSerialStatusReadout(readoutOut);
-	if (ok) readoutOut += MuriDvReadoutLine();		// before the close: the key names the open port
+	if (ok) MuriAddDvReadoutLine(readoutOut);		// before the close: the key names the open port
 	if (!wasOpen)
 		MuriClose();
 	return ok && !readoutOut.IsEmpty();
