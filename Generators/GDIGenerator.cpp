@@ -2950,14 +2950,15 @@ namespace {
 	enum { DVSET_MAX_SENDS = 3 };
 
 	// How long a Dolby Vision command holds its connection for the acknowledgment: Debug
-	// MuriDvAckWaitMs, default 1500, bounded to [the linger, 5000] - never an unbounded wait.
+	// MuriDvAckWaitMs, default 2500, bounded to [the linger, 5000] - never an unbounded wait.
 	// Measured on the rig (2026-11-17 transcripts): the 128-byte 0x007D is acknowledged 530-750
-	// ms after the send, 0x007F / 0x0080 / 0x007C at 310-345 ms. The 300 ms linger this used to
+	// ms after the send, 0x007F / 0x0080 / 0x007C at 310-345 ms; on 2026-11-19 the 0x007D took
+	// 727-1078 ms, which left 1500 ms about 400 ms of margin - hence 2500. The 300 ms linger this used to
 	// close at sent the acknowledgment to the NEXT connection, where the read-back that stood in
 	// for it could still see the old value.
 	int MuriDvAckWaitMs(DWORD lingerMs)
 	{
-		static int ms = GetConfig()->GetProfileInt("Debug", "MuriDvAckWaitMs", 1500);
+		static int ms = GetConfig()->GetProfileInt("Debug", "MuriDvAckWaitMs", 2500);
 		int floorMs = (lingerMs < 100) ? 100 : (int)lingerMs;
 		return (ms < floorMs) ? floorMs : (ms > 5000) ? 5000 : ms;
 	}
