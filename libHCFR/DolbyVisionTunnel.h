@@ -256,12 +256,23 @@ namespace DolbyVisionTunnel
 	// The two tunnel pixels of the device's DV HDR triplet mode, measured at the
 	// rig: byte 1 = chroma high 8 bits (128 neutral), byte 2 = luma high 8 bits
 	// (2026-11-11: the even pixel carries Cb - a raised byte 1 drew blue - the odd
-	// pixel Cr, which drew red); byte 3 = luma low 4 bits in the HIGH nibble,
-	// chroma low 4 bits in the low nibble (2026-11-17: with the nibbles this way
-	// round the seven colors at code 126 read 0.962 - 1.000 of ColourSpace and
-	// match the 11-11 PGenerator run on all seven; the other way round they were
-	// 8-22% off. 2026-11-19, SEVEN-DV-gen3-colors.chc: all within 1.8% of
-	// ColourSpace except blue at 50%, 2.6%).
+	// pixel Cr, which drew red); byte 3 = chroma low 4 bits in the HIGH nibble,
+	// luma low 4 bits in the low nibble.
+	// Measured bit by bit on 2026-11-19 (bench traces/srcrange/byte3-p2.txt,
+	// neutral gray, byte 3 varied): the high nibble tints the picture and leaves
+	// the luminance alone (on the even pixel toward blue = Cb, on the odd pixel
+	// toward red = Cr); the low nibble raises the luminance 4% with no tint.
+	// With this layout (nibble-n1.txt, and the HCFR run SEVEN-DV-diag5-orig.chc)
+	// all 13 colors read within 0.4% of ColourSpace (white at 50%: 1.0%), xy
+	// within 0.0005; the other order was 1.8 - 2.6% off on yellow and blue.
+	// History: from 2026-11-17 (commit 29ecd35a, "R12") to 2026-11-19 the luma
+	// bits went in the high nibble. That conclusion was wrong. It rested on the
+	// 11-17 12:01 run, which read 8 - 22% off with this layout because the
+	// generator's cat-0x70 setting was ON ("HDR preset 1" in the bench notes,
+	// "BT.2020" in HCFR's settings dialog, which had sent HEX70NUM1 at 11:53).
+	// With it on, the same bytes read green 39.1, red 13.2, blue 4.36 and
+	// yellow xy .434/.537 - the 11-17 figures to 1% - and with it off 49.7 /
+	// 12.1 / 3.65 / .417/.550 (hdrpreset-h1.txt).
 	// Values are clamped to 0..4095 first.
 	inline void TunnelPixels(const int ycc12[3], unsigned char even[3], unsigned char odd[3])
 	{
@@ -270,20 +281,20 @@ namespace DolbyVisionTunnel
 		const int y = v[0], cb = v[1], cr = v[2];
 		even[0] = (unsigned char)(cb >> 4);
 		even[1] = (unsigned char)(y >> 4);
-		even[2] = (unsigned char)(((y & 15) << 4) | (cb & 15));
+		even[2] = (unsigned char)(((cb & 15) << 4) | (y & 15));
 		odd[0]  = (unsigned char)(cr >> 4);
 		odd[1]  = (unsigned char)(y >> 4);
-		odd[2]  = (unsigned char)(((y & 15) << 4) | (cr & 15));
+		odd[2]  = (unsigned char)(((cr & 15) << 4) | (y & 15));
 	}
 
 	// The inverse of TunnelPixels: false when the two pixels disagree on luma.
 	inline bool Ycc12FromTunnelPixels(const unsigned char even[3], const unsigned char odd[3], int ycc12[3])
 	{
-		const int yEven = (even[1] << 4) | (even[2] >> 4);
-		const int yOdd  = (odd[1] << 4) | (odd[2] >> 4);
+		const int yEven = (even[1] << 4) | (even[2] & 15);
+		const int yOdd  = (odd[1] << 4) | (odd[2] & 15);
 		ycc12[0] = yEven;
-		ycc12[1] = (even[0] << 4) | (even[2] & 15);
-		ycc12[2] = (odd[0] << 4) | (odd[2] & 15);
+		ycc12[1] = (even[0] << 4) | (even[2] >> 4);
+		ycc12[2] = (odd[0] << 4) | (odd[2] >> 4);
 		return yEven == yOdd;
 	}
 

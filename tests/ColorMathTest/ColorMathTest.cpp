@@ -7976,21 +7976,23 @@ static void RunT55()
         const unsigned char kp[3] = { 128, 16, 0 };
         CheckPatch("black (signal 0)", zero, k12, kp, kp);
         // seveng_colorcheck.py --predict (level 0.5) gives the high bytes; byte 3
-        // holds the 12-bit values' low bits, luma's in the HIGH nibble and the
-        // chroma's in the low one (R12, rig 2026-11-17: this order matches
-        // ColourSpace within 1% on all seven colors at code 126, and the 11-11
-        // PGenerator run; the order pinned here before was 8-22% off - bench
-        // review-notes/2026-11-08/RESUME-2026-11-09.md, 11-17 12:20 and 14:15,
-        // hcfr-rig SEVEN-DV-4-low2.chc vs CS-SEVEN-DV-updated settings - pri-sec.bcs).
+        // holds the 12-bit values' low bits, the chroma's in the HIGH nibble and
+        // luma's in the low one. Measured bit by bit on 2026-11-19 (bench
+        // traces/srcrange/byte3-p2.txt: the high nibble tints at constant
+        // luminance, the low nibble raises luminance 4% untinted); with this
+        // layout nibble-n1.txt and hcfr-rig app-67be8663/SEVEN-DV-diag5-orig.chc
+        // match ColourSpace within 0.4% on 13 colors. The swapped order pinned
+        // here from 29ecd35a (R12) rested on an 11-17 run taken with the
+        // generator's cat-0x70 (BT.2020) setting on (hdrpreset-h1.txt).
         struct Row { const char* name; double u[3]; int y12[3]; unsigned char ev[3], od[3]; };
         static const Row c[7] = {
-            { "white",   { 1, 1, 1 }, { 2008, 2048, 2048 }, { 128, 125, 128 }, { 128, 125, 128 } },
-            { "red",     { 1, 0, 0 }, {  629, 1843, 2944 }, { 115,  39,  83 }, { 184,  39,  80 } },
-            { "green",   { 0, 1, 0 }, { 1509, 1357, 1234 }, {  84,  94,  93 }, {  77,  94,  82 } },
-            { "blue",    { 0, 0, 1 }, {  382, 2944, 1966 }, { 184,  23, 224 }, { 122,  23, 238 } },
-            { "cyan",    { 0, 1, 1 }, { 1636, 2253, 1152 }, { 140, 102,  77 }, {  72, 102,  64 } },
-            { "magenta", { 1, 0, 1 }, {  755, 2739, 2862 }, { 171,  47,  51 }, { 178,  47,  62 } },
-            { "yellow",  { 1, 1, 0 }, { 1882, 1152, 2130 }, {  72, 117, 160 }, { 133, 117, 162 } } };
+            { "white",   { 1, 1, 1 }, { 2008, 2048, 2048 }, { 128, 125,   8 }, { 128, 125,   8 } },
+            { "red",     { 1, 0, 0 }, {  629, 1843, 2944 }, { 115,  39,  53 }, { 184,  39,   5 } },
+            { "green",   { 0, 1, 0 }, { 1509, 1357, 1234 }, {  84,  94, 213 }, {  77,  94,  37 } },
+            { "blue",    { 0, 0, 1 }, {  382, 2944, 1966 }, { 184,  23,  14 }, { 122,  23, 238 } },
+            { "cyan",    { 0, 1, 1 }, { 1636, 2253, 1152 }, { 140, 102, 212 }, {  72, 102,   4 } },
+            { "magenta", { 1, 0, 1 }, {  755, 2739, 2862 }, { 171,  47,  51 }, { 178,  47, 227 } },
+            { "yellow",  { 1, 1, 0 }, { 1882, 1152, 2130 }, {  72, 117,  10 }, { 133, 117,  42 } } };
         for (int i = 0; i < 7; i++)
         {
             const double rgb[3] = { 0.5 * c[i].u[0], 0.5 * c[i].u[1], 0.5 * c[i].u[2] };
@@ -8015,23 +8017,24 @@ static void RunT55()
                         Fail("T55 (f) %d/%d/%d did not round-trip (back %d/%d/%d)", in[0], in[1], in[2], back[0], back[1], back[2]);
                 }
             }
-        // luma's low bits differ between the two pixels (byte 3's high nibble, R12)
-        const unsigned char e[3] = { 128, 104, 0x00 }, o[3] = { 128, 104, 0x10 };
+        // luma's low bits differ between the two pixels (byte 3's low nibble)
+        const unsigned char e[3] = { 128, 104, 0 }, o[3] = { 128, 104, 1 };
         int back[3];
         if (Ycc12FromTunnelPixels(e, o, back))
             Fail("T55 (f) pixels disagreeing on luma accepted");
         // the rig's nibble probe: luma byte 60, low nibble 15 = 12-bit 975, in byte 3's
-        // high nibble on both pixels (R12)
+        // low nibble on both pixels (byte3-p2.txt, 2026-11-19: 0F/0F = +4% luminance, no tint)
         const int probe[3] = { 60 * 16 + 15, 2048, 2048 };
         unsigned char pe[3], po[3];
         TunnelPixels(probe, pe, po);
-        if (pe[0] != 128 || pe[1] != 60 || pe[2] != 0xF0 || po[2] != 0xF0)
-            Fail("T55 (f) 12-bit 975 not (128, 60, 0xF0): (%d, %d, 0x%02X)", pe[0], pe[1], pe[2]);
-        // chroma low bits in the low nibble: Cb 2048 + 15 on the even pixel only (R12)
+        if (pe[0] != 128 || pe[1] != 60 || pe[2] != 0x0F || po[2] != 0x0F)
+            Fail("T55 (f) 12-bit 975 not (128, 60, 0x0F): (%d, %d, 0x%02X)", pe[0], pe[1], pe[2]);
+        // chroma low bits in the high nibble: Cb 2048 + 15 on the even pixel only
+        // (byte3-p2.txt: F0 on the even pixel alone tints toward blue at constant luminance)
         const int cprobe[3] = { 1664, 2048 + 15, 2048 };
         TunnelPixels(cprobe, pe, po);
-        if (pe[2] != 0x0F || po[2] != 0x00 || pe[0] != 128 || po[0] != 128)
-            Fail("T55 (f) Cb low bits not in the even pixel's low nibble: even 0x%02X odd 0x%02X", pe[2], po[2]);
+        if (pe[2] != 0xF0 || po[2] != 0x00 || pe[0] != 128 || po[0] != 128)
+            Fail("T55 (f) Cb low bits not in the even pixel's high nibble: even 0x%02X odd 0x%02X", pe[2], po[2]);
     }
 
     // (g) out-of-range signals and values clamp
@@ -8056,7 +8059,7 @@ static void RunT55()
         const int wild[3] = { -5, 5000, -1 };
         unsigned char e[3], o[3];
         TunnelPixels(wild, e, o);
-        if (e[0] != 255 || e[1] != 0 || e[2] != 0x0F || o[0] != 0 || o[1] != 0 || o[2] != 0x00)
+        if (e[0] != 255 || e[1] != 0 || e[2] != 0xF0 || o[0] != 0 || o[1] != 0 || o[2] != 0x00)
             Fail("T55 (g) -5/5000/-1 not clamped to 0/4095/0 in the pixels");
     }
 
