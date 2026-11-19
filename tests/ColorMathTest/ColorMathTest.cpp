@@ -8191,6 +8191,19 @@ static void RunT55()
             Fail("T55 (m) the manual's 0x0080 example is %d bytes, not 41", (int)manual.size());
         else if (IsHcfrArmedState(1, &manual[9], p))
             Fail("T55 (m) another VSIF taken for HCFR's");
+        // a device left armed with a full-range packet (round 3) is HCFR's armed state too; a
+        // full-range packet without a run-mode block is not one HCFR sends
+        for (int m = 0; m < 3; m++)
+        {
+            BuildMetadataPacket(modes[m], p, true);
+            if (!IsHcfrArmedState(1, v, p))
+                Fail("T55 (m) armed state with the full-range packet, run mode %d, not recognized", modes[m]);
+            if (IsHcfrArmedState(0, v, p))
+                Fail("T55 (m) VSIF mode Auto with a full-range packet taken for armed");
+        }
+        BuildMetadataPacket(RUN_MODE_DEFAULT, p, true);
+        if (IsHcfrArmedState(1, v, p))
+            Fail("T55 (m) a full-range packet without a run mode taken for HCFR's");
         // VSIF mode User + the Dolby VSIF + the device's default packet - the state after a
         // restore whose 0x007D went back and whose 0x0080 did not - is not armed
         BuildMetadataPacket(RUN_MODE_ABSOLUTE, p);
@@ -8385,6 +8398,116 @@ static void RunT55()
             if (FoundRecordFromHex(bad[k].c_str(), &mode2, v2, m2, &g) || mode2 != 9 || g != 5)
                 Fail("T55 (r) malformed record %d (%d digits) accepted or outputs changed", k, (int)bad[k].size());
         }
+    }
+
+    // (s) full range (round 3, HCFR's patch range 0 - 255). Encoder: R'G'B' = code / 255 (or
+    // / 1023); Y' = 0.2126 R' + 0.7152 G' + 0.0722 B', Cb' = (B' - Y') / 1.8556, Cr' = (R' - Y')
+    // / 1.5748; Y = round(4095 Y'), Cb / Cr = round(2048 + 4095 C'), clamped 0..4095 (BT.2100
+    // full-range quantization at 12 bits). Hand-computed, exact integers:
+    //   8-bit gray 128:  Y' = 128/255 = 0.501961, 4095 Y' = 2055.53 -> 2056; Cb = Cr = 2048
+    //   8-bit red 128:   Y' = 0.2126 x 0.501961 = 0.106717 -> 437.006 -> 437;
+    //                    Cb = 2048 - 4095 x 0.106717 / 1.8556 = 1812.494 -> 1812;
+    //                    Cr = 2048 + 4095 x 0.395244 / 1.5748 = 3075.765 -> 3076
+    //   8-bit black 0:   0, 2048, 2048          8-bit white 255: 4095, 2048, 2048
+    //   10-bit gray 512: 4095 x 512/1023 = 2049.501 -> 2050; 10-bit white 1023: 4095
+    //   clamp: 8-bit red 255 gives Cr 2048 + 4095 x 0.7874 / 1.5748 = 4095.5 -> 4095, Y 870.597
+    //   -> 871, Cb 1578.827 -> 1579; 8-bit blue 255 gives Cb 4095.5 -> 4095, Y 295.659 -> 296,
+    //   Cr 1860.256 -> 1860; codes 300 / -5 clamp Y to 4095 / 0.
+    {
+        struct Fr { const char* name; int code[3]; int bits; int y12[3]; };
+        static const Fr f[] = {
+            { "8-bit gray 128",   { 128, 128, 128 },     8, { 2056, 2048, 2048 } },
+            { "8-bit red 128",    { 128,   0,   0 },     8, {  437, 1812, 3076 } },
+            { "8-bit black 0",    {   0,   0,   0 },     8, {    0, 2048, 2048 } },
+            { "8-bit white 255",  { 255, 255, 255 },     8, { 4095, 2048, 2048 } },
+            { "10-bit gray 512",  { 512, 512, 512 },    10, { 2050, 2048, 2048 } },
+            { "10-bit white",     { 1023, 1023, 1023 }, 10, { 4095, 2048, 2048 } },
+            { "8-bit red 255",    { 255,   0,   0 },     8, {  871, 1579, 4095 } },
+            { "8-bit blue 255",   {   0,   0, 255 },     8, {  296, 4095, 1860 } },
+            { "8-bit code 300",   { 300, 300, 300 },     8, { 4095, 2048, 2048 } },
+            { "8-bit code -5",    {  -5,  -5,  -5 },     8, {    0, 2048, 2048 } } };
+        for (size_t k = 0; k < sizeof(f) / sizeof(f[0]); k++)
+        {
+            int y[3];
+            FullRangeCodeToYcc12(f[k].code, f[k].bits, y);
+            if (y[0] != f[k].y12[0] || y[1] != f[k].y12[1] || y[2] != f[k].y12[2])
+                Fail("T55 (s) %s: Y/Cb/Cr %d/%d/%d, want %d/%d/%d", f[k].name, y[0], y[1], y[2],
+                     f[k].y12[0], f[k].y12[1], f[k].y12[2]);
+        }
+        // the pixels, in the measured byte-3 layout (chroma low bits high, luma low bits low)
+        unsigned char e[3], o[3];
+        const int gray[3] = { 128, 128, 128 }, red[3] = { 128, 0, 0 }, black[3] = { 0, 0, 0 };
+        EncodeFullRangePatch(gray, 8, e, o);
+        if (e[0] != 128 || e[1] != 128 || e[2] != 0x08 || o[0] != 128 || o[1] != 128 || o[2] != 0x08)
+            Fail("T55 (s) gray 128 pixels (%d,%d,%d) (%d,%d,%d), want (128,128,8) twice", e[0], e[1], e[2], o[0], o[1], o[2]);
+        EncodeFullRangePatch(red, 8, e, o);			// Y 437 = 27:5, Cb 1812 = 113:4, Cr 3076 = 192:4
+        if (e[0] != 113 || e[1] != 27 || e[2] != 0x45 || o[0] != 192 || o[1] != 27 || o[2] != 0x45)
+            Fail("T55 (s) red 128 pixels (%d,%d,%d) (%d,%d,%d), want (113,27,0x45) (192,27,0x45)", e[0], e[1], e[2], o[0], o[1], o[2]);
+        EncodeFullRangePatch(black, 8, e, o);
+        if (e[0] != 128 || e[1] != 0 || e[2] != 0 || o[0] != 128 || o[1] != 0 || o[2] != 0)
+            Fail("T55 (s) full-range black pixels not (128,0,0) twice");
+
+        // The full-range packet: the matrix from Kr 0.2126, Kb 0.0722 (Kg 0.7152) at 1/8192 -
+        // 1 -> 8192; 2(1 - Kr) = 1.5748 -> 12900.76 -> 12901; 2Kb(1 - Kb)/Kg = 0.187324 ->
+        // 1534.56 -> -1535; 2Kr(1 - Kr)/Kg = 0.468124 -> 3834.87 -> -3835; 2(1 - Kb) = 1.8556 ->
+        // 15201.08 -> 15201 - and offsets luma 0, chroma 1/2 = 0x08000000.
+        static const int wantM[9] = { 8192, 0, 12901, 8192, -1535, -3835, 8192, 15201, 0 };
+        static const unsigned int wantOff[3] = { 0u, 0x08000000u, 0x08000000u };
+        const int modes[4] = { RUN_MODE_DEFAULT, RUN_MODE_PERCEPTUAL, RUN_MODE_ABSOLUTE, RUN_MODE_RELATIVE };
+        for (int mi = 0; mi < 4; mi++)
+        {
+            unsigned char lp[PACKET_BYTES], lp2[PACKET_BYTES], fp[PACKET_BYTES];
+            BuildMetadataPacket(modes[mi], lp);
+            BuildMetadataPacket(modes[mi], lp2, false);
+            BuildMetadataPacket(modes[mi], fp, true);
+            if (memcmp(lp, lp2, PACKET_BYTES) != 0)
+                Fail("T55 (s) run mode %d: the 16 - 235 packet differs from the default-argument one", modes[mi]);
+            for (int k = 0; k < 9; k++)
+            {
+                const int v = (short)((fp[7 + 2 * k] << 8) | fp[8 + 2 * k]);
+                if (v != wantM[k])
+                    Fail("T55 (s) run mode %d: full-range matrix element %d = %d, want %d", modes[mi], k, v, wantM[k]);
+            }
+            for (int k = 0; k < 3; k++)
+            {
+                const unsigned int v = ((unsigned int)fp[25 + 4 * k] << 24) | ((unsigned int)fp[26 + 4 * k] << 16)
+                                     | ((unsigned int)fp[27 + 4 * k] << 8) | fp[28 + 4 * k];
+                if (v != wantOff[k])
+                    Fail("T55 (s) run mode %d: full-range offset %d = %08X, want %08X", modes[mi], k, v, wantOff[k]);
+            }
+            // everything else as in the 16 - 235 packet: bytes 0..6 and 37..123
+            int diffs = 0;
+            for (int b = 0; b < 124; b++)
+                if ((b < 7 || b >= 37) && fp[b] != lp[b]) diffs++;
+            if (diffs)
+                Fail("T55 (s) run mode %d: %d byte(s) outside the matrix and offsets differ from the 16 - 235 packet", modes[mi], diffs);
+            if (fp[68] != 1)
+                Fail("T55 (s) run mode %d: the \"full range\" byte (68) is %d, want 1 (as in the 16 - 235 packet)", modes[mi], fp[68]);
+            // its own CRC
+            const unsigned int crc = Crc32Mpeg2(fp, 124);
+            const unsigned int tail = ((unsigned int)fp[124] << 24) | ((unsigned int)fp[125] << 16)
+                                    | ((unsigned int)fp[126] << 8) | fp[127];
+            if (crc != tail)
+                Fail("T55 (s) run mode %d: full-range packet CRC %08X, trailer %08X", modes[mi], crc, tail);
+        }
+        // the 16 - 235 packets are byte for byte the device's (as in (b)), with the argument given
+        unsigned char lp[PACKET_BYTES];
+        BuildMetadataPacket(RUN_MODE_ABSOLUTE, lp, false);
+        std::vector<unsigned char> want = Hex(kAbsoluteHex);
+        if (want.size() != 128 || memcmp(lp, &want[0], 128) != 0)
+            Fail("T55 (s) the 16 - 235 Verify packet is no longer the device's 128 bytes");
+        // the full-range Verify packet is byte for byte the one the rig's full-range run sent and
+        // the device echoed (bench traces/srcrange/srcrange-full2.txt, variant X2, 2026-11-19
+        // 13:35; gray 0.95 - 1.02 and colors 0.977 - 1.027 of the legal run, srcrange-full2.csv)
+        static const char* kFullX2Hex =
+            "000000006600002000000032652000fa01f10520003b61000000000000080000"
+            "000800000016d525e603450a082fe00619000002a73d59ffff00000000000000"
+            "000c00010100000fff002a03000000060100000fff055500000004040fff0fff"
+            "00000006ff01000000000000000000000000000000000000000000008f9ed18f";
+        BuildMetadataPacket(RUN_MODE_ABSOLUTE, lp, true);
+        std::vector<unsigned char> x2 = Hex(kFullX2Hex);
+        if (x2.size() != 128 || memcmp(lp, &x2[0], 128) != 0)
+            Fail("T55 (s) the full-range Verify packet differs from the rig's X2 packet");
     }
 }
 

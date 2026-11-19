@@ -146,7 +146,7 @@ extern CString     CGDIGenerator_MuriKey(LPCSTR muriKey);
 extern bool        CGDIGenerator_SixGHdrSlots(const CString& comPort, int eotfOut[8]);
 extern bool        CGDIGenerator_SixGSurveyStep(const CString& comPort, int id, int& ack, int& readBack, CString* dvMsgOut = NULL);
 extern bool        CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& comPort, int setting, CString& msgOut);
-extern bool        CGDIGenerator_MuriDvNeedsLimited(int dvSetting, BOOL b16_235, CString& msgOut);
+extern bool        CGDIGenerator_MuriDvFullRangeNote(int dvSetting, BOOL b16_235, CString& msgOut, bool onlyIfNotShown);
 extern bool        CGDIGenerator_MuriDvTransportCommitted(bool useNet, const CString& ip, const CString& comPort, CString& msgOut);
 extern bool        CGDIGenerator_MuriQueryState(bool useNet, const CString& ip, const CString& comPort, int& timingId, int& csId, int& bt2020, int& hdrMode, int& bitDepth);
 
@@ -1536,10 +1536,12 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	y += 16;
 	// What the two ranges should be for Dolby Vision (Kyle, rig 2026-11-17: the device at RGB
 	// Full all day, as ColourSpace's "RGB444 0-255" in DoVi mode - "Full means it won't
-	// unpredictably rescale our patches"; the tunnel carries video-range codes, see R19).
+	// unpredictably rescale our patches"). HCFR's own patch range is the one the display must
+	// read Dolby Vision in (round 3: both ranges are sent, each with a packet that declares it).
+	// Six lines: the longest translation runs 259 characters on this 202-dlu width.
 	{ CPoint p = M.at(LX, y); m_dvRangeNote.Create(LS(IDS_GEN_MURI_DV_RANGE_NOTE), WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX,
-		CRect(p.x, p.y, p.x + M.w(LW + CW), p.y + M.ht(27)), this); m_dvRangeNote.SetFont(font); }
-	y += 31;
+		CRect(p.x, p.y, p.x + M.w(LW + CW), p.y + M.ht(54)), this); m_dvRangeNote.SetFont(font); }
+	y += 58;
 	{ CPoint p = M.at(CX, y); m_applyBtn.Create(LS(IDS_GEN_APPLY), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, CRect(p.x, p.y, p.x + M.w(58), p.y + M.ht(14)), this, IDC_MURI_APPLY_BTN); m_applyBtn.SetFont(font); }
 	{ CPoint p = M.at(CX + 66, y); m_closeBtn.Create(LS(IDS_GEN_CLOSE), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, CRect(p.x, p.y, p.x + M.w(58), p.y + M.ht(14)), this, IDC_MURI_CLOSE_BTN); m_closeBtn.SetFont(font); }
 	int bottomY = y + 20;
@@ -1724,27 +1726,9 @@ void CMuriSettingsDlg::OnApply()
 	bool net; CString ip, com; MuriXport(net, ip, com);
 	if (net && ip.IsEmpty()) { m_status.SetWindowText(LS(IDS_GEN_ENTER_MURI_IP_FIRST)); return; }
 	if (!net && com.IsEmpty()) { m_status.SetWindowText(LS(IDS_GEN_SELECT_COM_FIRST)); return; }
-	// An Apply that would leave Dolby Vision engaged with a 0-255 patch range is refused here as
-	// at the start of a measurement (R19: on the rig this Apply engaged at RGB_16_235=0), before
-	// anything is sent - whether or not the Dolby Vision choice changed in this Apply: an engaging
-	// choice kept as it was still leaves the device engaged (an output change re-engages it, R11)
-	// or set to engage at the next measurement.
-	// The range is the generator page's as it stands (the one OK will commit), else the
-	// configuration's.
-	{
-		int dvSel = m_dvCombo.GetCurSel(); if (dvSel < 0) dvSel = 0;
-		BOOL lim = GetConfig()->GetProfileInt("GDIGenerator", "RGB_16_235", 1) ? TRUE : FALSE;
-		if (m_pParentWnd && m_pParentWnd->IsKindOf(RUNTIME_CLASS(CGDIGenePropPage)) && m_pParentWnd->GetSafeHwnd()
-			&& m_pParentWnd->GetDlgItem(IDC_RGBLEVEL_RADIO2))
-			lim = m_pParentWnd->IsDlgButtonChecked(IDC_RGBLEVEL_RADIO2) ? TRUE : FALSE;
-		CString refuse;
-		if (CGDIGenerator_MuriDvNeedsLimited(dvSel, lim, refuse))
-		{
-			m_status.SetWindowText(refuse);
-			MessageBox(refuse, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
-			return;
-		}
-	}
+	// Dolby Vision with a 0 - 255 patch range is not refused any more (round 3): the engage sends
+	// full-range codes and the full-range packet; the note on the range follows a successful
+	// Apply (below).
 	// Sel() is -1 for "(unchanged)", which MuriApplyOutput skips like any unchanged value.
 	int tg = Sel(m_tgrpCombo), ti = Sel(m_timingCombo);
 	int timingId = (tg < 0 || ti < 0) ? -1 : CGDIGenerator_MuriTimingId(tg, ti);
@@ -1813,6 +1797,14 @@ void CMuriSettingsDlg::OnApply()
 			MessageBox(dvMsg, CString(CGDIGenerator_MuriModelName()), MB_ICONWARNING);
 		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriDolbyVision"), dv);
 		m_initDv = dv;
+	}
+	// This Apply engaged Dolby Vision, or kept it engaged, with HCFR's patch range at 0 - 255
+	// (the configuration's - the range the engage used): the one note on the range
+	// (CGDIGenerator_MuriDvFullRangeNote), information only.
+	{
+		CString note;
+		if (CGDIGenerator_MuriDvFullRangeNote(dv, GetConfig()->GetProfileInt("GDIGenerator", "RGB_16_235", 1) ? TRUE : FALSE, note, false))
+			MessageBox(note, CString(CGDIGenerator_MuriModelName()), MB_ICONINFORMATION);
 	}
 	EndDialog(IDOK);
 }
@@ -2229,14 +2221,15 @@ void CGDIGenePropPage::OnOK()
 	if ((m_b16_235 ? TRUE : FALSE) != oldRange)
 		GuardCCModeOutputRange(GetConfig()->m_CCMode);
 	// Murideo output with Dolby Vision engaged or set to engage (the stored setting of the model
-	// this page addresses - an engage stores it, a failed Off keeps it): the switch to 0 - 255 is
-	// accepted, but the user is told now, once, that a Dolby Vision measurement will refuse it -
-	// the same rule and text as that refusal (CGDIGenerator_MuriDvNeedsLimited), which stays as it is.
+	// this page addresses - an engage stores it, a failed Off keeps it): the switch to 0 - 255
+	// brings the combination into being, so the one note on the range is said now
+	// (CGDIGenerator_MuriDvFullRangeNote), information only. The next engage - the next
+	// measurement's Init - sends the full-range packet before any patch.
 	if ((m_nDisplayMode == DISPLAY_MURIDEO || m_nDisplayMode == DISPLAY_SIXG) && oldRange && !m_b16_235)
 	{
-		CString warn;
-		if (CGDIGenerator_MuriDvNeedsLimited(GetConfig()->GetProfileInt("GDIGenerator", MURIKEY("MuriDolbyVision"), 0), FALSE, warn))
-			MessageBox(warn, CString(CGDIGenerator_MuriModelName()), MB_ICONWARNING);
+		CString note;
+		if (CGDIGenerator_MuriDvFullRangeNote(GetConfig()->GetProfileInt("GDIGenerator", MURIKEY("MuriDolbyVision"), 0), FALSE, note, false))
+			MessageBox(note, CString(CGDIGenerator_MuriModelName()), MB_ICONINFORMATION);
 	}
 	if (m_nDisplayMode == DISPLAY_ccast && m_castHasDevice)
 	{

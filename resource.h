@@ -2234,7 +2234,6 @@
 #define IDS_PGEN_DV_NEEDS_LIMITED        60203
 #define IDS_GEN_MURI_DV_LABEL            60207
 #define IDS_GEN_MURI_DV_OFF              60208
-#define IDS_GEN_MURI_DV_NEEDS_LIMITED    60209
 #define IDS_GEN_MURI_DV_NO_REPLY         60210
 #define IDS_GEN_MURI_DV_NO_ECHO          60211
 #define IDS_GEN_MURI_DV_SEND_FAIL        60212
@@ -2256,6 +2255,7 @@
 #define IDS_DEVICE_UNVERIFIED            60233
 #define IDS_GEN_MURI_DV_RANGE_NOTE       60234
 #define IDS_GEN_MURI_DV_GAMUT_FAIL       60235
+#define IDS_GEN_MURI_DV_FULL_RANGE       60236
 #define IDC_PROFILE_PANE                1558
 #define IDC_COMBO_DE_TOLERANCE          1549
 #define IDC_COMBO_UPDATE_RING           1550

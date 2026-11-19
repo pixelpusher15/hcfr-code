@@ -603,7 +603,7 @@ namespace { bool DvdoOpen(const CString& comPort, int outputFormat, CString* fwO
 namespace { bool MuriConnect(bool useNet, const CString& ip, const CString& com, bool establish = false); void MuriDisconnect(); void MuriSetTcpPort(int port); void MuriClose(); }
 namespace { bool MuriDvEngage(int runMode, CString& msgOut); bool MuriDvLeaveForNormal(CString& msgOut, CString* noteOut = NULL); bool MuriDvIsEngaged(); }
 bool CGDIGenerator_MuriDvOnRelease();
-bool CGDIGenerator_MuriDvNeedsLimited(int dvSetting, BOOL b16_235, CString& msgOut);
+bool CGDIGenerator_MuriDvFullRangeNote(int dvSetting, BOOL b16_235, CString& msgOut, bool onlyIfNotShown);
 static int MuriReadGamutSetting();		// the device's cat-0x70 value; defined after MuriReadDevState
 void CGDIGenerator_MuriSetModel(int model);		// 0 = Seven-G, 1 = SIX-G - defined with the Murideo tables below
 CString CGDIGenerator_MuriKey(LPCSTR muriKey);
@@ -793,19 +793,20 @@ BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 				// Dolby Vision (Murideo settings), for the device addressed now. Off: nothing
 				// is sent, unless this device still has Dolby Vision state of HCFR's, which
 				// then goes back first (another device's state is never touched here). On: the
-				// tunnel is video range only, so a 0-255 page is refused rather than rewritten
-				// (the decision #274 took for the PGenerator).
+				// engage sends the packet for HCFR's patch range, 16 - 235 or 0 - 255 (round 3:
+				// no refusal any more), and a range changed since the device was engaged arms it
+				// again with the new packet before any patch (MuriDvEngage). With 0 - 255 the
+				// note on the range is said once a session - here only when neither the settings
+				// dialog nor the generator page said it (CGDIGenerator_MuriDvFullRangeNote). It
+				// is information, not an error: m_initShowedError is not set and the run goes on.
 				const int dvSetting = GetConfig()->GetProfileInt("GDIGenerator", CGDIGenerator_MuriKey("MuriDolbyVision"), 0);
 				CString msg;
 				if ( DolbyVisionTunnel::SettingEngages(dvSetting) )
 				{
-					if ( CGDIGenerator_MuriDvNeedsLimited(dvSetting, m_b16_235, msg) )
-					{
-						CString more;		// a device engaged by an earlier run is not left armed
-						if ( ! MuriDvLeaveForNormal(more) ) { msg += _T(" "); msg += more; }
-					}
-					else
-						MuriDvEngage(DolbyVisionTunnel::RunModeForSetting(dvSetting), msg);
+					CString note;
+					if ( MuriDvEngage(DolbyVisionTunnel::RunModeForSetting(dvSetting), msg)
+						&& CGDIGenerator_MuriDvFullRangeNote(dvSetting, GetConfig()->GetProfileInt("GDIGenerator","RGB_16_235",1) ? TRUE : FALSE, note, true) )
+						GetColorApp()->InMeasureMessageBox(note, CGDIGenerator_MuriModelName(), MB_ICONINFORMATION);
 				}
 				else
 					MuriDvLeaveForNormal(msg);	// no-op (nothing sent) unless this device has HCFR's state
@@ -2826,6 +2827,7 @@ namespace {
 		CString	ip, com;
 		bool	engaged;		// HCFR's VSIF and packet are on it and were read back
 		int		runMode;		// DolbyVisionTunnel::RunMode of that packet
+		bool	fullRange;		// that packet is the full-range one (HCFR's patch range 0 - 255 at the engage)
 		bool	haveFound;		// found*: what to put back
 		bool	proven;			// a Murideo answered at this address in THIS session (else: prove it first)
 		bool	restoreAll;		// false: the default metadata and VSIF mode Auto, no VSIF (no record of the rest - see MuriDvEngage)
@@ -2833,7 +2835,7 @@ namespace {
 		BYTE	foundVsif[DolbyVisionTunnel::VSIF_BYTES];
 		BYTE	foundMeta[DolbyVisionTunnel::PACKET_BYTES];
 		int		foundGamut;		// cat 0x70 before the first engage, or FOUND_GAMUT_NOT_RECORDED (MuriDvEnsureGamutOff)
-		MuriDvDevice() : model(0), useNet(false), engaged(false), runMode(DolbyVisionTunnel::RUN_MODE_DEFAULT),
+		MuriDvDevice() : model(0), useNet(false), engaged(false), runMode(DolbyVisionTunnel::RUN_MODE_DEFAULT), fullRange(false),
 			haveFound(false), proven(false), restoreAll(true), foundMode(0), foundGamut(DolbyVisionTunnel::FOUND_GAMUT_NOT_RECORDED)
 		{
 			memset(foundVsif, 0, sizeof(foundVsif));
@@ -3082,14 +3084,30 @@ namespace {
 		return st;
 	}
 
-	// Black while Dolby Vision is engaged: the tunnel pixel for signal 0 on both pixels,
-	// (128, 16, 0), as a full field. A normal-mode black would leave the tunnel.
-	int MuriDvBlack()
+	// Black while Dolby Vision is engaged, as a full field, for the range of the packet on the
+	// device: the tunnel pixel for signal 0, (128, 16, 0), under the video-range packet; code 0
+	// - Y 0, Cb Cr 2048 - (128, 0, 0) under the full-range one. A normal-mode black would leave
+	// the tunnel.
+	int MuriDvBlack(bool fullRange)
 	{
-		const double zero[3] = { 0.0, 0.0, 0.0 };
 		BYTE e[3], o[3];
-		DolbyVisionTunnel::EncodePatch(zero, e, o);
+		if (fullRange)
+		{
+			const int zero[3] = { 0, 0, 0 };
+			DolbyVisionTunnel::EncodeFullRangePatch(zero, 8, e, o);
+		}
+		else
+		{
+			const double zero[3] = { 0.0, 0.0, 0.0 };
+			DolbyVisionTunnel::EncodePatch(zero, e, o);
+		}
 		return MuriDvPatch(e, o, e, o, 100);
+	}
+	// The range of the packet on an engaged device (false when it is not engaged).
+	bool MuriDvEngagedFullRange(const CString& key)
+	{
+		const int i = MuriDvFind(key);
+		return i >= 0 && s_muriDvDevs[i].engaged && s_muriDvDevs[i].fullRange;
 	}
 
 	// The normal-mode black the measurement path would draw (no DV): the same command and
@@ -3258,11 +3276,19 @@ namespace {
 		const int i = MuriDvNow();		// takes in the INI's record when memory has none
 		std::vector<BYTE> got;
 		BYTE pkt[PACKET_BYTES], vsif[VSIF_BYTES];
-		BuildMetadataPacket(runMode, pkt);
+		// The packet declares the range of HCFR's patches - RGB_16_235, the generator page's
+		// range, as it stands at this engage: 16 - 235, the device's own matrix; 0 - 255, the
+		// full-range BT.709 matrix with a zero luma offset (BuildMetadataPacket). The record
+		// keeps it (fullRange), and every DV patch and DV black is encoded for it.
+		const bool full = GetConfig()->GetProfileInt("GDIGenerator", "RGB_16_235", 1) == 0;
+		BuildMetadataPacket(runMode, pkt, full);
 		BuildDolbyVsif(vsif);
-		// Already engaged in this mode: confirm instead of re-arming (a re-sent VSIF can make
-		// the sink re-sync). The device forgets the user VSIF on a power cycle.
-		if (s_muriDvDevs[i].engaged && s_muriDvDevs[i].runMode == runMode)
+		// Already engaged in this mode and range: confirm instead of re-arming (a re-sent VSIF
+		// can make the sink re-sync). The device forgets the user VSIF on a power cycle. A range
+		// changed since the engage (the generator page's OK) arms again below, so the next
+		// engage - every measurement's Init, a settings Apply that engages or re-engages -
+		// sends the packet for the new range before any patch.
+		if (s_muriDvDevs[i].engaged && s_muriDvDevs[i].runMode == runMode && s_muriDvDevs[i].fullRange == full)
 		{
 			std::vector<BYTE> mode;
 			if (MuriDvRead(0x807F, mode, 1) && mode[0] == 1
@@ -3344,7 +3370,7 @@ namespace {
 		else if (memcmp(&got[0], pkt, PACKET_BYTES) != 0) { kw = 0x807D; fail = IDS_GEN_MURI_DV_NO_ECHO; }
 		else if (!MuriDvRead(0x8080, got, VSIF_BYTES)) { kw = 0x8080; fail = IDS_GEN_MURI_DV_NO_REPLY; }
 		else if (memcmp(&got[0], vsif, VSIF_BYTES) != 0) { kw = 0x8080; fail = IDS_GEN_MURI_DV_NO_ECHO; }
-		else if ((st = MuriDvBlack()) > 0 || st == DVSEND_NOT_SENT)
+		else if ((st = MuriDvBlack(full)) > 0 || st == DVSEND_NOT_SENT)
 		{ kw = 0x007C; fail = (st > 0) ? IDS_GEN_MURI_DV_PATCH_REFUSED : IDS_GEN_MURI_DV_SEND_FAIL; }
 		if (fail == IDS_GEN_MURI_DV_SEND_FAIL && (st == DVSEND_NOT_SENT || st == DVSET_UNREACHABLE))
 			s_muriDvDevs[i].proven = false;		// the restore below proves it again first
@@ -3360,6 +3386,7 @@ namespace {
 		}
 		s_muriDvDevs[i].engaged = true;
 		s_muriDvDevs[i].runMode = runMode;
+		s_muriDvDevs[i].fullRange = full;
 		return true;
 	}
 
@@ -3630,15 +3657,23 @@ CString CGDIGenerator_MuriKey(LPCSTR muriKey)
 
 static bool MuriSendBlackKnown(int csId, int depth);	// defined after MuriSessionColorSpace
 
-// The one rule for a Dolby Vision setting against HCFR's patch range, for Init, the Murideo
-// settings dialog's Apply (R19) and the re-engage after an output Apply (R11): the tunnel
-// carries video levels only, so a setting that engages with a 0-255 page is refused - never
-// rewritten - with IDS_GEN_MURI_DV_NEEDS_LIMITED (the decision #274 took for the PGenerator).
-// True = refused, msgOut set.
-bool CGDIGenerator_MuriDvNeedsLimited(int dvSetting, BOOL b16_235, CString& msgOut)
+// Dolby Vision with HCFR's patch range at 0 - 255 is a real setup (Kyle, 2026-11-19, from Light
+// Illusion's public Dolby Vision page: in Calibrate / Relative, LG TVs use their own range -
+// limited up to 2025 models, full on 2026 webOS models - on the SIX-G and SEVEN-G too), so it is
+// no longer refused: the engage sends full-range codes and the full-range packet (MuriDvEngage).
+// What the user is told instead is this one informative note, IDS_GEN_MURI_DV_FULL_RANGE, when
+// the combination comes into being: the settings dialog's Apply that engages or keeps Dolby
+// Vision engaged with 0 - 255, the generator page's OK that switches to 0 - 255 while Dolby
+// Vision is set, and the first measurement Init of a session that finds it (onlyIfNotShown) if
+// neither of those said it this session. True with msgOut set when the setting engages and the
+// range is 0 - 255 (and, with onlyIfNotShown, the note was not said yet); marks it said.
+static bool s_muriDvFullNoteShown = false;
+bool CGDIGenerator_MuriDvFullRangeNote(int dvSetting, BOOL b16_235, CString& msgOut, bool onlyIfNotShown)
 {
 	if (!DolbyVisionTunnel::SettingEngages(dvSetting) || b16_235) return false;
-	msgOut.Format(LS(IDS_GEN_MURI_DV_NEEDS_LIMITED), CGDIGenerator_MuriModelName(), CGDIGenerator_MuriModelName());
+	if (onlyIfNotShown && s_muriDvFullNoteShown) return false;
+	msgOut = LS(IDS_GEN_MURI_DV_FULL_RANGE);
+	s_muriDvFullNoteShown = true;
 	return true;
 }
 
@@ -3709,19 +3744,11 @@ bool CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString
 	// timing or format change dropped the sink to SDR, and HCFR used to re-engage only at the
 	// next patch, leaving SDR on screen under a held record. Now it re-engages at once, in the
 	// same run mode - the engage ends on the DV black - and the 0x008C black above is not sent.
-	// The patch-range rule still holds (CGDIGenerator_MuriDvNeedsLimited): refused, the device
-	// stays out of Dolby Vision and gets the normal black instead.
+	// The re-engage sends the packet for HCFR's patch range as it stands, 16 - 235 or 0 - 255.
 	CString dvMsg;
 	bool dvFailed = false;
-	if (reengageMode >= 0)
-	{
-		const int setting = GetConfig()->GetProfileInt("GDIGenerator", CGDIGenerator_MuriKey("MuriDolbyVision"), 0);
-		const BOOL lim = GetConfig()->GetProfileInt("GDIGenerator", "RGB_16_235", 1) ? TRUE : FALSE;
-		if (CGDIGenerator_MuriDvNeedsLimited(setting, lim, dvMsg))
-			reengageMode = -1;
-		else if (!MuriDvEngage(reengageMode, dvMsg))
-			dvFailed = true;		// MuriDvEngage put back what it found and ended on a normal black
-	}
+	if (reengageMode >= 0 && !MuriDvEngage(reengageMode, dvMsg))
+		dvFailed = true;		// MuriDvEngage put back what it found and ended on a normal black
 	if (landed && reengageMode < 0)
 		MuriSendBlackKnown((landed & (1u << 1)) ? csId : -1, (landed & (1u << 4)) ? bitDepth : -1);
 	if (failed) return false;
@@ -3802,7 +3829,7 @@ bool CGDIGenerator_MuriDvOnRelease()
 		MuriConnect(d.useNet, d.ip, d.com, true);
 	if (MuriDvKeyNow() != d.key)
 		return true;		// engaged but not reachable: a normal black could not get there either
-	if (MuriDvBlack() > 0)
+	if (MuriDvBlack(d.fullRange) > 0)
 	{
 		int kw = 0;
 		if (!MuriDvRestore(i, &kw))
@@ -3931,7 +3958,7 @@ bool CGDIGenerator_MuriPatternsOff(bool useNet, const CString& ip, const CString
 	bool ok;
 	if (MuriDvIsEngaged())
 	{
-		const int st = MuriDvBlack();
+		const int st = MuriDvBlack(MuriDvEngagedFullRange(MuriDvKeyNow()));
 		ok = (st == 0 || st == DVSEND_NO_ACK);
 	}
 	else
@@ -4522,11 +4549,14 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 	int bgB = PiBackground8ToCode(B1, lim, bits);
 	int win = (int)m_displayWindow.m_rectSizePercent; if (win <= 0 || win > 100) win = 100;
 
-	// Dolby Vision engaged: the patch goes out as DV HDR tunnel pixels. The stimulus maps to
-	// the signal the way the PGenerator DV path maps it - the video-range code HCFR would send
-	// (16-235, or 64-940 at 10 bits), as 0..1 - and DolbyVisionTunnel encodes that signal with
-	// the inverse of the packet's own YCbCr-to-RGB matrix. Init refuses 0-255 under DV, so the
-	// codes above are already these when DV was engaged at Init. No wire record is made on this
+	// Dolby Vision engaged: the patch goes out as DV HDR tunnel pixels, for the range of the
+	// packet the engage sent (the record's fullRange - HCFR's patch range at that engage; Init
+	// engages before the run, so it is the range of the codes above). 16 - 235: the stimulus
+	// maps to the signal the way the PGenerator DV path maps it - the video-range code HCFR
+	// would send (16-235, or 64-940 at 10 bits), as 0..1 - and DolbyVisionTunnel encodes that
+	// signal with the inverse of the packet's own YCbCr-to-RGB matrix. 0 - 255: the full-range
+	// code (0-255, or 0-1023 at 10 bits) goes through DolbyVisionTunnel's full-range encoder,
+	// which matches the full-range packet's matrix. No wire record is made on this
 	// path (none is on the normal Murideo path either): a 12-bit YCbCr tunnel pixel is not the
 	// RGB code a CColorWireSetup states, so the readings carry realDrive false (WireSetup.h).
 	// Engaged or not is decided by the CONFIGURED device, not by whatever the port has open
@@ -4537,7 +4567,16 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 		|| MuriDvIsEngaged();
 	int dvRefused = 0;		// the device's non-zero status for a DV patch
 	BYTE dvFgEven[3], dvFgOdd[3], dvBgEven[3], dvBgOdd[3];
-	if (dv)
+	const CString dvKeyCfg = MuriDvKey(s_muriModel, m_muriUseNetwork != 0, m_muriIp, m_muriComPort);
+	const bool dvFull = MuriDvIsEngagedKey(dvKeyCfg) ? MuriDvEngagedFullRange(dvKeyCfg) : MuriDvEngagedFullRange(MuriDvKeyNow());
+	if (dv && dvFull)
+	{
+		const int fc[3] = { PiPercentToCode(clr[0], false, bits), PiPercentToCode(clr[1], false, bits), PiPercentToCode(clr[2], false, bits) };
+		const int bc[3] = { PiBackground8ToCode(R1, false, bits), PiBackground8ToCode(G1, false, bits), PiBackground8ToCode(B1, false, bits) };
+		DolbyVisionTunnel::EncodeFullRangePatch(fc, bits, dvFgEven, dvFgOdd);
+		DolbyVisionTunnel::EncodeFullRangePatch(bc, bits, dvBgEven, dvBgOdd);
+	}
+	else if (dv)
 	{
 		const double sig[3] = {
 			DolbyVisionTunnel::SignalFromVideoCode(PiPercentToCode(clr[0], true, bits), bits),

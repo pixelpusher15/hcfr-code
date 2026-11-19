@@ -39,6 +39,14 @@
 // odd pixel Cr with luma. HCFR encodes the R'G'B' signal (PQ-coded, 0..1) into
 // those pixels with the inverse of the YCbCr-to-RGB matrix the packet itself
 // declares, so the TV's decode returns the signal HCFR asked for.
+//
+// Two ranges, chosen by HCFR's patch range (the generator page's 16 - 235 / 0 -
+// 255): video-range codes under the device's own packet (video-range luma), or
+// full-range codes under a packet whose matrix is the full-range BT.709 one with a
+// zero luma offset (BuildMetadataPacket's fullRange; FullRangeCodeToYcc12). Rig,
+// 2026-11-19 (bench traces/srcrange/srcrange-full2.csv, Verify, A80J): full-range
+// codes under the standard packet read gray 0.09 - 1.28 of the legal run; under the
+// full-range packet gray 0.95 - 1.02 and colors 0.977 - 1.027 of it.
 
 #ifndef DOLBYVISIONTUNNEL_H_INCLUDED
 #define DOLBYVISIONTUNNEL_H_INCLUDED
@@ -89,6 +97,29 @@ namespace DolbyVisionTunnel
 		0x2566, -0x06D9, -0x111E,
 		0x2566,  0x43D9,  0x0000 };
 	static const unsigned int kYccOffset[3] = { 0x01000000u, 0x08000000u, 0x08000000u };
+
+	// BT.709's luma weights (ITU-R BT.709-6, Part 2, item 3.2: E'Y = 0.2126 E'R + 0.7152 E'G
+	// + 0.0722 E'B); Kg = 1 - Kr - Kb. The full-range matrix and encoder derive everything from
+	// these two.
+	static const double kKr709 = 0.2126, kKb709 = 0.0722;
+
+	// The full-range packet's YCbCr-to-RGB matrix (signed 16-bit / 8192, row-major, columns Y,
+	// Cb, Cr) and offsets (2^-28 units): BT.709's Y'CbCr equations inverted with no luma
+	// scaling - R' = Y' + 2(1 - Kr) Cr', G' = Y' - 2Kb(1 - Kb)/Kg Cb' - 2Kr(1 - Kr)/Kg Cr',
+	// B' = Y' + 2(1 - Kb) Cb' - each rounded to the nearest 1/8192: 8192, 0, 12901 / 8192,
+	// -1535, -3835 / 8192, 15201, 0. Offsets: luma 0, chroma 1/2 (0x08000000).
+	inline void FullRangeYccToRgb(short m[9], unsigned int offset[3])
+	{
+		const double kg = 1.0 - kKr709 - kKb709;
+		const double v[9] = {
+			1.0, 0.0, 2.0 * (1.0 - kKr709),
+			1.0, -2.0 * kKb709 * (1.0 - kKb709) / kg, -2.0 * kKr709 * (1.0 - kKr709) / kg,
+			1.0, 2.0 * (1.0 - kKb709), 0.0 };
+		for (int i = 0; i < 9; i++) m[i] = (short)floor(v[i] * 8192.0 + 0.5);
+		offset[0] = 0u;
+		offset[1] = 0x08000000u;
+		offset[2] = 0x08000000u;
+	}
 
 	// The packet's RGB-to-LMS matrix, signed 16-bit / 16384: P3-D65 primaries
 	// through the D65-normalized Hunt-Pointer-Estevez cone matrix (Fairchild,
@@ -195,13 +226,25 @@ namespace DolbyVisionTunnel
 	// level 255 = run mode + 5 zero bytes, only when a run mode is given. With
 	// RUN_MODE_DEFAULT the result is the device's default packet (the UART
 	// document's Table-37 example). Any other run mode value is written as given.
-	inline void BuildMetadataPacket(int runMode, unsigned char out[PACKET_BYTES])
+	// fullRange: the full-range packet - the same bytes but for the YCbCr-to-RGB
+	// matrix and offsets (FullRangeYccToRgb) and the CRC. The byte called "full
+	// range" above stays 1: it is 1 in the device's own packet too.
+	inline void BuildMetadataPacket(int runMode, unsigned char out[PACKET_BYTES], bool fullRange = false)
 	{
+		short ycc[9];
+		unsigned int yccOff[3];
+		if (fullRange)
+			FullRangeYccToRgb(ycc, yccOff);
+		else
+		{
+			for (int i = 0; i < 9; i++) ycc[i] = kYccToRgb[i];
+			for (int i = 0; i < 3; i++) yccOff[i] = kYccOffset[i];
+		}
 		for (int i = 0; i < PACKET_BYTES; i++) out[i] = 0;
 		int at = 5;							// body starts after 00 00 00 + length
 		Detail::Put16(out, at, 0);			// two id bytes
-		for (int i = 0; i < 9; i++) Detail::Put16(out, at, (unsigned short)kYccToRgb[i]);
-		for (int i = 0; i < 3; i++) Detail::Put32(out, at, kYccOffset[i]);
+		for (int i = 0; i < 9; i++) Detail::Put16(out, at, (unsigned short)ycc[i]);
+		for (int i = 0; i < 3; i++) Detail::Put32(out, at, yccOff[i]);
 		for (int i = 0; i < 9; i++) Detail::Put16(out, at, (unsigned short)kRgbToLms[i]);
 		Detail::Put16(out, at, 0xFFFF);		// EOTF
 		Detail::Put16(out, at, 0);
@@ -306,6 +349,39 @@ namespace DolbyVisionTunnel
 		TunnelPixels(ycc, even, odd);
 	}
 
+	// Full-range R'G'B' codes (0..255, or 0..1023 when bits is 10) as 12-bit Y'CbCr for the
+	// full-range packet: R', G', B' = code / 255 (or / 1023); BT.709's Y' = Kr R' + Kg G' +
+	// Kb B', Cb' = (B' - Y') / (2(1 - Kb)), Cr' = (R' - Y') / (2(1 - Kr)); quantized as ITU-R
+	// BT.2100 quantizes full-range signals at 12 bits: Y = round(4095 Y'), Cb = round(2048 +
+	// 4095 Cb'), Cr = round(2048 + 4095 Cr'), each clamped to 0..4095. Full black is 0, 2048,
+	// 2048; 8-bit gray 128 is Y 2056.
+	inline void FullRangeCodeToYcc12(const int code[3], int bits, int ycc12[3])
+	{
+		const double top = (bits > 8) ? 1023.0 : 255.0;
+		const double r = code[0] / top, g = code[1] / top, b = code[2] / top;
+		const double kg = 1.0 - kKr709 - kKb709;
+		const double y = kKr709 * r + kg * g + kKb709 * b;
+		const double v[3] = {
+			4095.0 * y,
+			2048.0 + 4095.0 * (b - y) / (2.0 * (1.0 - kKb709)),
+			2048.0 + 4095.0 * (r - y) / (2.0 * (1.0 - kKr709)) };
+		for (int k = 0; k < 3; k++)
+		{
+			double q = floor(v[k] + 0.5);
+			if (!(q >= 0.0)) q = 0.0;
+			if (q > 4095.0) q = 4095.0;
+			ycc12[k] = (int)q;
+		}
+	}
+
+	// One full-range patch: codes -> the even and odd tunnel pixels.
+	inline void EncodeFullRangePatch(const int code[3], int bits, unsigned char even[3], unsigned char odd[3])
+	{
+		int ycc[3];
+		FullRangeCodeToYcc12(code, bits, ycc);
+		TunnelPixels(ycc, even, odd);
+	}
+
 	// The signal a video-range code stands for, the way the PGenerator DV path
 	// maps HCFR's stimulus: (code - 16) / 219 at 8 bits, (code - 64) / 876 at 10.
 	// Not clamped: the encoder clamps.
@@ -394,8 +470,8 @@ namespace DolbyVisionTunnel
 	}
 
 	// True when a device holds exactly what HCFR arms: VSIF mode User, the Dolby VSIF and
-	// one of HCFR's run-mode packets. Such a device was left engaged by an earlier session,
-	// so what it holds now is not what to put back.
+	// one of HCFR's run-mode packets, video-range or full-range. Such a device was left
+	// engaged by an earlier session, so what it holds now is not what to put back.
 	inline bool IsHcfrArmedState(int vsifMode, const unsigned char vsif[VSIF_BYTES], const unsigned char meta[PACKET_BYTES])
 	{
 		if (vsifMode != 1) return false;
@@ -403,14 +479,15 @@ namespace DolbyVisionTunnel
 		BuildDolbyVsif(v);
 		for (int i = 0; i < VSIF_BYTES; i++) if (v[i] != vsif[i]) return false;
 		const int modes[3] = { RUN_MODE_PERCEPTUAL, RUN_MODE_ABSOLUTE, RUN_MODE_RELATIVE };
-		for (int m = 0; m < 3; m++)
-		{
-			unsigned char p[PACKET_BYTES];
-			BuildMetadataPacket(modes[m], p);
-			int i = 0;
-			while (i < PACKET_BYTES && p[i] == meta[i]) i++;
-			if (i == PACKET_BYTES) return true;
-		}
+		for (int full = 0; full < 2; full++)
+			for (int m = 0; m < 3; m++)
+			{
+				unsigned char p[PACKET_BYTES];
+				BuildMetadataPacket(modes[m], p, full != 0);
+				int i = 0;
+				while (i < PACKET_BYTES && p[i] == meta[i]) i++;
+				if (i == PACKET_BYTES) return true;
+			}
 		return false;
 	}
 
