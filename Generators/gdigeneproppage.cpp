@@ -1705,8 +1705,11 @@ void CMuriSettingsDlg::OnApply()
 	bool net; CString ip, com; MuriXport(net, ip, com);
 	if (net && ip.IsEmpty()) { m_status.SetWindowText(LS(IDS_GEN_ENTER_MURI_IP_FIRST)); return; }
 	if (!net && com.IsEmpty()) { m_status.SetWindowText(LS(IDS_GEN_SELECT_COM_FIRST)); return; }
-	// Engaging Dolby Vision with a 0-255 patch range is refused here as at the start of a
-	// measurement (R19: on the rig this Apply engaged at RGB_16_235=0), before anything is sent.
+	// An Apply that would leave Dolby Vision engaged with a 0-255 patch range is refused here as
+	// at the start of a measurement (R19: on the rig this Apply engaged at RGB_16_235=0), before
+	// anything is sent - whether or not the Dolby Vision choice changed in this Apply: an engaging
+	// choice kept as it was still leaves the device engaged (an output change re-engages it, R11)
+	// or set to engage at the next measurement.
 	// The range is the generator page's as it stands (the one OK will commit), else the
 	// configuration's.
 	{
@@ -1716,7 +1719,7 @@ void CMuriSettingsDlg::OnApply()
 			&& m_pParentWnd->GetDlgItem(IDC_RGBLEVEL_RADIO2))
 			lim = m_pParentWnd->IsDlgButtonChecked(IDC_RGBLEVEL_RADIO2) ? TRUE : FALSE;
 		CString refuse;
-		if (dvSel != m_initDv && CGDIGenerator_MuriDvNeedsLimited(dvSel, lim, refuse))
+		if (CGDIGenerator_MuriDvNeedsLimited(dvSel, lim, refuse))
 		{
 			m_status.SetWindowText(refuse);
 			MessageBox(refuse, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
