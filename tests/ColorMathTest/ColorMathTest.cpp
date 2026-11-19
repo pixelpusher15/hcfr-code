@@ -8293,6 +8293,22 @@ static void RunT55()
                 Fail("T55 (p) DV-on found state not put back as VSIF mode Auto + the device's default packet (mode %d)", mode);
         }
     }
+
+    // (q) the black a settings Apply / "Patterns off" sends is the black of HCFR's patch range
+    // at the frame's depth (rig 2026-11-19 11:20:07: code 0 went out with the page at 16 - 235).
+    // 16 - 235: the 0% code of PiPercentToCode at 8 and 10 bits (16, 64), 16 << 4 = 256 at 12;
+    // 0 - 255: code 0 at every depth. Exact integers.
+    {
+        if (MurideoBlackCode(true, 0) != 16 || MurideoBlackCode(true, 0) != PiPercentToCode(0.0, true, 8))
+            Fail("T55 (q) 16 - 235 black at 8 bits = %d, want 16", MurideoBlackCode(true, 0));
+        if (MurideoBlackCode(true, 1) != 64 || MurideoBlackCode(true, 1) != PiPercentToCode(0.0, true, 10))
+            Fail("T55 (q) 16 - 235 black at 10 bits = %d, want 64", MurideoBlackCode(true, 1));
+        if (MurideoBlackCode(true, 2) != 256)
+            Fail("T55 (q) 16 - 235 black at 12 bits = %d, want 256", MurideoBlackCode(true, 2));
+        for (int d = 0; d <= 2; d++)
+            if (MurideoBlackCode(false, d) != 0 || PiPercentToCode(0.0, false, (d == 1) ? 10 : 8) != 0)
+                Fail("T55 (q) 0 - 255 black at depth byte %d = %d, want 0", d, MurideoBlackCode(false, d));
+    }
 }
 
 int main(int argc, char* argv[])

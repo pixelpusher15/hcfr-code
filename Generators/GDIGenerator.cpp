@@ -4045,14 +4045,23 @@ static bool MuriReadDevState(MuriDevState& st)
 	return st.timing >= 0 || st.cs >= 0 || st.gamut >= 0 || st.hdr >= 0 || st.depth >= 0;
 }
 
-// A full black 0x008C patch on the transport MuriConnect selected: code 0 over a code-0 surround,
-// full size. The colour-space byte rewrites the device's cat-99 register (see MuriCmdRgbTriplet),
+// A full black 0x008C patch on the transport MuriConnect selected: the black of HCFR's patch range
+// (RGB_16_235, the range every patch is encoded in) over the same surround, full size, at the depth
+// the frame declares (DolbyVisionTunnel::MurideoBlackCode). It used to be code 0 whatever the range:
+// with the page at 16 - 235 a settings Apply ended on code 0 (rig 2026-11-19 11:20:07), below the
+// black every patch of the run is drawn on.
+// The colour-space byte rewrites the device's cat-99 register (see MuriCmdRgbTriplet),
 // so it must be the one the device is in: the caller's when it knows it, else the device's own,
 // else the last one Apply recorded, else 0 - what an unconfigured session sends (see Init).
 // The depth byte follows the same order, ending at the page's level depth.
 static bool MuriSendBlackKnown(int csId, int depth)
 {
-	if (s_muriModel == 1) return SixGCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100);	// 0x006C has no depth or colour-space byte
+	const bool lim = GetConfig()->GetProfileInt("GDIGenerator", "RGB_16_235", 1) != 0;
+	if (s_muriModel == 1)		// 0x006C has no depth or colour-space byte: 8-bit codes
+	{
+		const int k8 = DolbyVisionTunnel::MurideoBlackCode(lim, 0);
+		return SixGCmdRgbTriplet(k8, k8, k8, k8, k8, k8, 100);
+	}
 	if (csId < 0 || depth < 0)
 	{
 		MuriDevState st;
@@ -4064,7 +4073,8 @@ static bool MuriSendBlackKnown(int csId, int depth)
 	if (csId < 0 || csId > 4) csId = 0;
 	if (depth < 0 || depth > 2) depth = GetConfig()->GetUse10bitLevels() ? 1 : 0;
 	MuriSetTcpPort(GetConfig()->GetProfileInt("GDIGenerator","MuriTcpPort",23));	// network patches go over raw TCP
-	return MuriCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100, depth, csId);
+	const int k = DolbyVisionTunnel::MurideoBlackCode(lim, depth);
+	return MuriCmdRgbTriplet(k, k, k, k, k, k, 100, depth, csId);
 }
 
 // Serial equivalent of MuriStatusReadout: query the individual read keywords and map

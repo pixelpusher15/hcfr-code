@@ -368,6 +368,18 @@ namespace DolbyVisionTunnel
 		return -1;
 	}
 
+	// The black of HCFR's patch range in a Murideo 0x008C frame whose depth byte is d (0 = 8,
+	// 1 = 10, 2 = 12 bit): code 0 for a 0 - 255 page; for 16 - 235, video black 16 at the
+	// frame's depth (64 at 10 bits, 256 at 12) - at 8 and 10 bits the code PiPercentToCode
+	// gives a 0% patch, so the black is the one a sweep's own 0% patch would be. Used for the
+	// black a settings Apply and "Patterns off" leave up (rig 2026-11-19 11:20:07: the Apply
+	// black went out as code 0 with HCFR's patch range at 16 - 235).
+	inline int MurideoBlackCode(bool limitedRange, int depthByte)
+	{
+		if (!limitedRange) return 0;
+		return (depthByte == 2) ? 256 : (depthByte == 1) ? 64 : 16;
+	}
+
 	// True when a device holds exactly what HCFR arms: VSIF mode User, the Dolby VSIF and
 	// one of HCFR's run-mode packets. Such a device was left engaged by an earlier session,
 	// so what it holds now is not what to put back.
