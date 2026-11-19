@@ -8337,6 +8337,55 @@ static void RunT55()
             if (MurideoBlackCode(false, d) != 0 || PiPercentToCode(0.0, false, (d == 1) ? 10 : 8) != 0)
                 Fail("T55 (q) 0 - 255 black at depth byte %d = %d, want 0", d, MurideoBlackCode(false, d));
     }
+
+    // (r) the found state's INI record: VSIF mode, VSIF, metadata, then the generator's cat-0x70
+    // setting found before the first engage (0 / 1), 0xFF when not recorded - 161 bytes, 322 hex
+    // digits. A record of the previous build (160 bytes, 320 digits) reads with the setting not
+    // recorded, so Off leaves it alone. Exact bytes; nothing else is a record.
+    {
+        unsigned char v[VSIF_BYTES], m[PACKET_BYTES], v2[VSIF_BYTES], m2[PACKET_BYTES], mode2 = 9;
+        BuildDolbyVsif(v);
+        BuildMetadataPacket(RUN_MODE_RELATIVE, m);
+        if (FOUND_RECORD_V1_BYTES != 160 || FOUND_RECORD_BYTES != 161 || FOUND_GAMUT_NOT_RECORDED != -1)
+            Fail("T55 (r) record sizes %d / %d, not-recorded %d: want 160 / 161 / -1",
+                 (int)FOUND_RECORD_V1_BYTES, (int)FOUND_RECORD_BYTES, (int)FOUND_GAMUT_NOT_RECORDED);
+        char hex[2 * FOUND_RECORD_BYTES + 1];
+        const int gamuts[3] = { 0, 1, FOUND_GAMUT_NOT_RECORDED };
+        const char* tails[3] = { "00", "01", "FF" };
+        for (int k = 0; k < 3; k++)
+        {
+            FoundRecordToHex(1, v, m, gamuts[k], hex);
+            int g = 77; mode2 = 9;
+            memset(v2, 0, sizeof(v2)); memset(m2, 0, sizeof(m2));
+            if (strlen(hex) != 322 || strcmp(hex + 320, tails[k]) != 0)
+                Fail("T55 (r) cat-0x70 value %d written as \"%s\", want 322 digits ending %s", gamuts[k], hex + 320, tails[k]);
+            if (!FoundRecordFromHex(hex, &mode2, v2, m2, &g) || mode2 != 1 || g != gamuts[k]
+                || memcmp(v, v2, VSIF_BYTES) != 0 || memcmp(m, m2, PACKET_BYTES) != 0)
+                Fail("T55 (r) record with cat-0x70 value %d does not round-trip (mode %d, value %d)", gamuts[k], mode2, g);
+        }
+        // the first 320 digits are the previous build's record, byte for byte
+        unsigned char all[160];
+        all[0] = 1; memcpy(all + 1, v, VSIF_BYTES); memcpy(all + 1 + VSIF_BYTES, m, PACKET_BYTES);
+        char old[321];
+        BytesToHex(all, 160, old);
+        if (strncmp(hex, old, 320) != 0)
+            Fail("T55 (r) the first 320 digits differ from the previous build's record");
+        int g = 5; mode2 = 9;
+        memset(v2, 0, sizeof(v2)); memset(m2, 0, sizeof(m2));
+        if (!FoundRecordFromHex(old, &mode2, v2, m2, &g) || g != FOUND_GAMUT_NOT_RECORDED || mode2 != 1
+            || memcmp(v, v2, VSIF_BYTES) != 0 || memcmp(m, m2, PACKET_BYTES) != 0)
+            Fail("T55 (r) a 320-digit record of the previous build not read with the setting not recorded (value %d)", g);
+        // 321 and 324 digits, a bad last digit, an empty value: refused, outputs untouched
+        FoundRecordToHex(1, v, m, 1, hex);
+        const std::string s322(hex);
+        const std::string bad[4] = { s322.substr(0, 321), s322 + "00", s322.substr(0, 321) + "G", std::string() };
+        for (int k = 0; k < 4; k++)
+        {
+            mode2 = 9; g = 5;
+            if (FoundRecordFromHex(bad[k].c_str(), &mode2, v2, m2, &g) || mode2 != 9 || g != 5)
+                Fail("T55 (r) malformed record %d (%d digits) accepted or outputs changed", k, (int)bad[k].size());
+        }
+    }
 }
 
 int main(int argc, char* argv[])

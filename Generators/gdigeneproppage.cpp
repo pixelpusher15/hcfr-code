@@ -25,6 +25,7 @@
 #include "ColorHCFR.h"
 #include "GDIGenerator.h"
 #include "PGenProtocol.h"
+#include "../libHCFR/DolbyVisionTunnel.h"	// Murideo settings: which Dolby Vision choices engage
 #include <uxtheme.h>
 #include <vsstyle.h>
 #pragma comment(lib, "uxtheme.lib")
@@ -1329,6 +1330,7 @@ BEGIN_MESSAGE_MAP(CMuriSettingsDlg, CDialog)
 	ON_BN_CLICKED(IDC_MURI_NET_CHECK, OnNetToggle)
 	ON_CBN_SELCHANGE(IDC_MURI_TGRP_COMBO, OnTgrpChange)
 	ON_CBN_SELCHANGE(IDC_MURI_FMT_COMBO, OnFmtChange)
+	ON_CBN_SELCHANGE(IDC_MURI_DV_COMBO, OnDvChange)
 	ON_MESSAGE(WM_MURI_DLG_READSTATE, OnReadDeviceState)
 END_MESSAGE_MAP()
 
@@ -1434,6 +1436,22 @@ void CMuriSettingsDlg::OnFmtChange()
 	// See CDvdoSettingsDlg::OnFmtChange - forcing on load is deliberate.
 	if (!isRgb) SelValue(m_rangeCombo, 1);		// Limited
 	m_rangeCombo.EnableWindow(isRgb);
+}
+
+// While the Dolby Vision choice engages, the Color space (cat 0x70) and Dynamic range (cat
+// 0x6F) combos are greyed out - the pattern OnFmtChange uses for the range - and Apply sends
+// neither (OnApply). Dolby Vision needs cat 0x70 at 0 (BT.709): with it at 1 every color
+// measured wrong (rig 2026-11-19, bench traces/srcrange/hdrpreset-h1.txt), and the engage
+// itself now sets it to 0 and puts the found value back at Off (GDIGenerator.cpp,
+// MuriDvEnsureGamutOff). An HDR10 / HLG / Custom choice under a Dolby Vision signal has no
+// meaning either. The stored MuriBt2020 and MuriHdrMode stay as they are, for when Dolby Vision
+// is Off again.
+void CMuriSettingsDlg::OnDvChange()
+{
+	int dv = m_dvCombo.GetCurSel(); if (dv < 0) dv = 0;
+	const BOOL allow = DolbyVisionTunnel::SettingEngages(dv) ? FALSE : TRUE;
+	m_gamutCombo.EnableWindow(allow); m_lblGamut.EnableWindow(allow);
+	m_hdrCombo.EnableWindow(allow);   m_lblHdr.EnableWindow(allow);
 }
 
 void CMuriSettingsDlg::UpdateTransportEnable()
@@ -1577,6 +1595,7 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 		else { SelValue(m_tgrpCombo, -1); PopulateTimingCombo(-1); }
 	}
 	OnFmtChange();
+	OnDvChange();
 	UpdateTransportEnable();
 	if (sixG)
 	{
@@ -1739,6 +1758,11 @@ void CMuriSettingsDlg::OnApply()
 	if (gamut    == m_initGamut)  gamut    = -1;
 	if (hdr      == m_initHdr)    hdr      = -1;
 	if (depth    == m_initDepth)  depth    = -1;
+	// Greyed out under an engaging Dolby Vision choice (OnDvChange): neither is sent nor recorded.
+	{
+		int dvSel = m_dvCombo.GetCurSel(); if (dvSel < 0) dvSel = 0;
+		if (DolbyVisionTunnel::SettingEngages(dvSel)) { gamut = -1; hdr = -1; }
+	}
 	m_status.SetWindowText(LS(IDS_GEN_CONNECTING));
 	m_status.UpdateWindow();
 	CString msg; DWORD landed = 0; bool ok;

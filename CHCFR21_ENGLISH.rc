@@ -4334,6 +4334,7 @@ BEGIN
     IDS_GEN_MURI_DV_STATE_OFF       "Not engaged"
     IDS_DEVICE_UNVERIFIED           " (unverified)"
     IDS_GEN_MURI_DV_RANGE_NOTE      "Dolby Vision: leave the signal range at Full - the generator then never rescales the patches - and set HCFR's patch range to 16 - 235."
+    IDS_GEN_MURI_DV_GAMUT_FAIL      "Dolby Vision needs the %s's Color space setting at BT.709 - with BT.2020 on, every color measures wrong - and the device did not take that setting. Dolby Vision is not engaged."
     IDS_GEN_CONFIGURED              "(configured)"
     IDS_GEN_DVDO_CONNECTED          "Connected to the DVDO AVLab TPG on %s (%s) - using AA full-triplet patches."
     IDS_GEN_DVDO_NO_RESPOND         "Opened %s but no DVDO AVLab replied - wrong port, or the device is off?"

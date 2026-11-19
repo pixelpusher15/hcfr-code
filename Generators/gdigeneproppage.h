@@ -258,6 +258,7 @@ protected:
 	afx_msg void OnClose2();
 	afx_msg void OnTgrpChange();
 	afx_msg void OnFmtChange();
+	afx_msg void OnDvChange();
 	afx_msg void OnNetToggle();
 	afx_msg LRESULT OnReadDeviceState(WPARAM, LPARAM);
 	void UpdateTransportEnable();

@@ -4530,6 +4530,7 @@ BEGIN
     IDS_GEN_MURI_DV_STATE_OFF       "Non attivo"
     IDS_DEVICE_UNVERIFIED           " (non verificato)"
     IDS_GEN_MURI_DV_RANGE_NOTE      "Dolby Vision: lasciare la gamma segnale su Full (così il generatore non riscala mai le patch) e impostare la gamma delle patch di HCFR su 16 - 235."
+    IDS_GEN_MURI_DV_GAMUT_FAIL      "Dolby Vision richiede l'impostazione Spazio colore del %s su BT.709 - con BT.2020 ogni colore viene misurato in modo errato - e il dispositivo non ha accettato questa impostazione. Dolby Vision non è attivo."
     IDS_GEN_CONFIGURED              "(configurato)"
     IDS_GEN_DVDO_CONNECTED          "Connesso al DVDO AVLab TPG su %s (%s) - patch con tripletta completa AA."
     IDS_GEN_DVDO_NO_RESPOND         "%s aperta ma nessun DVDO AVLab ha risposto - porta sbagliata o dispositivo spento?"

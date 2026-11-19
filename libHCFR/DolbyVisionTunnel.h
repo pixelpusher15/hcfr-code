@@ -476,6 +476,45 @@ namespace DolbyVisionTunnel
 		}
 		return s[2 * n] == 0;
 	}
+
+	// The found state as GDIGenerator.cpp keeps it in the INI (MuriDvFound_<device>), as
+	// upper-case hex: VSIF mode, the VSIF, the metadata packet, then one byte - the generator's
+	// cat-0x70 setting found before the first engage (0 = BT.709, 1 = BT.2020; the settings
+	// dialog's "Color space"), or 0xFF when it was not recorded. Dolby Vision needs it at 0
+	// (rig 2026-11-19, bench traces/srcrange/hdrpreset-h1.txt); the engage sets it there and
+	// Off puts the recorded value back. A record written by an earlier build has no such byte
+	// (FOUND_RECORD_V1_BYTES, 320 hex digits): it reads with the setting not recorded
+	// (FOUND_GAMUT_NOT_RECORDED), and Off then leaves the setting alone.
+	enum { FOUND_RECORD_V1_BYTES = 1 + VSIF_BYTES + PACKET_BYTES, FOUND_RECORD_BYTES = FOUND_RECORD_V1_BYTES + 1 };
+	enum { FOUND_GAMUT_NOT_RECORDED = -1 };
+	inline void FoundRecordToHex(unsigned char mode, const unsigned char vsif[VSIF_BYTES],
+		const unsigned char meta[PACKET_BYTES], int gamut, char out[2 * FOUND_RECORD_BYTES + 1])
+	{
+		unsigned char all[FOUND_RECORD_BYTES];
+		all[0] = mode;
+		for (int i = 0; i < VSIF_BYTES; i++) all[1 + i] = vsif[i];
+		for (int i = 0; i < PACKET_BYTES; i++) all[1 + VSIF_BYTES + i] = meta[i];
+		all[FOUND_RECORD_V1_BYTES] = (unsigned char)((gamut >= 0 && gamut < 0xFF) ? gamut : 0xFF);
+		BytesToHex(all, FOUND_RECORD_BYTES, out);
+	}
+	// Either length of record, exactly; anything else is false and leaves the outputs alone.
+	inline bool FoundRecordFromHex(const char* s, unsigned char* mode, unsigned char vsif[VSIF_BYTES],
+		unsigned char meta[PACKET_BYTES], int* gamut)
+	{
+		unsigned char all[FOUND_RECORD_BYTES];
+		int g;
+		if (HexToBytes(s, all, FOUND_RECORD_BYTES))
+			g = (all[FOUND_RECORD_V1_BYTES] == 0xFF) ? (int)FOUND_GAMUT_NOT_RECORDED : (int)all[FOUND_RECORD_V1_BYTES];
+		else if (HexToBytes(s, all, FOUND_RECORD_V1_BYTES))
+			g = FOUND_GAMUT_NOT_RECORDED;
+		else
+			return false;
+		*mode = all[0];
+		for (int i = 0; i < VSIF_BYTES; i++) vsif[i] = all[1 + i];
+		for (int i = 0; i < PACKET_BYTES; i++) meta[i] = all[1 + VSIF_BYTES + i];
+		*gamut = g;
+		return true;
+	}
 }
 
 #endif // DOLBYVISIONTUNNEL_H_INCLUDED
