@@ -2002,14 +2002,26 @@ namespace {
 		if (fmt == _T("?") && rng == _T("?")) return CString(_T("?"));
 		return fmt + _T(" ") + rng;
 	}
-	// And the bit depth after a comma, as the device names it (the separate bit-depth line used
-	// to show it the same way): "RGB Full, 8Bit" (Kyle, 2026-11-20 - the readout still had nine
-	// lines in the pane sized for eight, measured on the rig about half a line short; it has
-	// eight now). An unknown depth is "?" ("RGB Full, ?"), an unknown format and range "?"
-	// ("?, 10Bit"); "?" alone when nothing is known.
+	// A bit depth as the readout writes it: the number, a space, "bit" ("8 bit", "10 bit", "12
+	// bit"; Kyle, 2026-11-20), the way the settings dialog's depth combo names it. "?" for a depth
+	// that is not known (bits <= 0).
+	CString MuriDepthText(int bits)
+	{
+		CString s;
+		if (bits > 0) s.Format(_T("%d bit"), bits); else s = _T("?");
+		return s;
+	}
+	// And the bit depth after a comma (the separate bit-depth line used to show it): "RGB Full, 8
+	// bit" (Kyle, 2026-11-20 - the readout still had nine lines in the pane sized for eight,
+	// measured on the rig about half a line short; it has eight now). The depth comes as the
+	// network status names it ("8Bit") or as MuriDepthText wrote it; a number followed by "Bit" is
+	// written as MuriDepthText writes it, anything else as it comes. An unknown depth is "?" ("RGB
+	// Full, ?"), an unknown format and range "?" ("?, 10 bit"); "?" alone when nothing is known.
 	CString MuriFormatLineValue(const CString& fmt, const CString& rng, const CString& depth)
 	{
-		const CString d = depth.IsEmpty() ? CString(_T("?")) : depth;
+		CString d = depth.IsEmpty() ? CString(_T("?")) : depth;
+		if (d.GetLength() >= 4 && d.Right(3).CompareNoCase(_T("Bit")) == 0 && _ttoi(d) > 0)
+			d = MuriDepthText(_ttoi(d));
 		const CString fr = MuriFormatRangeValue(fmt, rng);
 		if (fr == _T("?") && d == _T("?")) return CString(_T("?"));
 		return fr + _T(", ") + d;
@@ -4377,8 +4389,8 @@ static bool MuriSerialStatusReadout(CString& out)
 	else if (hdr == 2) dyn = _T("HLG");
 	else if (hdr >= 3 && hdr <= 10) dyn.Format(_T("Custom %d"), hdr - 2);
 	else dyn = _T("?");
-	CString dep   = (depth == 0) ? _T("8Bit") : (depth == 1) ? _T("10Bit") : (depth == 2) ? _T("12Bit")
-				  : (depth == 3 && s_muriModel == 1) ? _T("16Bit") : _T("?");	// SIX-G Table-8: 24/30/36/48-bit
+	CString dep   = MuriDepthText((depth == 0) ? 8 : (depth == 1) ? 10 : (depth == 2) ? 12
+				  : (depth == 3 && s_muriModel == 1) ? 16 : -1);	// SIX-G Table-8: 24/30/36/48-bit
 	CString gamut = (bt2020 == 0) ? _T("BT.709") : (bt2020 == 1) ? _T("BT.2020") : _T("?");
 	CString fmt   = (cs == 0 || cs == 1) ? _T("RGB") : (cs == 2) ? _T("YCbCr 4:4:4")
 	              : (cs == 3) ? _T("YCbCr 4:2:2") : (cs == 4) ? _T("YCbCr 4:2:0") : _T("?");
