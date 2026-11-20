@@ -47,6 +47,15 @@
 // 2026-11-19 (bench traces/srcrange/srcrange-full2.csv, Verify, A80J): full-range
 // codes under the standard packet read gray 0.09 - 1.28 of the legal run; under the
 // full-range packet gray 0.95 - 1.02 and colors 0.977 - 1.027 of it.
+//
+// Two containers, chosen by the color reference HCFR computes the patches for (Kyle,
+// 2026-11-20): the packet declares the RGB primaries the patch codes are in, and the TV
+// decodes them as such. Measured 2026-11-20 (bench traces/srcrange/container-c1.txt, Verify,
+// A80J): a packet declaring BT.2020 with the same seven colors re-coded for BT.2020 read like
+// the P3 control - luminance within 1.0%, xy within 0.0008; the same packet with the P3 codes
+// left unchanged read red +34%, magenta +22%, green +10%. So the container is the reference's
+// TRANSPORT standard (ContainerForTransportStandard): DCI-P3/D65, the device's own packet; or
+// BT.2020, a packet built the same way from ITU-R BT.2020's primaries and luma weights.
 
 #ifndef DOLBYVISIONTUNNEL_H_INCLUDED
 #define DOLBYVISIONTUNNEL_H_INCLUDED
@@ -104,22 +113,11 @@ namespace DolbyVisionTunnel
 	static const double kKr709 = 0.2126, kKb709 = 0.0722;
 
 	// The full-range packet's YCbCr-to-RGB matrix (signed 16-bit / 8192, row-major, columns Y,
-	// Cb, Cr) and offsets (2^-28 units): BT.709's Y'CbCr equations inverted with no luma
-	// scaling - R' = Y' + 2(1 - Kr) Cr', G' = Y' - 2Kb(1 - Kb)/Kg Cb' - 2Kr(1 - Kr)/Kg Cr',
-	// B' = Y' + 2(1 - Kb) Cb' - each rounded to the nearest 1/8192: 8192, 0, 12901 / 8192,
-	// -1535, -3835 / 8192, 15201, 0. Offsets: luma 0, chroma 1/2 (0x08000000).
-	inline void FullRangeYccToRgb(short m[9], unsigned int offset[3])
-	{
-		const double kg = 1.0 - kKr709 - kKb709;
-		const double v[9] = {
-			1.0, 0.0, 2.0 * (1.0 - kKr709),
-			1.0, -2.0 * kKb709 * (1.0 - kKb709) / kg, -2.0 * kKr709 * (1.0 - kKr709) / kg,
-			1.0, 2.0 * (1.0 - kKb709), 0.0 };
-		for (int i = 0; i < 9; i++) m[i] = (short)floor(v[i] * 8192.0 + 0.5);
-		offset[0] = 0u;
-		offset[1] = 0x08000000u;
-		offset[2] = 0x08000000u;
-	}
+	// Cb, Cr) and offsets (2^-28 units): the container's Y'CbCr equations inverted with no luma
+	// or chroma scaling (DerivedYccToRgb with gains 1). P3-D65 (BT.709's Kr, Kb): 8192, 0, 12901
+	// / 8192, -1535, -3835 / 8192, 15201, 0. BT.2020: 8192, 0, 12080 / 8192, -1348, -4681 / 8192,
+	// 15412, 0. Offsets: luma 0, chroma 1/2 (0x08000000). Defined after the container below.
+	inline void FullRangeYccToRgb(short m[9], unsigned int offset[3], int container);
 
 	// The packet's RGB-to-LMS matrix, signed 16-bit / 16384: P3-D65 primaries
 	// through the D65-normalized Hunt-Pointer-Estevez cone matrix (Fairchild,
@@ -128,6 +126,92 @@ namespace DolbyVisionTunnel
 		0x16D5, 0x25E6, 0x0345,
 		0x0A08, 0x2FE0, 0x0619,
 		0x0000, 0x02A7, 0x3D59 };
+
+	// The container the packet declares: the RGB primaries of the patch codes and the luma
+	// weights their Y'CbCr uses. CONTAINER_NONE: the reference is neither, and Dolby Vision
+	// does not engage (GDIGenerator.cpp). Every function below that takes a container builds
+	// the P3-D65 one for any value other than CONTAINER_BT2020.
+	// The packet always describes the container's own primaries with a D65 white, whatever
+	// white the reference targets (D65, another illuminant, a manual white): the reference's
+	// white is a measurement target - the white HCFR's grayscale is read against - not a
+	// property of the signal, and the codes HCFR sends for white are R' = G' = B' in either
+	// case. Declaring another white would make the TV adapt every color to it.
+	enum Container { CONTAINER_NONE = -1, CONTAINER_P3_D65 = 0, CONTAINER_BT2020 = 1, CONTAINER_COUNT = 2 };
+
+	// The container of a reference whose TRANSPORT standard (libHCFR/Color.cpp,
+	// ContainerTransportReference: "P3 in Rec2020" and "Rec709 in Rec2020" travel as Rec2020)
+	// is the given ColorStandard value (libHCFR/Color.h): UHDTV (6, "UHDTV DCI-P3/D65") ->
+	// P3-D65, UHDTV2 (7, "UHDTV Rec2020") -> BT.2020, any other -> CONTAINER_NONE. By
+	// standard only: the reference's white plays no part (see Container). T55 checks both
+	// numbers against the enum and the composition with ContainerTransportReference.
+	enum { STANDARD_UHDTV_P3 = 6, STANDARD_UHDTV_BT2020 = 7 };
+	inline int ContainerForTransportStandard(int transportStandard)
+	{
+		if (transportStandard == STANDARD_UHDTV_P3) return CONTAINER_P3_D65;
+		if (transportStandard == STANDARD_UHDTV_BT2020) return CONTAINER_BT2020;
+		return CONTAINER_NONE;
+	}
+
+	// BT.2020's luma weights (ITU-R BT.2020-2, Table 4, non-constant luminance: E'Y = 0.2627 E'R
+	// + 0.6780 E'G + 0.0593 E'B). The P3-D65 packet keeps BT.709's (the device's own matrix).
+	static const double kKr2020 = 0.2627, kKb2020 = 0.0593;
+	inline void ContainerKrKb(int container, double* kr, double* kb)
+	{
+		if (container == CONTAINER_BT2020) { *kr = kKr2020; *kb = kKb2020; }
+		else { *kr = kKr709; *kb = kKb709; }
+	}
+
+	// The YCbCr-to-RGB matrix of a packet (signed 16-bit / 8192, row-major, columns Y, Cb, Cr)
+	// from the container's Kr, Kb: R' = Y' + 2(1 - Kr) Cr', G' = Y' - 2Kb(1 - Kb)/Kg Cb' -
+	// 2Kr(1 - Kr)/Kg Cr', B' = Y' + 2(1 - Kb) Cb', times a luma gain on the Y column and a
+	// chroma gain on the Cb and Cr columns, each rounded to the nearest 1/8192.
+	inline void DerivedYccToRgb(double kr, double kb, double lumaGain, double chromaGain, short m[9])
+	{
+		const double kg = 1.0 - kr - kb;
+		const double v[9] = {
+			lumaGain, 0.0, 2.0 * (1.0 - kr) * chromaGain,
+			lumaGain, -2.0 * kb * (1.0 - kb) / kg * chromaGain, -2.0 * kr * (1.0 - kr) / kg * chromaGain,
+			lumaGain, 2.0 * (1.0 - kb) * chromaGain, 0.0 };
+		for (int i = 0; i < 9; i++) m[i] = (short)floor(v[i] * 8192.0 + 0.5);
+	}
+
+	// The limited (video-range) packet's matrix and offsets. P3-D65: the device's own numbers
+	// (kYccToRgb, kYccOffset) - not recomputed: the formula reproduces them only to +-1 LSB in
+	// four coefficients. BT.2020: derived from Kr 0.2627, Kb 0.0593 with the device packet's own
+	// gains, luma 4095/3504 (= 9574/8192, 1.1687) and chroma 4095/3584: 9574, 0, 13802 / 9574,
+	// -1540, -5348 / 9574, 17610, 0. Offsets for both: 1/16, 1/2, 1/2 (2^-28 units).
+	inline void LimitedYccToRgb(int container, short m[9], unsigned int offset[3])
+	{
+		if (container == CONTAINER_BT2020)
+			DerivedYccToRgb(kKr2020, kKb2020, 4095.0 / 3504.0, 4095.0 / 3584.0, m);
+		else
+			for (int i = 0; i < 9; i++) m[i] = kYccToRgb[i];
+		for (int i = 0; i < 3; i++) offset[i] = kYccOffset[i];
+	}
+
+	// The BT.2020 packet's RGB-to-LMS matrix, signed 16-bit / 16384: the same construction as
+	// kRgbToLms - the D65-normalized Hunt-Pointer-Estevez matrix times the RGB-to-XYZ matrix of
+	// ITU-R BT.2020's primaries (R 0.708 0.292, G 0.170 0.797, B 0.131 0.046) and D65 (0.3127
+	// 0.3290), rounded to the nearest 1/16384: 7222.02, 8771.32, 390.28 / 2653.90, 12429.35,
+	// 1300.46 / 0, 422.32, 15961.24. T55 derives it from those two and requires these integers.
+	static const short kRgbToLms2020[9] = {
+		7222, 8771,   390,
+		2654, 12429, 1300,
+		   0,   422, 15961 };
+	inline void PacketRgbToLms(int container, short m[9])
+	{
+		for (int i = 0; i < 9; i++) m[i] = (container == CONTAINER_BT2020) ? kRgbToLms2020[i] : kRgbToLms[i];
+	}
+
+	inline void FullRangeYccToRgb(short m[9], unsigned int offset[3], int container)
+	{
+		double kr, kb;
+		ContainerKrKb(container, &kr, &kb);
+		DerivedYccToRgb(kr, kb, 1.0, 1.0, m);
+		offset[0] = 0u;
+		offset[1] = 0x08000000u;
+		offset[2] = 0x08000000u;
+	}
 
 	// The Dolby vendor-specific InfoFrame the SEVEN-G was found armed with
 	// (2026-11-11), as the 31-byte 0x0080 payload: HB0 HB1 HB2, PB0 (checksum),
@@ -200,20 +284,26 @@ namespace DolbyVisionTunnel
 		}
 	}
 
-	// The packet's matrices as numbers.
-	inline void YccToRgbMatrix(double m[3][3], double offset[3])
+	// The packet's matrices as numbers: the limited packet's YCbCr-to-RGB matrix and offsets,
+	// and the RGB-to-LMS matrix, of the container's packet (default P3-D65, the device's own).
+	inline void YccToRgbMatrix(double m[3][3], double offset[3], int container = CONTAINER_P3_D65)
 	{
+		short s[9];
+		unsigned int o[3];
+		LimitedYccToRgb(container, s, o);
 		for (int r = 0; r < 3; r++)
 			for (int k = 0; k < 3; k++)
-				m[r][k] = kYccToRgb[r * 3 + k] / 8192.0;
+				m[r][k] = s[r * 3 + k] / 8192.0;
 		for (int k = 0; k < 3; k++)
-			offset[k] = kYccOffset[k] / 268435456.0;	// 2^28
+			offset[k] = o[k] / 268435456.0;	// 2^28
 	}
-	inline void RgbToLmsMatrix(double m[3][3])
+	inline void RgbToLmsMatrix(double m[3][3], int container = CONTAINER_P3_D65)
 	{
+		short s[9];
+		PacketRgbToLms(container, s);
 		for (int r = 0; r < 3; r++)
 			for (int k = 0; k < 3; k++)
-				m[r][k] = kRgbToLms[r * 3 + k] / 16384.0;
+				m[r][k] = s[r * 3 + k] / 16384.0;
 	}
 
 	// The 128-byte display-management packet for 0x007D (ETSI GS CCM 001 layout,
@@ -229,23 +319,26 @@ namespace DolbyVisionTunnel
 	// fullRange: the full-range packet - the same bytes but for the YCbCr-to-RGB
 	// matrix and offsets (FullRangeYccToRgb) and the CRC. The byte called "full
 	// range" above stays 1: it is 1 in the device's own packet too.
-	inline void BuildMetadataPacket(int runMode, unsigned char out[PACKET_BYTES], bool fullRange = false)
+	// container: the BT.2020 packet differs from the P3-D65 one in the YCbCr-to-RGB matrix
+	// (LimitedYccToRgb / FullRangeYccToRgb with BT.2020's Kr, Kb), the RGB-to-LMS matrix
+	// (kRgbToLms2020) and the CRC; offsets, EOTF, the source fields and the blocks are the
+	// same. With the defaults (P3-D65) the bytes are the device's own, as before.
+	inline void BuildMetadataPacket(int runMode, unsigned char out[PACKET_BYTES], bool fullRange = false,
+		int container = CONTAINER_P3_D65)
 	{
-		short ycc[9];
+		short ycc[9], lms[9];
 		unsigned int yccOff[3];
 		if (fullRange)
-			FullRangeYccToRgb(ycc, yccOff);
+			FullRangeYccToRgb(ycc, yccOff, container);
 		else
-		{
-			for (int i = 0; i < 9; i++) ycc[i] = kYccToRgb[i];
-			for (int i = 0; i < 3; i++) yccOff[i] = kYccOffset[i];
-		}
+			LimitedYccToRgb(container, ycc, yccOff);
+		PacketRgbToLms(container, lms);
 		for (int i = 0; i < PACKET_BYTES; i++) out[i] = 0;
 		int at = 5;							// body starts after 00 00 00 + length
 		Detail::Put16(out, at, 0);			// two id bytes
 		for (int i = 0; i < 9; i++) Detail::Put16(out, at, (unsigned short)ycc[i]);
 		for (int i = 0; i < 3; i++) Detail::Put32(out, at, yccOff[i]);
-		for (int i = 0; i < 9; i++) Detail::Put16(out, at, (unsigned short)kRgbToLms[i]);
+		for (int i = 0; i < 9; i++) Detail::Put16(out, at, (unsigned short)lms[i]);
 		Detail::Put16(out, at, 0xFFFF);		// EOTF
 		Detail::Put16(out, at, 0);
 		Detail::Put16(out, at, 0);
@@ -278,12 +371,13 @@ namespace DolbyVisionTunnel
 	// The R'G'B' signal (each 0..1, the PQ-coded signal the display should
 	// receive) as 12-bit Y, Cb, Cr: the inverse of the packet's YCbCr-to-RGB
 	// matrix, plus its offsets, scaled by 4096 and rounded to nearest, clamped to
-	// 0..4095. A channel that is not a number is taken as 0.
-	inline void SignalToYcc12(const double rgb[3], int ycc12[3])
+	// 0..4095. A channel that is not a number is taken as 0. The packet is the limited
+	// one of the container (the signal is in that container's primaries; default P3-D65).
+	inline void SignalToYcc12(const double rgb[3], int ycc12[3], int container = CONTAINER_P3_D65)
 	{
 		double m[3][3], off[3], inv[3][3];
-		YccToRgbMatrix(m, off);
-		Detail::Invert3(m, inv);			// the fixed matrix is invertible (T55)
+		YccToRgbMatrix(m, off, container);
+		Detail::Invert3(m, inv);			// both packets' matrices are invertible (T55)
 		double in[3];
 		for (int k = 0; k < 3; k++) in[k] = (rgb[k] == rgb[k]) ? rgb[k] : 0.0;
 		for (int r = 0; r < 3; r++)
@@ -341,30 +435,34 @@ namespace DolbyVisionTunnel
 		return yEven == yOdd;
 	}
 
-	// One patch: signal -> the even and odd tunnel pixels.
-	inline void EncodePatch(const double rgb[3], unsigned char even[3], unsigned char odd[3])
+	// One patch: signal -> the even and odd tunnel pixels, for the container's limited packet.
+	inline void EncodePatch(const double rgb[3], unsigned char even[3], unsigned char odd[3],
+		int container = CONTAINER_P3_D65)
 	{
 		int ycc[3];
-		SignalToYcc12(rgb, ycc);
+		SignalToYcc12(rgb, ycc, container);
 		TunnelPixels(ycc, even, odd);
 	}
 
 	// Full-range R'G'B' codes (0..255, or 0..1023 when bits is 10) as 12-bit Y'CbCr for the
-	// full-range packet: R', G', B' = code / 255 (or / 1023); BT.709's Y' = Kr R' + Kg G' +
-	// Kb B', Cb' = (B' - Y') / (2(1 - Kb)), Cr' = (R' - Y') / (2(1 - Kr)); quantized as ITU-R
-	// BT.2100 quantizes full-range signals at 12 bits: Y = round(4095 Y'), Cb = round(2048 +
-	// 4095 Cb'), Cr = round(2048 + 4095 Cr'), each clamped to 0..4095. Full black is 0, 2048,
-	// 2048; 8-bit gray 128 is Y 2056.
-	inline void FullRangeCodeToYcc12(const int code[3], int bits, int ycc12[3])
+	// full-range packet: R', G', B' = code / 255 (or / 1023); Y' = Kr R' + Kg G' + Kb B',
+	// Cb' = (B' - Y') / (2(1 - Kb)), Cr' = (R' - Y') / (2(1 - Kr)) with the container's Kr, Kb
+	// (BT.709's for P3-D65, the default; BT.2020's); quantized as ITU-R BT.2100 quantizes
+	// full-range signals at 12 bits: Y = round(4095 Y'), Cb = round(2048 + 4095 Cb'), Cr =
+	// round(2048 + 4095 Cr'), each clamped to 0..4095. Full black is 0, 2048, 2048; 8-bit gray
+	// 128 is Y 2056.
+	inline void FullRangeCodeToYcc12(const int code[3], int bits, int ycc12[3], int container = CONTAINER_P3_D65)
 	{
 		const double top = (bits > 8) ? 1023.0 : 255.0;
 		const double r = code[0] / top, g = code[1] / top, b = code[2] / top;
-		const double kg = 1.0 - kKr709 - kKb709;
-		const double y = kKr709 * r + kg * g + kKb709 * b;
+		double kr, kb;
+		ContainerKrKb(container, &kr, &kb);
+		const double kg = 1.0 - kr - kb;
+		const double y = kr * r + kg * g + kb * b;
 		const double v[3] = {
 			4095.0 * y,
-			2048.0 + 4095.0 * (b - y) / (2.0 * (1.0 - kKb709)),
-			2048.0 + 4095.0 * (r - y) / (2.0 * (1.0 - kKr709)) };
+			2048.0 + 4095.0 * (b - y) / (2.0 * (1.0 - kb)),
+			2048.0 + 4095.0 * (r - y) / (2.0 * (1.0 - kr)) };
 		for (int k = 0; k < 3; k++)
 		{
 			double q = floor(v[k] + 0.5);
@@ -374,11 +472,13 @@ namespace DolbyVisionTunnel
 		}
 	}
 
-	// One full-range patch: codes -> the even and odd tunnel pixels.
-	inline void EncodeFullRangePatch(const int code[3], int bits, unsigned char even[3], unsigned char odd[3])
+	// One full-range patch: codes -> the even and odd tunnel pixels, for the container's
+	// full-range packet.
+	inline void EncodeFullRangePatch(const int code[3], int bits, unsigned char even[3], unsigned char odd[3],
+		int container = CONTAINER_P3_D65)
 	{
 		int ycc[3];
-		FullRangeCodeToYcc12(code, bits, ycc);
+		FullRangeCodeToYcc12(code, bits, ycc, container);
 		TunnelPixels(ycc, even, odd);
 	}
 
@@ -470,38 +570,41 @@ namespace DolbyVisionTunnel
 	}
 
 	// True when a device holds exactly what HCFR arms: VSIF mode User, the Dolby VSIF and
-	// one of HCFR's run-mode packets, video-range or full-range. Such a device was left
-	// engaged by an earlier session, so what it holds now is not what to put back.
-	// HcfrArmedMode also says which packet it is: its run mode and whether it is the
-	// full-range one (each left as it was when the state is not HCFR's) - what the settings
-	// Apply compares the Dolby Vision choice with (DvApplyActionFor).
+	// one of HCFR's twelve run-mode packets - three run modes, video-range or full-range,
+	// P3-D65 or BT.2020 container. Such a device was left engaged by an earlier session, so
+	// what it holds now is not what to put back. HcfrArmedMode also says which packet it is:
+	// its run mode, whether it is the full-range one and its container (each left as it was
+	// when the state is not HCFR's) - what the settings Apply compares the Dolby Vision choice
+	// with (DvApplyActionFor).
 	inline bool HcfrArmedMode(int vsifMode, const unsigned char vsif[VSIF_BYTES], const unsigned char meta[PACKET_BYTES],
-		int* runMode, bool* fullRange)
+		int* runMode, bool* fullRange, int* container = NULL)
 	{
 		if (vsifMode != 1) return false;
 		unsigned char v[VSIF_BYTES];
 		BuildDolbyVsif(v);
 		for (int i = 0; i < VSIF_BYTES; i++) if (v[i] != vsif[i]) return false;
 		const int modes[3] = { RUN_MODE_PERCEPTUAL, RUN_MODE_ABSOLUTE, RUN_MODE_RELATIVE };
-		for (int full = 0; full < 2; full++)
-			for (int m = 0; m < 3; m++)
-			{
-				unsigned char p[PACKET_BYTES];
-				BuildMetadataPacket(modes[m], p, full != 0);
-				int i = 0;
-				while (i < PACKET_BYTES && p[i] == meta[i]) i++;
-				if (i == PACKET_BYTES)
+		for (int c = 0; c < CONTAINER_COUNT; c++)
+			for (int full = 0; full < 2; full++)
+				for (int m = 0; m < 3; m++)
 				{
-					if (runMode) *runMode = modes[m];
-					if (fullRange) *fullRange = (full != 0);
-					return true;
+					unsigned char p[PACKET_BYTES];
+					BuildMetadataPacket(modes[m], p, full != 0, c);
+					int i = 0;
+					while (i < PACKET_BYTES && p[i] == meta[i]) i++;
+					if (i == PACKET_BYTES)
+					{
+						if (runMode) *runMode = modes[m];
+						if (fullRange) *fullRange = (full != 0);
+						if (container) *container = c;
+						return true;
+					}
 				}
-			}
 		return false;
 	}
 	inline bool IsHcfrArmedState(int vsifMode, const unsigned char vsif[VSIF_BYTES], const unsigned char meta[PACKET_BYTES])
 	{
-		return HcfrArmedMode(vsifMode, vsif, meta, NULL, NULL);
+		return HcfrArmedMode(vsifMode, vsif, meta, NULL, NULL, NULL);
 	}
 
 	// R8: a state found before the first engage that is itself Dolby Vision ON - VSIF mode
@@ -559,13 +662,15 @@ namespace DolbyVisionTunnel
 
 	// The Dolby Vision choice (setting, the dialog's index). device: what the reads 0x807F /
 	// 0x8080 / 0x807D found - DV_DEVICE_ARMED with HCFR's state in deviceRunMode /
-	// deviceFullRange (HcfrArmedMode), DV_DEVICE_NOT_ARMED, or DV_DEVICE_UNREADABLE (a read got
-	// no reply, or none was made - DvApplyNeedsRead). fullRange: the packet the choice would
-	// send (HCFR's patch range at 0 - 255). hcfrRecord: HCFR has state for the device -
-	// engaged this session, or a found state in memory or in the INI.
-	//   choice engages, device armed in that run mode and range -> DV_APPLY_CONFIRM: nothing is
-	//     armed (the cat 0x70 / 0x6F check still runs)
-	//   choice engages, device not armed, or armed in another mode or range -> DV_APPLY_ENGAGE
+	// deviceFullRange / deviceContainer (HcfrArmedMode), DV_DEVICE_NOT_ARMED, or
+	// DV_DEVICE_UNREADABLE (a read got no reply, or none was made - DvApplyNeedsRead).
+	// fullRange, container: the packet the choice would send (HCFR's patch range at 0 - 255;
+	// the reference's container). hcfrRecord: HCFR has state for the device - engaged this
+	// session, or a found state in memory or in the INI.
+	//   choice engages, device armed in that run mode, range and container -> DV_APPLY_CONFIRM:
+	//     nothing is armed (the cat 0x70 / 0x6F check still runs)
+	//   choice engages, device not armed, or armed in another mode, range or container ->
+	//     DV_APPLY_ENGAGE
 	//   choice Off, HCFR has a record, or the device holds HCFR's armed state -> DV_APPLY_OFF
 	//   choice Off, nothing of HCFR's on the device -> DV_APPLY_NOTHING
 	//   a read that was needed got no reply -> DV_APPLY_NO_REPLY: nothing is sent, the device's
@@ -577,7 +682,8 @@ namespace DolbyVisionTunnel
 	{
 		return SettingEngages(setting) || !hcfrRecord;
 	}
-	inline int DvApplyActionFor(int setting, bool fullRange, int device, int deviceRunMode, bool deviceFullRange, bool hcfrRecord)
+	inline int DvApplyActionFor(int setting, bool fullRange, int container, int device, int deviceRunMode,
+		bool deviceFullRange, int deviceContainer, bool hcfrRecord)
 	{
 		if (!SettingEngages(setting))
 		{
@@ -585,7 +691,8 @@ namespace DolbyVisionTunnel
 			return (device == DV_DEVICE_NOT_ARMED) ? DV_APPLY_NOTHING : DV_APPLY_NO_REPLY;
 		}
 		if (device == DV_DEVICE_ARMED)
-			return (deviceRunMode == RunModeForSetting(setting) && deviceFullRange == fullRange) ? DV_APPLY_CONFIRM : DV_APPLY_ENGAGE;
+			return (deviceRunMode == RunModeForSetting(setting) && deviceFullRange == fullRange
+					&& deviceContainer == container) ? DV_APPLY_CONFIRM : DV_APPLY_ENGAGE;
 		return (device == DV_DEVICE_NOT_ARMED) ? DV_APPLY_ENGAGE : DV_APPLY_NO_REPLY;
 	}
 

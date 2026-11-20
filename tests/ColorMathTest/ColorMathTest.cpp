@@ -7774,7 +7774,7 @@ static void RunT54()
 //   (f) nibble packing round-trips; (g) out-of-range input clamps;
 //   (h) the Dolby VSIF and its checksum; (i) the code -> signal mapping;
 //   (j) the settings combo -> run mode; (k) the reply to a read, found in
-//       what the device actually sent.
+//       what the device actually sent; ... (x) the BT.2020 container.
 //////////////////////////////////////////////////////////////////////////
 #include "../../libHCFR/DolbyVisionTunnel.h"
 
@@ -8608,28 +8608,38 @@ static void RunT55()
             Fail("T55 (u) the unchanged / unreadable markers %d / %d are not negative", (int)APPLY_ITEM_UNCHANGED, (int)APPLY_ITEM_UNREADABLE);
     }
 
-    // (v) HcfrArmedMode names the packet on an armed device: each of HCFR's six packets (three
-    // run modes x two ranges) under VSIF mode User and the Dolby VSIF gives back its own run
-    // mode and range; VSIF mode Auto, the default packet or another VSIF is not armed and leaves
-    // the outputs as they were. IsHcfrArmedState agrees on each.
+    // (v) HcfrArmedMode names the packet on an armed device: each of HCFR's twelve packets
+    // (three run modes x two ranges x two containers) under VSIF mode User and the Dolby VSIF
+    // gives back its own run mode, range and container; the twelve are distinct; VSIF mode
+    // Auto, the default packet or another VSIF is not armed and leaves the outputs as they were.
+    // IsHcfrArmedState agrees on each.
     {
         unsigned char v[VSIF_BYTES], p[PACKET_BYTES];
+        unsigned char all12[12][PACKET_BYTES];
         BuildDolbyVsif(v);
         const int modes[3] = { RUN_MODE_PERCEPTUAL, RUN_MODE_ABSOLUTE, RUN_MODE_RELATIVE };
+        const char* cname[2] = { "P3-D65", "BT.2020" };
+        for (int c = 0; c < CONTAINER_COUNT; c++)
         for (int full = 0; full < 2; full++)
             for (int m = 0; m < 3; m++)
             {
-                BuildMetadataPacket(modes[m], p, full != 0);
-                int rm = 99; bool fr = (full == 0);
-                if (!HcfrArmedMode(1, v, p, &rm, &fr) || rm != modes[m] || fr != (full != 0))
-                    Fail("T55 (v) run mode %d, %s range: armed state read as run mode %d, %s range",
-                         modes[m], full ? "full" : "video", rm, fr ? "full" : "video");
+                BuildMetadataPacket(modes[m], p, full != 0, c);
+                memcpy(all12[c * 6 + full * 3 + m], p, PACKET_BYTES);
+                int rm = 99, ct = 99; bool fr = (full == 0);
+                if (!HcfrArmedMode(1, v, p, &rm, &fr, &ct) || rm != modes[m] || fr != (full != 0) || ct != c)
+                    Fail("T55 (v) run mode %d, %s range, %s: armed state read as run mode %d, %s range, container %d",
+                         modes[m], full ? "full" : "video", cname[c], rm, fr ? "full" : "video", ct);
                 if (!IsHcfrArmedState(1, v, p))
-                    Fail("T55 (v) run mode %d, %s range: IsHcfrArmedState disagrees", modes[m], full ? "full" : "video");
-                rm = 99; fr = true;
-                if (HcfrArmedMode(0, v, p, &rm, &fr) || rm != 99 || !fr)
-                    Fail("T55 (v) run mode %d, %s range under VSIF mode Auto: taken for armed or outputs touched", modes[m], full ? "full" : "video");
+                    Fail("T55 (v) run mode %d, %s range, %s: IsHcfrArmedState disagrees", modes[m], full ? "full" : "video", cname[c]);
+                rm = 99; fr = true; ct = 99;
+                if (HcfrArmedMode(0, v, p, &rm, &fr, &ct) || rm != 99 || !fr || ct != 99)
+                    Fail("T55 (v) run mode %d, %s range, %s under VSIF mode Auto: taken for armed or outputs touched",
+                         modes[m], full ? "full" : "video", cname[c]);
             }
+        for (int a = 0; a < 12; a++)
+            for (int b = a + 1; b < 12; b++)
+                if (memcmp(all12[a], all12[b], PACKET_BYTES) == 0)
+                    Fail("T55 (v) packets %d and %d of the twelve are the same bytes", a, b);
         int rm = 99; bool fr = true;
         BuildMetadataPacket(RUN_MODE_DEFAULT, p);
         if (HcfrArmedMode(1, v, p, &rm, &fr) || rm != 99 || !fr)
@@ -8648,7 +8658,10 @@ static void RunT55()
         const int PE = RUN_MODE_PERCEPTUAL, AB = RUN_MODE_ABSOLUTE, RE = RUN_MODE_RELATIVE, D = RUN_MODE_DEFAULT;
         const int NOTHING = DV_APPLY_NOTHING, CONFIRM = DV_APPLY_CONFIRM, ENGAGE = DV_APPLY_ENGAGE,
                   OFF = DV_APPLY_OFF, NOREPLY = DV_APPLY_NO_REPLY;
-        struct Dv { int setting; bool full; int device, devMode; bool devFull, record; int want; };
+        // cont / devCont: the container the choice would declare and the one on the device. The
+        // rows that name none leave both value-initialized: 0 = CONTAINER_P3_D65 (checked below).
+        const int P3 = CONTAINER_P3_D65, B2 = CONTAINER_BT2020;
+        struct Dv { int setting; bool full; int device, devMode; bool devFull, record; int want; int cont, devCont; };
         const Dv dv[] = {
             { 1, false, N, D,  false, false, ENGAGE  },   // the 11:05 case, no record
             { 1, false, N, D,  false, true,  ENGAGE  },   // the 11:05 case, a record (INI / this session)
@@ -8673,14 +8686,27 @@ static void RunT55()
             { 0, false, X, D,  false, false, NOREPLY },   // Off, no record, reads unanswered
             { 4, false, N, D,  false, false, NOTHING },   // a value no build wrote reads as Off
             { -1, false, A, AB, false, false, OFF    },
+            // the container (Kyle, 2026-11-20): armed with the reference's container confirms;
+            // armed with the other one - the reference changed since the engage - arms again
+            { 1, false, A, AB, false, true,  CONFIRM, B2, B2 },
+            { 2, true,  A, RE, true,  false, CONFIRM, B2, B2 },
+            { 1, false, A, AB, false, true,  ENGAGE,  B2, P3 },   // P3 on the device, Rec2020 now
+            { 1, false, A, AB, false, true,  ENGAGE,  P3, B2 },
+            { 3, true,  A, PE, true,  true,  ENGAGE,  B2, P3 },
+            { 1, false, N, D,  false, true,  ENGAGE,  B2, P3 },
+            { 0, false, A, AB, false, false, OFF,     P3, B2 },   // Off: a device armed in BT.2020 is HCFR's (R8)
+            { 0, false, N, D,  false, false, NOTHING, B2, P3 },
         };
+        if (CONTAINER_P3_D65 != 0)
+            Fail("T55 (w) CONTAINER_P3_D65 is %d: the rows without a container are not P3-D65", (int)CONTAINER_P3_D65);
         for (int k = 0; k < (int)(sizeof(dv) / sizeof(dv[0])); k++)
         {
-            const int got = DvApplyActionFor(dv[k].setting, dv[k].full, dv[k].device, dv[k].devMode, dv[k].devFull, dv[k].record);
+            const int got = DvApplyActionFor(dv[k].setting, dv[k].full, dv[k].cont, dv[k].device, dv[k].devMode,
+                                             dv[k].devFull, dv[k].devCont, dv[k].record);
             if (got != dv[k].want)
-                Fail("T55 (w) row %d (choice %d, %s range, device %d run mode %d %s, record %d): action %d, want %d",
-                     k, dv[k].setting, dv[k].full ? "full" : "video", dv[k].device, dv[k].devMode,
-                     dv[k].devFull ? "full" : "video", (int)dv[k].record, got, dv[k].want);
+                Fail("T55 (w) row %d (choice %d, %s range, container %d, device %d run mode %d %s container %d, record %d): action %d, want %d",
+                     k, dv[k].setting, dv[k].full ? "full" : "video", dv[k].cont, dv[k].device, dv[k].devMode,
+                     dv[k].devFull ? "full" : "video", dv[k].devCont, (int)dv[k].record, got, dv[k].want);
         }
         struct Nr { int setting; bool record, want; };
         const Nr nr[] = { { 0, true, false }, { 0, false, true }, { 1, true, true }, { 2, false, true }, { 3, true, true } };
@@ -8690,6 +8716,286 @@ static void RunT55()
                      (int)!nr[k].want, (int)nr[k].want);
         if (NOTHING == CONFIRM || CONFIRM == ENGAGE || ENGAGE == OFF || OFF == NOREPLY || NOTHING == NOREPLY || A == N || N == X || A == X)
             Fail("T55 (w) the action / device markers are not distinct");
+    }
+
+    // (x) the BT.2020 container (Kyle, 2026-11-20). The packet declares the TRANSPORT of the
+    // active reference: UHDTV (DCI-P3/D65) -> the device's P3-D65 packet; UHDTV2 (Rec2020),
+    // with UHDTV3 / UHDTV4 that travel in it -> the BT.2020 packet; anything else -> none.
+    // Rig (bench traces/srcrange/container-c1.txt, Verify, A80J): the BT.2020 Verify packet
+    // below with the colors re-coded for BT.2020 read like the P3 control (luminance within
+    // 1.0%, xy within 0.0008).
+    {
+        const int P3 = CONTAINER_P3_D65, B2 = CONTAINER_BT2020, NONE = CONTAINER_NONE;
+        // (x1) standard -> container, by the transport standard alone
+        if ((int)STANDARD_UHDTV_P3 != (int)UHDTV || (int)STANDARD_UHDTV_BT2020 != (int)UHDTV2)
+            Fail("T55 (x1) the header's standard numbers %d / %d are not UHDTV / UHDTV2 (%d / %d)",
+                 (int)STANDARD_UHDTV_P3, (int)STANDARD_UHDTV_BT2020, (int)UHDTV, (int)UHDTV2);
+        for (int s = -1; s <= (int)CC6 + 1; s++)
+        {
+            const int want = (s == (int)UHDTV) ? P3 : (s == (int)UHDTV2) ? B2 : NONE;
+            if (ContainerForTransportStandard(s) != want)
+                Fail("T55 (x1) transport standard %d -> container %d, want %d", s, ContainerForTransportStandard(s), want);
+        }
+        // through ContainerTransportReference, every standard but CUSTOM (constructing one
+        // overwrites primariesRec601, MATH-007; T10 leaves it out for the same reason) and CC6
+        // (unused); and with other whites (the white never enters the packet)
+        struct Cs { ColorStandard std; int want; };
+        const Cs cs[] = { { PALSECAM, NONE }, { SDTV, NONE }, { HDTV, NONE }, { HDTVa, NONE }, { HDTVb, NONE },
+                          { sRGB, NONE }, { UHDTV, P3 }, { UHDTV2, B2 }, { UHDTV3, B2 }, { UHDTV4, B2 } };
+        const WhiteTarget whites[3] = { D65, D50, D93 };
+        for (int k = 0; k < (int)(sizeof(cs) / sizeof(cs[0])); k++)
+            for (int w = 0; w < 3; w++)
+            {
+                CColorReference ref(cs[k].std, whites[w]);
+                const int got = ContainerForTransportStandard(ContainerTransportReference(ref).m_standard);
+                if (got != cs[k].want)
+                    Fail("T55 (x1) reference %d, white %d: container %d, want %d", (int)cs[k].std, (int)whites[w], got, cs[k].want);
+            }
+
+        // (x2) the BT.2020 packet's YCbCr-to-RGB matrices, from Kr 0.2627, Kb 0.0593 (Kg 0.6780) at
+        // 1/8192. Limited, with the device packet's gains (luma 4095/3504, chroma 4095/3584):
+        //   luma 1.168664 x 8192 = 9573.70 -> 9574; 2(1 - Kr) x 4095/3584 = 1.684846 -> 13802.26 ->
+        //   13802; 2Kb(1 - Kb)/Kg x 4095/3584 = 0.188015 -> 1540.22 -> -1540; 2Kr(1 - Kr)/Kg x
+        //   4095/3584 = 0.652816 -> 5347.87 -> -5348; 2(1 - Kb) x 4095/3584 = 2.149647 -> 17609.90
+        //   -> 17610. Full: 1 -> 8192; 1.4746 -> 12079.92 -> 12080; 0.164553 -> 1348.02 -> -1348;
+        //   0.571353 -> 4680.53 -> -4681; 1.8814 -> 15412.43 -> 15412.
+        // Offsets: limited 1/16, 1/2, 1/2; full 0, 1/2, 1/2 (2^-28 units), as in the P3 packets.
+        // (x3) its RGB-to-LMS matrix at 1/16384: 7222, 8771, 390 / 2654, 12429, 1300 / 0, 422, 15961.
+        static const int wantLim[9] = { 9574, 0, 13802, 9574, -1540, -5348, 9574, 17610, 0 };
+        static const int wantFull[9] = { 8192, 0, 12080, 8192, -1348, -4681, 8192, 15412, 0 };
+        static const unsigned int offLim[3] = { 0x01000000u, 0x08000000u, 0x08000000u };
+        static const unsigned int offFull[3] = { 0u, 0x08000000u, 0x08000000u };
+        static const int wantLms[9] = { 7222, 8771, 390, 2654, 12429, 1300, 0, 422, 15961 };
+        const int modes[4] = { RUN_MODE_DEFAULT, RUN_MODE_PERCEPTUAL, RUN_MODE_ABSOLUTE, RUN_MODE_RELATIVE };
+        for (int mi = 0; mi < 4; mi++)
+            for (int full = 0; full < 2; full++)
+            {
+                unsigned char p3[PACKET_BYTES], b2[PACKET_BYTES];
+                BuildMetadataPacket(modes[mi], p3, full != 0, P3);
+                BuildMetadataPacket(modes[mi], b2, full != 0, B2);
+                const int* wm = full ? wantFull : wantLim;
+                const unsigned int* wo = full ? offFull : offLim;
+                for (int k = 0; k < 9; k++)
+                {
+                    const int v = (short)((b2[7 + 2 * k] << 8) | b2[8 + 2 * k]);
+                    if (v != wm[k])
+                        Fail("T55 (x2) run mode %d, %s: BT.2020 YCbCr-to-RGB element %d = %d, want %d",
+                             modes[mi], full ? "full" : "limited", k, v, wm[k]);
+                    const int l = (short)((b2[37 + 2 * k] << 8) | b2[38 + 2 * k]);
+                    if (l != wantLms[k])
+                        Fail("T55 (x3) run mode %d, %s: BT.2020 RGB-to-LMS element %d = %d, want %d",
+                             modes[mi], full ? "full" : "limited", k, l, wantLms[k]);
+                }
+                for (int k = 0; k < 3; k++)
+                {
+                    const unsigned int v = ((unsigned int)b2[25 + 4 * k] << 24) | ((unsigned int)b2[26 + 4 * k] << 16)
+                                         | ((unsigned int)b2[27 + 4 * k] << 8) | b2[28 + 4 * k];
+                    if (v != wo[k])
+                        Fail("T55 (x2) run mode %d, %s: BT.2020 offset %d = %08X, want %08X",
+                             modes[mi], full ? "full" : "limited", k, v, wo[k]);
+                }
+                // every other byte as in the P3-D65 packet of the same run mode and range: 0..6,
+                // the offsets 25..36, 55..123
+                int diffs = 0;
+                for (int b = 0; b < 124; b++)
+                    if ((b < 7 || (b >= 25 && b < 37) || b >= 55) && b2[b] != p3[b]) diffs++;
+                if (diffs)
+                    Fail("T55 (x2) run mode %d, %s: %d byte(s) outside the two matrices differ from the P3-D65 packet",
+                         modes[mi], full ? "full" : "limited", diffs);
+                const unsigned int crc = Crc32Mpeg2(b2, 124);
+                const unsigned int tail = ((unsigned int)b2[124] << 24) | ((unsigned int)b2[125] << 16)
+                                        | ((unsigned int)b2[126] << 8) | b2[127];
+                if (crc != tail)
+                    Fail("T55 (x2) run mode %d, %s: BT.2020 packet CRC %08X, trailer %08X", modes[mi], full ? "full" : "limited", crc, tail);
+            }
+        // (x3) the RGB-to-LMS matrix from first principles, as (d) does for P3: D65-normalized
+        // Hunt-Pointer-Estevez x (BT.2020 RGB -> XYZ: primaries 0.708 0.292, 0.170 0.797, 0.131
+        // 0.046, white D65 0.3127 0.3290). Every element rounds to the packet's integer, and the
+        // packet's matrix is within 1e-3 of the derivation.
+        {
+            const double prim[3][2] = { { 0.708, 0.292 }, { 0.170, 0.797 }, { 0.131, 0.046 } };
+            const double wx = 0.3127, wy = 0.3290;
+            double Pm[3][3], Pinv[3][3];
+            for (int k = 0; k < 3; k++)
+            {
+                Pm[0][k] = prim[k][0] / prim[k][1];
+                Pm[1][k] = 1.0;
+                Pm[2][k] = (1.0 - prim[k][0] - prim[k][1]) / prim[k][1];
+            }
+            const double W[3] = { wx / wy, 1.0, (1.0 - wx - wy) / wy };
+            Detail::Invert3(Pm, Pinv);
+            double S[3];
+            for (int r = 0; r < 3; r++) S[r] = Pinv[r][0] * W[0] + Pinv[r][1] * W[1] + Pinv[r][2] * W[2];
+            const double HPE[3][3] = { { 0.4002, 0.7076, -0.0808 }, { -0.2263, 1.1653, 0.0457 }, { 0.0, 0.0, 0.9182 } };
+            double lms[3][3];
+            RgbToLmsMatrix(lms, B2);
+            double worst = 0.0;
+            for (int r = 0; r < 3; r++)
+                for (int k = 0; k < 3; k++)
+                {
+                    double v = 0.0;
+                    for (int i = 0; i < 3; i++) v += HPE[r][i] * Pm[i][k] * S[k];
+                    worst = fmax(worst, fabs(v - lms[r][k]));
+                    const int rounded = (int)floor(v * 16384.0 + 0.5);
+                    if (rounded != wantLms[r * 3 + k])
+                        Fail("T55 (x3) HPE(D65) x BT.2020 element %d,%d = %.3f / 16384, rounds to %d, want %d",
+                             r, k, v * 16384.0, rounded, wantLms[r * 3 + k]);
+                }
+            if (worst > 1e-3)
+                Fail("T55 (x3) RGB-to-LMS is not HPE(D65) x BT.2020: worst element off by %.5f", worst);
+            double m[3][3], off[3], inv[3][3];
+            YccToRgbMatrix(m, off, B2);
+            if (!Detail::Invert3(m, inv))
+                Fail("T55 (x3) the BT.2020 YCbCr-to-RGB matrix is singular");
+        }
+
+        // (x4) the limited BT.2020 Verify packet, byte for byte the one the rig sent and the
+        // device echoed (container-c1.txt, variant T, 2026-11-20 11:45; CRC B5FA74A5), and the
+        // CRC-32/MPEG-2 of the three run modes' limited BT.2020 packets: B3B65D75 (0), B5FA74A5
+        // (1), BF2E0ED5 (2). Only the Verify one went to the device; the other two are the
+        // orchestrator's figures from the same construction (bench seveng_container.py), which
+        // this code reproduces independently.
+        {
+            static const char* kBt2020VerifyHex =
+                "000000006600002566000035ea2566f9fceb1c256644ca00000100000008000000"
+                "080000001c36224301860a5e308d0514000001a63e59ffff00000000000000000c"
+                "00010100000fff002a03000000060100000fff055500000004040fff0fff000000"
+                "06ff0100000000000000000000000000000000000000000000b5fa74a5";
+            unsigned char p[PACKET_BYTES];
+            BuildMetadataPacket(RUN_MODE_ABSOLUTE, p, false, B2);
+            std::vector<unsigned char> want = Hex(kBt2020VerifyHex);
+            if (want.size() != 128 || memcmp(p, &want[0], 128) != 0)
+                Fail("T55 (x4) the BT.2020 Verify packet differs from the rig's (container-c1.txt, variant T; %d bytes)", (int)want.size());
+            const int rm[3] = { RUN_MODE_PERCEPTUAL, RUN_MODE_ABSOLUTE, RUN_MODE_RELATIVE };
+            const unsigned int wantCrc[3] = { 0xB3B65D75u, 0xB5FA74A5u, 0xBF2E0ED5u };
+            for (int k = 0; k < 3; k++)
+            {
+                BuildMetadataPacket(rm[k], p, false, B2);
+                const unsigned int tail = ((unsigned int)p[124] << 24) | ((unsigned int)p[125] << 16)
+                                        | ((unsigned int)p[126] << 8) | p[127];
+                if (tail != wantCrc[k])
+                    Fail("T55 (x4) limited BT.2020 packet, run mode %d: CRC %08X, want %08X", rm[k], tail, wantCrc[k]);
+            }
+        }
+
+        // (x5) the limited encoder under the BT.2020 packet: the inverse of its matrix (the
+        // integers above / 8192) plus the offsets, x 4096, rounded. The rig's "T red" patch,
+        // R'G'B' 0.4743, 0.2376, 0 (container-c1.txt: frame bytes 5E 4E 09 / 9C 4E B9):
+        //   Y 1257.29 -> 1257, Cb 1503.63 -> 1504, Cr 2506.52 -> 2507; 1257 = 78:9, 1504 = 94:0,
+        //   2507 = 156:11 -> even (94, 78, 0x09), odd (156, 78, 0xB9 = 185).
+        // Gray and black have no chroma and the same luma gain and offset as P3: black 256, 2048,
+        // 2048; 0.5 gray 2008.37 -> 2008. Green 0.5: 1444.11, 1402.06, 1223.85 -> 1444, 1402, 1224.
+        {
+            struct Ev { const char* name; double rgb[3]; int y12[3]; unsigned char ev[3], od[3]; };
+            static const Ev ev[] = {
+                { "rig T red", { 0.4743, 0.2376, 0.0 }, { 1257, 1504, 2507 }, { 94, 78, 9 }, { 156, 78, 185 } },
+                { "black",     { 0.0, 0.0, 0.0 },       {  256, 2048, 2048 }, { 128, 16, 0 }, { 128, 16, 0 } },
+                { "gray 0.5",  { 0.5, 0.5, 0.5 },       { 2008, 2048, 2048 }, { 128, 125, 8 }, { 128, 125, 8 } },
+                { "green 0.5", { 0.0, 0.5, 0.0 },       { 1444, 1402, 1224 }, { 87, 90, 0xA4 }, { 76, 90, 0x84 } } };
+            for (int k = 0; k < (int)(sizeof(ev) / sizeof(ev[0])); k++)
+            {
+                int y[3];
+                SignalToYcc12(ev[k].rgb, y, B2);
+                if (y[0] != ev[k].y12[0] || y[1] != ev[k].y12[1] || y[2] != ev[k].y12[2])
+                    Fail("T55 (x5) BT.2020 %s: Y/Cb/Cr %d/%d/%d, want %d/%d/%d", ev[k].name, y[0], y[1], y[2],
+                         ev[k].y12[0], ev[k].y12[1], ev[k].y12[2]);
+                unsigned char e[3], o[3];
+                EncodePatch(ev[k].rgb, e, o, B2);
+                if (memcmp(e, ev[k].ev, 3) != 0 || memcmp(o, ev[k].od, 3) != 0)
+                    Fail("T55 (x5) BT.2020 %s: pixels (%d,%d,%d) (%d,%d,%d), want (%d,%d,%d) (%d,%d,%d)", ev[k].name,
+                         e[0], e[1], e[2], o[0], o[1], o[2], ev[k].ev[0], ev[k].ev[1], ev[k].ev[2], ev[k].od[0], ev[k].od[1], ev[k].od[2]);
+            }
+        }
+
+        // (x6) the full-range encoder with BT.2020's Kr, Kb (Cb' = (B' - Y') / 1.8814, Cr' =
+        // (R' - Y') / 1.4746), hand-computed:
+        //   8-bit gray 128: 2055.53 -> 2056, 2048, 2048 (no chroma: as for P3)
+        //   8-bit red 128:  Y' = 0.2627 x 0.501961 = 0.131865 -> 539.99 -> 540; Cb 2048 - 539.99 /
+        //                   1.8814 = 1760.99 -> 1761; Cr 2048 + 4095 x 0.370096 / 1.4746 = 3075.76
+        //                   -> 3076 (pure red's Cr is R'/2 whatever Kr: as for P3)
+        //   8-bit green 128: Y' = 0.6780 x 0.501961 -> 1393.65 -> 1394; Cb 1307.25 -> 1307; Cr
+        //                   1102.90 -> 1103
+        //   8-bit blue 255: Y 242.83 -> 243; Cb 4095.5 -> clamped 4095; Cr 1883.32 -> 1883
+        //   10-bit red 512: 538.40 -> 538, 1761.83 -> 1762, 3072.75 -> 3073
+        {
+            struct Fr { const char* name; int code[3]; int bits; int y12[3]; };
+            static const Fr f[] = {
+                { "8-bit gray 128",  { 128, 128, 128 }, 8,  { 2056, 2048, 2048 } },
+                { "8-bit red 128",   { 128,   0,   0 }, 8,  {  540, 1761, 3076 } },
+                { "8-bit green 128", {   0, 128,   0 }, 8,  { 1394, 1307, 1103 } },
+                { "8-bit blue 255",  {   0,   0, 255 }, 8,  {  243, 4095, 1883 } },
+                { "10-bit red 512",  { 512,   0,   0 }, 10, {  538, 1762, 3073 } },
+                { "8-bit black 0",   {   0,   0,   0 }, 8,  {    0, 2048, 2048 } } };
+            for (int k = 0; k < (int)(sizeof(f) / sizeof(f[0])); k++)
+            {
+                int y[3];
+                FullRangeCodeToYcc12(f[k].code, f[k].bits, y, B2);
+                if (y[0] != f[k].y12[0] || y[1] != f[k].y12[1] || y[2] != f[k].y12[2])
+                    Fail("T55 (x6) BT.2020 %s: Y/Cb/Cr %d/%d/%d, want %d/%d/%d", f[k].name, y[0], y[1], y[2],
+                         f[k].y12[0], f[k].y12[1], f[k].y12[2]);
+            }
+            unsigned char e[3], o[3];
+            const int green[3] = { 0, 128, 0 };		// Y 1394 = 87:2, Cb 1307 = 81:11, Cr 1103 = 68:15
+            EncodeFullRangePatch(green, 8, e, o, B2);
+            if (e[0] != 81 || e[1] != 87 || e[2] != 0xB2 || o[0] != 68 || o[1] != 87 || o[2] != 0xF2)
+                Fail("T55 (x6) BT.2020 full-range green 128 pixels (%d,%d,0x%02X) (%d,%d,0x%02X), want (81,87,0xB2) (68,87,0xF2)",
+                     e[0], e[1], e[2], o[0], o[1], o[2]);
+        }
+
+        // (x7) the P3-D65 bytes do not change: with the container given explicitly - and with
+        // CONTAINER_NONE, which the header builds as P3-D65 - the packets are the device's (b)
+        // and the rig's X2 (s), and the two encoders give the same pixels as the default
+        // argument (which (b), (e), (s) pin to the device's and the rig's bytes) over a grid of
+        // 11^3 signals and 9^3 codes. The BT.2020 encoder differs on chromatic ones (it is used).
+        {
+            const char* hexes[4] = { kDefaultHex, kMode0Hex, kAbsoluteHex, kRelativeHex };
+            for (int k = 0; k < 4; k++)
+            {
+                std::vector<unsigned char> want = Hex(hexes[k]);
+                unsigned char p[PACKET_BYTES], q[PACKET_BYTES];
+                BuildMetadataPacket(modes[k], p, false, P3);
+                BuildMetadataPacket(modes[k], q, false, NONE);
+                if (want.size() != 128 || memcmp(p, &want[0], 128) != 0 || memcmp(q, &want[0], 128) != 0)
+                    Fail("T55 (x7) run mode %d: the P3-D65 packet with the container given is not the device's", modes[k]);
+            }
+            static const char* kFullX2Hex =
+                "000000006600002000000032652000fa01f10520003b61000000000000080000"
+                "000800000016d525e603450a082fe00619000002a73d59ffff00000000000000"
+                "000c00010100000fff002a03000000060100000fff055500000004040fff0fff"
+                "00000006ff01000000000000000000000000000000000000000000008f9ed18f";
+            std::vector<unsigned char> x2 = Hex(kFullX2Hex);
+            unsigned char p[PACKET_BYTES];
+            BuildMetadataPacket(RUN_MODE_ABSOLUTE, p, true, P3);
+            if (x2.size() != 128 || memcmp(p, &x2[0], 128) != 0)
+                Fail("T55 (x7) the full-range P3-D65 Verify packet with the container given is not the rig's X2");
+            int diff = 0, differs2020 = 0;
+            for (int r = 0; r <= 10; r++)
+                for (int g = 0; g <= 10; g++)
+                    for (int b = 0; b <= 10; b++)
+                    {
+                        const double rgb[3] = { r / 10.0, g / 10.0, b / 10.0 };
+                        unsigned char e1[3], o1[3], e2[3], o2[3], e3[3], o3[3];
+                        EncodePatch(rgb, e1, o1);
+                        EncodePatch(rgb, e2, o2, P3);
+                        EncodePatch(rgb, e3, o3, B2);
+                        if (memcmp(e1, e2, 3) || memcmp(o1, o2, 3)) diff++;
+                        if (memcmp(e1, e3, 3) || memcmp(o1, o3, 3)) differs2020++;
+                    }
+            for (int r = 0; r <= 8; r++)
+                for (int g = 0; g <= 8; g++)
+                    for (int b = 0; b <= 8; b++)
+                    {
+                        const int code[3] = { r * 32 - (r == 8), g * 32 - (g == 8), b * 32 - (b == 8) };
+                        unsigned char e1[3], o1[3], e2[3], o2[3];
+                        EncodeFullRangePatch(code, 8, e1, o1);
+                        EncodeFullRangePatch(code, 8, e2, o2, P3);
+                        if (memcmp(e1, e2, 3) || memcmp(o1, o2, 3)) diff++;
+                    }
+            if (diff)
+                Fail("T55 (x7) %d P3-D65 patches differ between the default and the explicit container", diff);
+            if (differs2020 < 1000)
+                Fail("T55 (x7) only %d of 1331 signals encode differently under BT.2020", differs2020);
+        }
     }
 }
 

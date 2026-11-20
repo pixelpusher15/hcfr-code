@@ -238,6 +238,7 @@ protected:
 	CButton  m_testBtn, m_applyBtn, m_closeBtn;
 	CStatic  m_status;
 	CStatic  m_dvRangeNote;		// Dolby Vision: generator range Full, HCFR's patch range 16-235
+	CStatic  m_dvContainer;		// Dolby Vision: the container the packet declares (from References)
 public:
 	BOOL m_applied;		// TRUE once Apply pushed something the device took (gates the caller's refresh)
 protected:

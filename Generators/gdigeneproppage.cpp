@@ -146,6 +146,8 @@ extern CString     CGDIGenerator_MuriKey(LPCSTR muriKey);
 extern bool        CGDIGenerator_SixGHdrSlots(const CString& comPort, int eotfOut[8]);
 extern bool        CGDIGenerator_SixGSurveyStep(const CString& comPort, int id, int& ack, int& readBack, CString* dvMsgOut = NULL);
 extern bool        CGDIGenerator_MuriDvFullRangeNote(int dvSetting, BOOL b16_235, CString& msgOut, bool onlyIfNotShown);
+extern bool        CGDIGenerator_MuriDvRefusesReference(int dvSetting, CString& msgOut);
+extern CString     CGDIGenerator_MuriDvContainerLine();
 extern bool        CGDIGenerator_MuriDvTransportCommitted(bool useNet, const CString& ip, const CString& comPort, CString& msgOut);
 extern bool        CGDIGenerator_MuriQueryState(bool useNet, const CString& ip, const CString& comPort, int& timingId, int& csId, int& bt2020, int& hdrMode, int& bitDepth);
 
@@ -1534,6 +1536,14 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	m_dvCombo.AddString(LS(IDS_GEN_MURI_DV_CALIBRATE));
 	m_dvCombo.AddString(LS(IDS_GEN_MURI_DV_PERCEPTUAL));
 	y += 16;
+	// The container the Dolby Vision packet declares, read-only: the References standard's
+	// (Kyle, 2026-11-20; CGDIGenerator_MuriDvContainerLine) - "Dolby Vision container: DCI-P3"
+	// or "Rec.2020", with the reference it comes from, or none. It does not depend on the
+	// choice above. Three lines: "none" in French, Spanish and Italian wraps to three on this
+	// 202-dlu width at 144 dpi (measured with DrawText, MS Shell Dlg 8; every other text two).
+	{ CPoint p = M.at(LX, y); m_dvContainer.Create(CGDIGenerator_MuriDvContainerLine(), WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX,
+		CRect(p.x, p.y, p.x + M.w(LW + CW), p.y + M.ht(27)), this); m_dvContainer.SetFont(font); }
+	y += 30;
 	// What the two ranges should be for Dolby Vision (Kyle, rig 2026-11-17: the device at RGB
 	// Full all day, as ColourSpace's "RGB444 0-255" in DoVi mode - "Full means it won't
 	// unpredictably rescale our patches"). HCFR's own patch range is the one the display must
@@ -1723,6 +1733,21 @@ void CMuriSettingsDlg::OnApply()
 	// Dolby Vision with a 0 - 255 patch range is not refused any more (round 3): the engage sends
 	// full-range codes and the full-range packet; the note on the range follows a successful
 	// Apply (below).
+	// A choice that engages with a References standard that has no Dolby Vision container (not
+	// DCI-P3/D65 or Rec2020) is refused here, before anything is sent, whether or not the choice
+	// changed - as at the start of a measurement (Kyle, 2026-11-20;
+	// CGDIGenerator_MuriDvRefusesReference). The reference is the active one, as the container
+	// line shows it: a References change not yet committed with OK is not seen.
+	{
+		int dvSel = m_dvCombo.GetCurSel(); if (dvSel < 0) dvSel = 0;
+		CString refuse;
+		if (CGDIGenerator_MuriDvRefusesReference(dvSel, refuse))
+		{
+			m_status.SetWindowText(refuse);
+			MessageBox(refuse, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
+			return;
+		}
+	}
 	// What the dialog shows. The driver reads the device and sends each item that differs from
 	// what it holds now, and makes its Dolby Vision state match the choice (Kyle, 2026-11-20;
 	// CGDIGenerator_MuriApplySettings). Sel() is -1 for "(unchanged)": neither sent nor stored.

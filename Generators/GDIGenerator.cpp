@@ -604,6 +604,7 @@ namespace { bool MuriConnect(bool useNet, const CString& ip, const CString& com,
 namespace { bool MuriDvEngage(int runMode, CString& msgOut); bool MuriDvLeaveForNormal(CString& msgOut, CString* noteOut = NULL); bool MuriDvIsEngaged(); }
 bool CGDIGenerator_MuriDvOnRelease();
 bool CGDIGenerator_MuriDvFullRangeNote(int dvSetting, BOOL b16_235, CString& msgOut, bool onlyIfNotShown);
+CString CGDIGenerator_MuriDvNoContainerText();	// the reference has no Dolby Vision container (below)
 static void MuriReadDvOutputSettings(int* hdr, int* gamut);	// cat 0x6F and 0x70; defined after MuriReadDevState
 void CGDIGenerator_MuriSetModel(int model);		// 0 = Seven-G, 1 = SIX-G - defined with the Murideo tables below
 CString CGDIGenerator_MuriKey(LPCSTR muriKey);
@@ -799,6 +800,11 @@ BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 				// note on the range is said once a session - here only when neither the settings
 				// dialog nor the generator page said it (CGDIGenerator_MuriDvFullRangeNote). It
 				// is information, not an error: m_initShowedError is not set and the run goes on.
+				// The packet also declares the container of the active color reference
+				// (MuriDvContainerNow); a reference changed since the engage arms the device again
+				// the same way. A reference that has neither container (not DCI-P3/D65 or Rec2020)
+				// is refused: MuriDvEngage takes any Dolby Vision state of HCFR's off the device and
+				// says why in msg, which ends Init below with the one box (m_initShowedError).
 				const int dvSetting = GetConfig()->GetProfileInt("GDIGenerator", CGDIGenerator_MuriKey("MuriDolbyVision"), 0);
 				CString msg;
 				if ( DolbyVisionTunnel::SettingEngages(dvSetting) )
@@ -2839,6 +2845,7 @@ namespace {
 		bool	engaged;		// HCFR's VSIF and packet are on it and were read back
 		int		runMode;		// DolbyVisionTunnel::RunMode of that packet
 		bool	fullRange;		// that packet is the full-range one (HCFR's patch range 0 - 255 at the engage)
+		int		container;		// that packet's DolbyVisionTunnel::Container (the reference's at the engage)
 		bool	haveFound;		// found*: what to put back
 		bool	proven;			// a Murideo answered at this address in THIS session (else: prove it first)
 		bool	restoreAll;		// false: the default metadata and VSIF mode Auto, no VSIF (no record of the rest - see MuriDvEngage)
@@ -2848,7 +2855,7 @@ namespace {
 		int		foundGamut;		// cat 0x70 before the first engage, or FOUND_GAMUT_NOT_RECORDED (MuriDvEnsureOutputOff)
 		int		foundHdr;		// cat 0x6F (HDR mode) before the first engage, or FOUND_HDR_NOT_RECORDED (MuriDvEnsureOutputOff)
 		MuriDvDevice() : model(0), useNet(false), engaged(false), runMode(DolbyVisionTunnel::RUN_MODE_DEFAULT), fullRange(false),
-			haveFound(false), proven(false), restoreAll(true), foundMode(0), foundGamut(DolbyVisionTunnel::FOUND_GAMUT_NOT_RECORDED),
+			container(DolbyVisionTunnel::CONTAINER_P3_D65), haveFound(false), proven(false), restoreAll(true), foundMode(0), foundGamut(DolbyVisionTunnel::FOUND_GAMUT_NOT_RECORDED),
 			foundHdr(DolbyVisionTunnel::FOUND_HDR_NOT_RECORDED)
 		{
 			memset(foundVsif, 0, sizeof(foundVsif));
@@ -3097,22 +3104,23 @@ namespace {
 		return st;
 	}
 
-	// Black while Dolby Vision is engaged, as a full field, for the range of the packet on the
-	// device: the tunnel pixel for signal 0, (128, 16, 0), under the video-range packet; code 0
-	// - Y 0, Cb Cr 2048 - (128, 0, 0) under the full-range one. A normal-mode black would leave
-	// the tunnel.
-	int MuriDvBlack(bool fullRange)
+	// Black while Dolby Vision is engaged, as a full field, for the range and container of the
+	// packet on the device: the tunnel pixel for signal 0, (128, 16, 0), under the video-range
+	// packet; code 0 - Y 0, Cb Cr 2048 - (128, 0, 0) under the full-range one (black has no
+	// chroma, so it is the same pixel in either container). A normal-mode black would leave the
+	// tunnel.
+	int MuriDvBlack(bool fullRange, int container)
 	{
 		BYTE e[3], o[3];
 		if (fullRange)
 		{
 			const int zero[3] = { 0, 0, 0 };
-			DolbyVisionTunnel::EncodeFullRangePatch(zero, 8, e, o);
+			DolbyVisionTunnel::EncodeFullRangePatch(zero, 8, e, o, container);
 		}
 		else
 		{
 			const double zero[3] = { 0.0, 0.0, 0.0 };
-			DolbyVisionTunnel::EncodePatch(zero, e, o);
+			DolbyVisionTunnel::EncodePatch(zero, e, o, container);
 		}
 		return MuriDvPatch(e, o, e, o, 100);
 	}
@@ -3121,6 +3129,25 @@ namespace {
 	{
 		const int i = MuriDvFind(key);
 		return i >= 0 && s_muriDvDevs[i].engaged && s_muriDvDevs[i].fullRange;
+	}
+	// The container of the packet on an engaged device (P3-D65 when it is not engaged).
+	int MuriDvEngagedContainer(const CString& key)
+	{
+		const int i = MuriDvFind(key);
+		return (i >= 0 && s_muriDvDevs[i].engaged) ? s_muriDvDevs[i].container : (int)DolbyVisionTunnel::CONTAINER_P3_D65;
+	}
+	// The container the Dolby Vision packet declares (Kyle, 2026-11-20): the TRANSPORT standard of
+	// the active color reference - the one HCFR computes every non-CSV patch for - by standard
+	// only (ContainerTransportReference: "P3 in Rec2020" and "Rec709 in Rec2020" travel as
+	// Rec2020). "UHDTV DCI-P3/D65" -> P3-D65, "UHDTV Rec2020" -> BT.2020, any other standard ->
+	// CONTAINER_NONE: Dolby Vision does not engage. Measured 2026-11-20 (bench
+	// traces/srcrange/container-c1.txt, Verify, A80J): the TV decodes the codes in the declared
+	// container - BT.2020 codes under the P3 packet read red +34%, magenta +22%, green +10%. The
+	// reference's white is not looked at: it is a measurement target, not a signal property
+	// (libHCFR/DolbyVisionTunnel.h, Container).
+	int MuriDvContainerNow()
+	{
+		return DolbyVisionTunnel::ContainerForTransportStandard(ContainerTransportReference(GetColorReference()).m_standard);
 	}
 
 	// The color space a settings Apply knows the device holds (CGDIGenerator_MuriApplySettings:
@@ -3369,19 +3396,34 @@ namespace {
 		const int i = MuriDvNow();		// takes in the INI's record when memory has none
 		std::vector<BYTE> got;
 		BYTE pkt[PACKET_BYTES], vsif[VSIF_BYTES];
+		// The container: the active reference's (MuriDvContainerNow), read at this engage. None
+		// (not a DCI-P3/D65 or Rec2020 reference): refused - nothing is armed, and a device that
+		// has Dolby Vision state of HCFR's leaves it (MuriDvLeaveForNormal: what was found goes
+		// back, then a normal black), as the 0 - 255 refusal of round 2 did.
+		const int container = MuriDvContainerNow();
+		if (container == CONTAINER_NONE)
+		{
+			msgOut = CGDIGenerator_MuriDvNoContainerText();
+			CString more;
+			if (!MuriDvLeaveForNormal(more)) { msgOut += _T(" "); msgOut += more; }
+			return false;
+		}
 		// The packet declares the range of HCFR's patches - RGB_16_235, the generator page's
 		// range, as it stands at this engage: 16 - 235, the device's own matrix; 0 - 255, the
-		// full-range BT.709 matrix with a zero luma offset (BuildMetadataPacket). The record
-		// keeps it (fullRange), and every DV patch and DV black is encoded for it.
+		// full-range matrix with a zero luma offset - and the container (BuildMetadataPacket). The
+		// record keeps both (fullRange, container), and every DV patch and DV black is encoded
+		// for them.
 		const bool full = GetConfig()->GetProfileInt("GDIGenerator", "RGB_16_235", 1) == 0;
-		BuildMetadataPacket(runMode, pkt, full);
+		BuildMetadataPacket(runMode, pkt, full, container);
 		BuildDolbyVsif(vsif);
-		// Already engaged in this mode and range: confirm instead of re-arming (a re-sent VSIF
-		// can make the sink re-sync). The device forgets the user VSIF on a power cycle. A range
-		// changed since the engage (the generator page's OK) arms again below, so the next
-		// engage - every measurement's Init, a settings Apply that engages or re-engages -
-		// sends the packet for the new range before any patch.
-		if (s_muriDvDevs[i].engaged && s_muriDvDevs[i].runMode == runMode && s_muriDvDevs[i].fullRange == full)
+		// Already engaged in this mode, range and container: confirm instead of re-arming (a
+		// re-sent VSIF can make the sink re-sync). The device forgets the user VSIF on a power
+		// cycle. A range changed since the engage (the generator page's OK), or a reference whose
+		// container differs (References, or a document that brings its own), arms again below,
+		// so the next engage - every measurement's Init, a settings Apply that engages or
+		// re-engages - sends the packet for the new range and container before any patch.
+		if (s_muriDvDevs[i].engaged && s_muriDvDevs[i].runMode == runMode && s_muriDvDevs[i].fullRange == full
+			&& s_muriDvDevs[i].container == container)
 		{
 			std::vector<BYTE> mode;
 			if (MuriDvRead(0x807F, mode, 1) && mode[0] == 1
@@ -3446,7 +3488,7 @@ namespace {
 		else if (memcmp(&got[0], pkt, PACKET_BYTES) != 0) { kw = 0x807D; fail = IDS_GEN_MURI_DV_NO_ECHO; }
 		else if (!MuriDvRead(0x8080, got, VSIF_BYTES)) { kw = 0x8080; fail = IDS_GEN_MURI_DV_NO_REPLY; }
 		else if (memcmp(&got[0], vsif, VSIF_BYTES) != 0) { kw = 0x8080; fail = IDS_GEN_MURI_DV_NO_ECHO; }
-		else if ((st = MuriDvBlack(full)) > 0 || st == DVSEND_NOT_SENT)
+		else if ((st = MuriDvBlack(full, container)) > 0 || st == DVSEND_NOT_SENT)
 		{ kw = 0x007C; fail = (st > 0) ? IDS_GEN_MURI_DV_PATCH_REFUSED : IDS_GEN_MURI_DV_SEND_FAIL; }
 		if (fail == IDS_GEN_MURI_DV_SEND_FAIL && (st == DVSEND_NOT_SENT || st == DVSET_UNREACHABLE))
 			s_muriDvDevs[i].proven = false;		// the restore below proves it again first
@@ -3463,6 +3505,7 @@ namespace {
 		s_muriDvDevs[i].engaged = true;
 		s_muriDvDevs[i].runMode = runMode;
 		s_muriDvDevs[i].fullRange = full;
+		s_muriDvDevs[i].container = container;
 		return true;
 	}
 
@@ -3753,6 +3796,45 @@ bool CGDIGenerator_MuriDvFullRangeNote(int dvSetting, BOOL b16_235, CString& msg
 	return true;
 }
 
+// Dolby Vision is a PQ wide-gamut format: its packet declares DCI-P3/D65 or BT.2020 primaries,
+// the container of the active reference (MuriDvContainerNow). Another reference is refused (Kyle,
+// 2026-11-20) where the 0 - 255 range was refused in round 2: the measurement Init (MuriDvEngage,
+// one box with m_initShowedError) and the settings dialog's Apply (CGDIGenerator_MuriDvRefusesReference,
+// before anything is sent). The References entries are named as that page's Standard combo shows
+// them (GetColorStandardName).
+CString CGDIGenerator_MuriDvNoContainerText()
+{
+	CString cur = GetColorStandardName(GetColorReference().m_standard);
+	if (cur.IsEmpty()) cur = _T("?");
+	CString s;
+	s.Format(LS(IDS_GEN_MURI_DV_NEEDS_WIDE_GAMUT), (LPCTSTR)GetColorStandardName(UHDTV), (LPCTSTR)GetColorStandardName(UHDTV2),
+		(LPCTSTR)GetColorStandardName(UHDTV3), (LPCTSTR)GetColorStandardName(UHDTV4), (LPCTSTR)cur);
+	return s;
+}
+// True with msgOut set when the Dolby Vision choice engages and the active reference has no
+// container: the settings dialog's Apply refuses then, before anything is sent.
+bool CGDIGenerator_MuriDvRefusesReference(int dvSetting, CString& msgOut)
+{
+	if (!DolbyVisionTunnel::SettingEngages(dvSetting) || MuriDvContainerNow() != DolbyVisionTunnel::CONTAINER_NONE) return false;
+	msgOut = CGDIGenerator_MuriDvNoContainerText();
+	return true;
+}
+// The settings dialog's read-only container line: the container the next engage declares, from
+// the active reference ("Dolby Vision container: Rec.2020 (References: P3 in Rec.2020)"), or none.
+CString CGDIGenerator_MuriDvContainerLine()
+{
+	const int c = MuriDvContainerNow();
+	CString ref = GetColorStandardName(GetColorReference().m_standard);
+	if (ref.IsEmpty()) ref = _T("?");
+	CString s;
+	if (c == DolbyVisionTunnel::CONTAINER_NONE)
+		s.Format(LS(IDS_GEN_MURI_DV_CONTAINER_NONE), (LPCTSTR)ref);
+	else
+		s.Format(LS(IDS_GEN_MURI_DV_CONTAINER), (LPCTSTR)GetColorStandardName(c == DolbyVisionTunnel::CONTAINER_BT2020 ? UHDTV2 : UHDTV),
+			(LPCTSTR)ref);
+	return s;
+}
+
 // The settings dialog's Dolby Vision choice (DolbyVisionTunnel's setting index) for the device
 // the transport addresses now (connected, lock held), made to match what the device holds
 // (Kyle, 2026-11-20): the choice is compared with the device's ACTUAL Dolby Vision state, read
@@ -3761,7 +3843,7 @@ bool CGDIGenerator_MuriDvFullRangeNote(int dvSetting, BOOL b16_235, CString& msg
 // 0x8080, 0x807D), made when the choice engages and when it is Off with no HCFR record (an Off
 // with a record takes the Off path without them, DvApplyNeedsRead). The found state they give
 // is taken in when the record has none (MuriDvTakeFound), so an engage does not read again.
-//   CONFIRM - armed in this run mode and range: nothing is armed; the record says engaged, and
+//   CONFIRM - armed in this run mode, range and container: nothing is armed; the record says engaged, and
 //     MuriDvEnsureOutputOff checks cat 0x70 / 0x6F (one status read; a SET only for one not 0).
 //   ENGAGE - MuriDvEngage arms (the record's `engaged` is cleared first: the device is not as
 //     HCFR left it, so the engage does not make its own confirm reads).
@@ -3778,8 +3860,17 @@ static bool MuriDvApplyChoice(int setting, CString& msgOut)
 	msgOut.Empty();
 	const int i = MuriDvNow();		// takes in the INI's record when memory has none
 	const bool full = GetConfig()->GetProfileInt("GDIGenerator", "RGB_16_235", 1) == 0;
+	// The container of the active reference; none refuses an engaging choice before any read
+	// (the dialog has refused already, CGDIGenerator_MuriDvRefusesReference; this keeps the rule
+	// whatever the caller).
+	const int container = MuriDvContainerNow();
+	if (SettingEngages(setting) && container == CONTAINER_NONE)
+	{
+		msgOut = CGDIGenerator_MuriDvNoContainerText();
+		return false;
+	}
 	const bool record = MuriDvHasState(i);
-	int device = DV_DEVICE_UNREADABLE, devMode = RUN_MODE_DEFAULT, kw = 0;
+	int device = DV_DEVICE_UNREADABLE, devMode = RUN_MODE_DEFAULT, kw = 0, devContainer = CONTAINER_P3_D65;
 	bool devFull = false;
 	std::vector<BYTE> mode, fv, fm;
 	if (DvApplyNeedsRead(setting, record))
@@ -3788,15 +3879,17 @@ static bool MuriDvApplyChoice(int setting, CString& msgOut)
 		else if (!MuriDvRead(0x8080, fv, VSIF_BYTES)) kw = 0x8080;
 		else if (!MuriDvRead(0x807D, fm, PACKET_BYTES)) kw = 0x807D;
 		if (!kw)
-			device = HcfrArmedMode(mode[0], &fv[0], &fm[0], &devMode, &devFull) ? DV_DEVICE_ARMED : DV_DEVICE_NOT_ARMED;
+			device = HcfrArmedMode(mode[0], &fv[0], &fm[0], &devMode, &devFull, &devContainer) ? DV_DEVICE_ARMED : DV_DEVICE_NOT_ARMED;
 	}
-	const int action = DvApplyActionFor(setting, full, device, devMode, devFull, record);
+	const int action = DvApplyActionFor(setting, full, container, device, devMode, devFull, devContainer, record);
 	{
 		static const TCHAR* const kAction[] = { _T("nothing"), _T("confirm"), _T("engage"), _T("off"), _T("no reply") };
 		CString note;
-		note.Format(_T("Dolby Vision Apply: choice %d, device %s (run mode %d, %s range), record %s: %s"), setting,
+		note.Format(_T("Dolby Vision Apply: choice %d, container %s, device %s (run mode %d, %s range, %s), record %s: %s"), setting,
+			container == CONTAINER_BT2020 ? _T("BT.2020") : container == CONTAINER_P3_D65 ? _T("P3-D65") : _T("none"),
 			device == DV_DEVICE_ARMED ? _T("armed") : device == DV_DEVICE_NOT_ARMED ? _T("not armed") : _T("not read"),
-			devMode, devFull ? _T("full") : _T("video"), record ? _T("yes") : _T("no"), kAction[action]);
+			devMode, devFull ? _T("full") : _T("video"), devContainer == CONTAINER_BT2020 ? _T("BT.2020") : _T("P3-D65"),
+			record ? _T("yes") : _T("no"), kAction[action]);
 		MuriTraceNote(note);
 	}
 	switch (action)
@@ -3819,6 +3912,7 @@ static bool MuriDvApplyChoice(int setting, CString& msgOut)
 		s_muriDvDevs[i].engaged = true;
 		s_muriDvDevs[i].runMode = RunModeForSetting(setting);
 		s_muriDvDevs[i].fullRange = full;
+		s_muriDvDevs[i].container = container;
 		const UINT failId = MuriDvEnsureOutputOff(i);	// cat 0x70 and 0x6F at 0
 		return failId == 0 || MuriDvOutputFailed(i, failId, msgOut);
 	}
@@ -3858,7 +3952,7 @@ bool CGDIGenerator_MuriDvOnRelease()
 		MuriConnect(d.useNet, d.ip, d.com, true);
 	if (MuriDvKeyNow() != d.key)
 		return true;		// engaged but not reachable: a normal black could not get there either
-	if (MuriDvBlack(d.fullRange) > 0)
+	if (MuriDvBlack(d.fullRange, d.container) > 0)
 	{
 		int kw = 0;
 		if (!MuriDvRestore(i, &kw))
@@ -3988,7 +4082,7 @@ bool CGDIGenerator_MuriPatternsOff(bool useNet, const CString& ip, const CString
 	bool ok;
 	if (MuriDvIsEngaged())
 	{
-		const int st = MuriDvBlack(MuriDvEngagedFullRange(MuriDvKeyNow()));
+		const int st = MuriDvBlack(MuriDvEngagedFullRange(MuriDvKeyNow()), MuriDvEngagedContainer(MuriDvKeyNow()));
 		ok = (st == 0 || st == DVSEND_NO_ACK);
 	}
 	else
@@ -4738,7 +4832,10 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 	// would send (16-235, or 64-940 at 10 bits), as 0..1 - and DolbyVisionTunnel encodes that
 	// signal with the inverse of the packet's own YCbCr-to-RGB matrix. 0 - 255: the full-range
 	// code (0-255, or 0-1023 at 10 bits) goes through DolbyVisionTunnel's full-range encoder,
-	// which matches the full-range packet's matrix. No wire record is made on this
+	// which matches the full-range packet's matrix. Both for the container of the packet the
+	// engage sent (the record's container: the reference's at that engage - the codes above are
+	// computed for the active reference, and Init re-arms when its container changed), with that
+	// container's matrix or Kr, Kb. No wire record is made on this
 	// path (none is on the normal Murideo path either): a 12-bit YCbCr tunnel pixel is not the
 	// RGB code a CColorWireSetup states, so the readings carry realDrive false (WireSetup.h).
 	// Engaged or not is decided by the CONFIGURED device, not by whatever the port has open
@@ -4751,12 +4848,13 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 	BYTE dvFgEven[3], dvFgOdd[3], dvBgEven[3], dvBgOdd[3];
 	const CString dvKeyCfg = MuriDvKey(s_muriModel, m_muriUseNetwork != 0, m_muriIp, m_muriComPort);
 	const bool dvFull = MuriDvIsEngagedKey(dvKeyCfg) ? MuriDvEngagedFullRange(dvKeyCfg) : MuriDvEngagedFullRange(MuriDvKeyNow());
+	const int dvContainer = MuriDvIsEngagedKey(dvKeyCfg) ? MuriDvEngagedContainer(dvKeyCfg) : MuriDvEngagedContainer(MuriDvKeyNow());
 	if (dv && dvFull)
 	{
 		const int fc[3] = { PiPercentToCode(clr[0], false, bits), PiPercentToCode(clr[1], false, bits), PiPercentToCode(clr[2], false, bits) };
 		const int bc[3] = { PiBackground8ToCode(R1, false, bits), PiBackground8ToCode(G1, false, bits), PiBackground8ToCode(B1, false, bits) };
-		DolbyVisionTunnel::EncodeFullRangePatch(fc, bits, dvFgEven, dvFgOdd);
-		DolbyVisionTunnel::EncodeFullRangePatch(bc, bits, dvBgEven, dvBgOdd);
+		DolbyVisionTunnel::EncodeFullRangePatch(fc, bits, dvFgEven, dvFgOdd, dvContainer);
+		DolbyVisionTunnel::EncodeFullRangePatch(bc, bits, dvBgEven, dvBgOdd, dvContainer);
 	}
 	else if (dv)
 	{
@@ -4768,8 +4866,8 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 			DolbyVisionTunnel::SignalFromVideoCode(PiBackground8ToCode(R1, true, bits), bits),
 			DolbyVisionTunnel::SignalFromVideoCode(PiBackground8ToCode(G1, true, bits), bits),
 			DolbyVisionTunnel::SignalFromVideoCode(PiBackground8ToCode(B1, true, bits), bits) };
-		DolbyVisionTunnel::EncodePatch(sig, dvFgEven, dvFgOdd);
-		DolbyVisionTunnel::EncodePatch(bsig, dvBgEven, dvBgOdd);
+		DolbyVisionTunnel::EncodePatch(sig, dvFgEven, dvFgOdd, dvContainer);
+		DolbyVisionTunnel::EncodePatch(bsig, dvBgEven, dvBgOdd, dvContainer);
 	}
 
 	// As on the DVDO path: a patch that never reaches the device leaves the previous one on
