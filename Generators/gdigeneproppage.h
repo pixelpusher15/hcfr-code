@@ -241,10 +241,11 @@ protected:
 public:
 	BOOL m_applied;		// TRUE once Apply pushed something the device took (gates the caller's refresh)
 protected:
-	// What each control held when the dialog opened. Apply sends only what differs, the way
-	// CPGenSettingsDlg does, so an unreachable device costs one timeout instead of five.
-	int  m_initTiming, m_initCs, m_initGamut, m_initHdr, m_initDepth;
-	int  m_initDv;			// Dolby Vision setting (DolbyVisionTunnel.h index) when the dialog opened
+	// The Dolby Vision choice (DolbyVisionTunnel.h index) when the dialog opened, or as the
+	// last Apply stored it. What Apply sends is decided against the device, read at the Apply
+	// (CGDIGenerator_MuriApplySettings); this only says whether a failed Apply left a changed
+	// choice unapplied (OnApply's box).
+	int  m_initDv;
 	void PersistTransport();
 	void PersistSetting(int idx);
 	int  ComboCsId();				// derive cat-99 colour-space id from format+range

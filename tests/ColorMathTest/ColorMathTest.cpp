@@ -8572,6 +8572,125 @@ static void RunT55()
         if (RESTORE_STEP_NORMAL_BLACK >= 0 || RESTORE_MAX_STEPS != 6)
             Fail("T55 (t) black step %d / max steps %d: want a negative marker / 6", (int)RESTORE_STEP_NORMAL_BLACK, (int)RESTORE_MAX_STEPS);
     }
+
+    // (u) the settings Apply, one output item (ApplyItemSends / ApplyItemStores; Kyle,
+    // 2026-11-20): sent when the dialog shows a value the device, read at the Apply, does not
+    // hold or did not report; stored when shown and the device holds it - it landed, or it was
+    // read equal. "(unchanged)" is neither. The stored value is no input: a value equal to it
+    // and to what the dialog opened with is still sent when the device differs (rig 2026-11-20
+    // 11:05). Exact truth table.
+    {
+        const int U = APPLY_ITEM_UNCHANGED, X = APPLY_ITEM_UNREADABLE;
+        struct Ai { int shown, device; bool landed, send, store; };
+        const Ai ai[] = {
+            {  1,  0, false, true,  false },   // differs: sent; not taken (a failed Apply): not stored
+            {  1,  0, true,  true,  true  },   // differs, sent and taken: stored
+            {  1,  1, false, false, true  },   // agrees: not sent, stored all the same
+            {  0,  0, false, false, true  },   // agrees at 0 (0 is a value, not "unchanged")
+            {  0,  1, true,  true,  true  },
+            {  1,  X, false, true,  false },   // not reported: sent; stored only once taken
+            {  1,  X, true,  true,  true  },
+            {  U,  3, false, false, false },   // "(unchanged)": neither, whatever the device holds
+            {  U,  X, false, false, false },
+            {  U,  X, true,  false, false },
+            { 20, 32, true,  true,  true  },   // timing id 20 (1080p 60Hz) over a device at 32
+            { 32, 32, false, false, true  },
+        };
+        for (int k = 0; k < (int)(sizeof(ai) / sizeof(ai[0])); k++)
+        {
+            const bool s = ApplyItemSends(ai[k].shown, ai[k].device);
+            const bool t = ApplyItemStores(ai[k].shown, ai[k].device, ai[k].landed);
+            if (s != ai[k].send || t != ai[k].store)
+                Fail("T55 (u) item %d (shown %d, device %d, landed %d): send %d store %d, want %d %d",
+                     k, ai[k].shown, ai[k].device, (int)ai[k].landed, (int)s, (int)t, (int)ai[k].send, (int)ai[k].store);
+        }
+        if (APPLY_ITEM_UNCHANGED >= 0 || APPLY_ITEM_UNREADABLE >= 0)
+            Fail("T55 (u) the unchanged / unreadable markers %d / %d are not negative", (int)APPLY_ITEM_UNCHANGED, (int)APPLY_ITEM_UNREADABLE);
+    }
+
+    // (v) HcfrArmedMode names the packet on an armed device: each of HCFR's six packets (three
+    // run modes x two ranges) under VSIF mode User and the Dolby VSIF gives back its own run
+    // mode and range; VSIF mode Auto, the default packet or another VSIF is not armed and leaves
+    // the outputs as they were. IsHcfrArmedState agrees on each.
+    {
+        unsigned char v[VSIF_BYTES], p[PACKET_BYTES];
+        BuildDolbyVsif(v);
+        const int modes[3] = { RUN_MODE_PERCEPTUAL, RUN_MODE_ABSOLUTE, RUN_MODE_RELATIVE };
+        for (int full = 0; full < 2; full++)
+            for (int m = 0; m < 3; m++)
+            {
+                BuildMetadataPacket(modes[m], p, full != 0);
+                int rm = 99; bool fr = (full == 0);
+                if (!HcfrArmedMode(1, v, p, &rm, &fr) || rm != modes[m] || fr != (full != 0))
+                    Fail("T55 (v) run mode %d, %s range: armed state read as run mode %d, %s range",
+                         modes[m], full ? "full" : "video", rm, fr ? "full" : "video");
+                if (!IsHcfrArmedState(1, v, p))
+                    Fail("T55 (v) run mode %d, %s range: IsHcfrArmedState disagrees", modes[m], full ? "full" : "video");
+                rm = 99; fr = true;
+                if (HcfrArmedMode(0, v, p, &rm, &fr) || rm != 99 || !fr)
+                    Fail("T55 (v) run mode %d, %s range under VSIF mode Auto: taken for armed or outputs touched", modes[m], full ? "full" : "video");
+            }
+        int rm = 99; bool fr = true;
+        BuildMetadataPacket(RUN_MODE_DEFAULT, p);
+        if (HcfrArmedMode(1, v, p, &rm, &fr) || rm != 99 || !fr)
+            Fail("T55 (v) the default packet taken for armed or outputs touched (run mode %d)", rm);
+        BuildMetadataPacket(RUN_MODE_ABSOLUTE, p);
+        v[5] ^= 0x01;
+        if (HcfrArmedMode(1, v, p, &rm, &fr) || rm != 99 || !fr)
+            Fail("T55 (v) another VSIF taken for armed or outputs touched (run mode %d)", rm);
+    }
+
+    // (w) the Dolby Vision choice at a settings Apply (DvApplyActionFor / DvApplyNeedsRead):
+    // compared with the device's state read at the Apply, never with the stored choice. Rig
+    // 2026-11-20 11:05: Verify stored and shown, the device not armed - the Apply must engage.
+    {
+        const int A = DV_DEVICE_ARMED, N = DV_DEVICE_NOT_ARMED, X = DV_DEVICE_UNREADABLE;
+        const int PE = RUN_MODE_PERCEPTUAL, AB = RUN_MODE_ABSOLUTE, RE = RUN_MODE_RELATIVE, D = RUN_MODE_DEFAULT;
+        const int NOTHING = DV_APPLY_NOTHING, CONFIRM = DV_APPLY_CONFIRM, ENGAGE = DV_APPLY_ENGAGE,
+                  OFF = DV_APPLY_OFF, NOREPLY = DV_APPLY_NO_REPLY;
+        struct Dv { int setting; bool full; int device, devMode; bool devFull, record; int want; };
+        const Dv dv[] = {
+            { 1, false, N, D,  false, false, ENGAGE  },   // the 11:05 case, no record
+            { 1, false, N, D,  false, true,  ENGAGE  },   // the 11:05 case, a record (INI / this session)
+            { 1, false, A, AB, false, false, CONFIRM },   // armed this way by an earlier session
+            { 1, false, A, AB, false, true,  CONFIRM },
+            { 2, false, A, RE, false, true,  CONFIRM },
+            { 3, true,  A, PE, true,  true,  CONFIRM },
+            { 1, true,  A, AB, true,  false, CONFIRM },
+            { 1, false, A, RE, false, true,  ENGAGE  },   // another run mode
+            { 2, false, A, AB, false, true,  ENGAGE  },
+            { 3, false, A, AB, false, false, ENGAGE  },
+            { 1, true,  A, AB, false, true,  ENGAGE  },   // the other range
+            { 1, false, A, AB, true,  true,  ENGAGE  },
+            { 1, false, X, D,  false, false, NOREPLY },   // engaging, reads unanswered
+            { 2, true,  X, D,  false, true,  NOREPLY },
+            { 0, false, A, AB, false, true,  OFF     },   // Off, a record
+            { 0, false, N, D,  false, true,  OFF     },   // a record: the Off path whatever the device holds
+            { 0, false, X, D,  false, true,  OFF     },   // a record: no read made
+            { 0, false, A, RE, true,  false, OFF     },   // HCFR's armed state, no record (R8)
+            { 0, false, N, D,  false, false, NOTHING },   // nothing of HCFR's
+            { 0, true,  N, D,  false, false, NOTHING },
+            { 0, false, X, D,  false, false, NOREPLY },   // Off, no record, reads unanswered
+            { 4, false, N, D,  false, false, NOTHING },   // a value no build wrote reads as Off
+            { -1, false, A, AB, false, false, OFF    },
+        };
+        for (int k = 0; k < (int)(sizeof(dv) / sizeof(dv[0])); k++)
+        {
+            const int got = DvApplyActionFor(dv[k].setting, dv[k].full, dv[k].device, dv[k].devMode, dv[k].devFull, dv[k].record);
+            if (got != dv[k].want)
+                Fail("T55 (w) row %d (choice %d, %s range, device %d run mode %d %s, record %d): action %d, want %d",
+                     k, dv[k].setting, dv[k].full ? "full" : "video", dv[k].device, dv[k].devMode,
+                     dv[k].devFull ? "full" : "video", (int)dv[k].record, got, dv[k].want);
+        }
+        struct Nr { int setting; bool record, want; };
+        const Nr nr[] = { { 0, true, false }, { 0, false, true }, { 1, true, true }, { 2, false, true }, { 3, true, true } };
+        for (int k = 0; k < (int)(sizeof(nr) / sizeof(nr[0])); k++)
+            if (DvApplyNeedsRead(nr[k].setting, nr[k].record) != nr[k].want)
+                Fail("T55 (w) needs-read for choice %d, record %d: %d, want %d", nr[k].setting, (int)nr[k].record,
+                     (int)!nr[k].want, (int)nr[k].want);
+        if (NOTHING == CONFIRM || CONFIRM == ENGAGE || ENGAGE == OFF || OFF == NOREPLY || NOTHING == NOREPLY || A == N || N == X || A == X)
+            Fail("T55 (w) the action / device markers are not distinct");
+    }
 }
 
 int main(int argc, char* argv[])

@@ -129,7 +129,7 @@ extern const char* CGDIGenerator_MuriCsName(int i);
 extern int         CGDIGenerator_MuriCsId(int i);
 extern int         CGDIGenerator_MuriCsIndexForId(int id);
 extern bool        CGDIGenerator_MuriTestConnection(bool useNet, const CString& ip, const CString& comPort, CString& msgOut);
-extern bool        CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString& comPort, int timingId, int csId, int bt2020, int hdrMode, int bitDepth, CString& msgOut, DWORD* appliedOut = NULL);
+extern bool        CGDIGenerator_MuriApplySettings(bool useNet, const CString& ip, const CString& comPort, int timingId, int csId, int bt2020, int hdrMode, int bitDepth, int dvSetting, CString& msgOut, DWORD* landedOut, DWORD* storeOut, int* dvResultOut, CString* dvNoteOut);
 extern bool        CGDIGenerator_MuriReadSinkInfo(bool useNet, const CString& ip, const CString& comPort, int tcpPort, CString& summaryOut);
 extern bool        CGDIGenerator_MuriShowPattern(bool useNet, const CString& ip, const CString& comPort, int patternId, int patternBer, CString& msgOut);
 extern bool        CGDIGenerator_MuriPatternsOff(bool useNet, const CString& ip, const CString& comPort, CString& msgOut);
@@ -145,7 +145,6 @@ extern CString     CGDIGenerator_MuriKey(LPCSTR muriKey);
 #define MURIKEY(key) ((LPCSTR)CGDIGenerator_MuriKey(key))
 extern bool        CGDIGenerator_SixGHdrSlots(const CString& comPort, int eotfOut[8]);
 extern bool        CGDIGenerator_SixGSurveyStep(const CString& comPort, int id, int& ack, int& readBack, CString* dvMsgOut = NULL);
-extern bool        CGDIGenerator_MuriDvApply(bool useNet, const CString& ip, const CString& comPort, int setting, CString& msgOut);
 extern bool        CGDIGenerator_MuriDvFullRangeNote(int dvSetting, BOOL b16_235, CString& msgOut, bool onlyIfNotShown);
 extern bool        CGDIGenerator_MuriDvTransportCommitted(bool useNet, const CString& ip, const CString& comPort, CString& msgOut);
 extern bool        CGDIGenerator_MuriQueryState(bool useNet, const CString& ip, const CString& comPort, int& timingId, int& csId, int& bt2020, int& hdrMode, int& bitDepth);
@@ -1321,7 +1320,7 @@ BOOL CPGenSettingsDlg::PreTranslateMessage(MSG* pMsg)
 
 // ---- Murideo Seven-G settings dialog ----------------------------------------
 CMuriSettingsDlg::CMuriSettingsDlg(CWnd* pParent) : CDialog(CMuriSettingsDlg::IDD, pParent),
-	m_applied(FALSE), m_initTiming(-1), m_initCs(-1), m_initGamut(-1), m_initHdr(-1), m_initDepth(-1), m_initDv(0) {}
+	m_applied(FALSE), m_initDv(0) {}
 
 BEGIN_MESSAGE_MAP(CMuriSettingsDlg, CDialog)
 	ON_BN_CLICKED(IDC_MURI_TEST_BTN, OnTest)
@@ -1572,7 +1571,7 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	// AddUnchangedEntry), which Apply neither sends nor records. Seeding it with the first
 	// real entry instead made the first Apply - Enter, even - on a fresh configuration push
 	// 720p60 / RGB Full / BT.709 / SDR / 8-bit that nobody chose. A value the user does pick
-	// is compared against the unknown (-1) baseline below, so it is always sent.
+	// is sent when the device, read at the Apply, does not already hold it.
 	int iFmt   = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriColorFormat"),-1);
 	int iRange = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriRange"),-1);
 	int iGamut = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriBt2020"),-1);
@@ -1590,11 +1589,10 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	int iDv = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriDolbyVision"),0);
 	if (iDv < 0 || iDv >= m_dvCombo.GetCount()) iDv = 0;
 	m_dvCombo.SetCurSel(iDv);
-	bool haveTiming = false;
 	{
 		int gi = 0, ii = 0;
 		if (CGDIGenerator_MuriFindTiming(GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriTimingId"),-1), gi, ii))
-		{ m_tgrpCombo.SetCurSel(gi); PopulateTimingCombo(gi); m_timingCombo.SetCurSel(ii); haveTiming = true; }
+		{ m_tgrpCombo.SetCurSel(gi); PopulateTimingCombo(gi); m_timingCombo.SetCurSel(ii); }
 		else { SelValue(m_tgrpCombo, -1); PopulateTimingCombo(-1); }
 	}
 	OnFmtChange();
@@ -1631,18 +1629,9 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 			}
 		}
 	}
-	// Baselines, taken after the controls are loaded: Apply sends only what the user
-	// actually changed. Five commands to an unreachable device cost five timeouts.
-	// -1 = unknown, which never compares equal, so an explicit choice is always sent.
-	// "(unchanged)" is -1 as well and is skipped as unchanged, never sent.
-	m_initTiming = haveTiming
-		? CGDIGenerator_MuriTimingId(m_tgrpCombo.GetCurSel(), m_timingCombo.GetCurSel())
-		: -1;
-	// Both halves feed cat 99, so either one missing leaves the combined value unknown.
-	m_initCs    = haveCs ? ComboCsId() : -1;
-	m_initGamut = iGamut;
-	m_initHdr   = iHdr;
-	m_initDepth = iDepth;
+	// The Dolby Vision choice the dialog opened with: a failed Apply that did not reach its
+	// Dolby Vision step says so in a box when the choice was changed (OnApply). It decides
+	// nothing that is sent - Apply compares every item with the device, read at the Apply.
 	m_initDv    = iDv;
 	// The configuration is only what HCFR last told the device; the device may since have been
 	// set from its front panel or web page. Ask it, once the dialog is on screen.
@@ -1651,18 +1640,21 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 }
 
 // Start from the device's ACTUAL state. Filled from the configuration alone, the dialog showed
-// e.g. 720p60 for a device at 2160p23.98 - and since Apply skips a value equal to its open-time
-// baseline, applying the value shown sent nothing at all (rig, 2026-11-17). Every field the
-// readout reports now sets both the control and its baseline, so the baseline is what the device
-// holds: Apply then skips exactly what would not change the device and sends everything else.
-// A field the readout does not report, or a device that does not answer, keeps the configuration
-// values loaded above. A value the dialog cannot show (an id outside its tables, 12-bit depth)
-// shows as "(unchanged)": the device is known NOT to be in any listed state, so preselecting the
-// configured one would be the same wrong display this fixes.
+// e.g. 720p60 for a device at 2160p23.98 (rig, 2026-11-17). Every field the readout reports sets
+// its control; a field the readout does not report, or a device that does not answer, keeps the
+// configuration values loaded above. A value the dialog cannot show (an id outside its tables,
+// 12-bit depth) shows as "(unchanged)": the device is known NOT to be in any listed state, so
+// preselecting the configured one would be the same wrong display this fixes. What Apply sends
+// does not depend on this read: Apply reads the device again and sends what differs from it
+// (CGDIGenerator_MuriApplySettings) - the device can be changed while the dialog is open.
+// While the Dolby Vision choice engages, Color space and Dynamic range keep the stored values:
+// an engaged device holds cat 0x70 and 0x6F at 0 by HCFR's own doing, and the greyed combos show
+// what applies when Dolby Vision is Off again (round 3) - an Off then compares them with what
+// its restore put back on the device.
 //
 // Synchronous, on the same readout and timeouts as the panel's status query (WinINet's 3 s caps
 // on the network; on serial MuriReadDevState stops after two silent reads). Apply and Detect are
-// disabled meanwhile so neither can act on the configuration's baseline.
+// disabled meanwhile.
 LRESULT CMuriSettingsDlg::OnReadDeviceState(WPARAM, LPARAM)
 {
 	bool net; CString ip, com; MuriXport(net, ip, com);
@@ -1684,24 +1676,25 @@ LRESULT CMuriSettingsDlg::OnReadDeviceState(WPARAM, LPARAM)
 	{
 		int gi = 0, ii = 0;
 		if (CGDIGenerator_MuriFindTiming(timing, gi, ii))
-		{ SelValue(m_tgrpCombo, gi); PopulateTimingCombo(gi); m_timingCombo.SetCurSel(ii); m_initTiming = timing; }
+		{ SelValue(m_tgrpCombo, gi); PopulateTimingCombo(gi); m_timingCombo.SetCurSel(ii); }
 		else
-		{ SelValue(m_tgrpCombo, -1); PopulateTimingCombo(-1); m_initTiming = -1; }
+		{ SelValue(m_tgrpCombo, -1); PopulateTimingCombo(-1); }
 	}
 	if (cs >= 0)	// cat-99 id 0..4 -> format + range, the inverse of ComboCsId
 	{
 		SelValue(m_fmtCombo,   (cs <= 1) ? 0 : cs - 1);
 		SelValue(m_rangeCombo, (cs == 0) ? 0 : 1);
 		OnFmtChange();
-		m_initCs = ComboCsId();
 	}
-	if (gamut >= 0) { SelValue(m_gamutCombo, gamut); m_initGamut = gamut; }
-	if (hdr >= 0)   { SelValue(m_hdrCombo,   hdr);   m_initHdr   = hdr; }
+	int dvSel = m_dvCombo.GetCurSel(); if (dvSel < 0) dvSel = 0;
+	const bool dvOn = DolbyVisionTunnel::SettingEngages(dvSel);
+	if (gamut >= 0 && !dvOn) SelValue(m_gamutCombo, gamut);
+	if (hdr >= 0 && !dvOn)   SelValue(m_hdrCombo,   hdr);
 	if (depth >= 0)
 	{
 		// The combo offers 8 and 10 bit on the SEVEN-G, 8/10/12/16 on the SIX-G.
 		int d = (depth <= ((CGDIGenerator_MuriModel() == 1) ? 3 : 1)) ? depth : -1;
-		SelValue(m_depthCombo, d); m_initDepth = d;
+		SelValue(m_depthCombo, d);
 	}
 	return 0;
 }
@@ -1730,75 +1723,50 @@ void CMuriSettingsDlg::OnApply()
 	// Dolby Vision with a 0 - 255 patch range is not refused any more (round 3): the engage sends
 	// full-range codes and the full-range packet; the note on the range follows a successful
 	// Apply (below).
-	// Sel() is -1 for "(unchanged)", which MuriApplyOutput skips like any unchanged value.
+	// What the dialog shows. The driver reads the device and sends each item that differs from
+	// what it holds now, and makes its Dolby Vision state match the choice (Kyle, 2026-11-20;
+	// CGDIGenerator_MuriApplySettings). Sel() is -1 for "(unchanged)": neither sent nor stored.
 	int tg = Sel(m_tgrpCombo), ti = Sel(m_timingCombo);
 	int timingId = (tg < 0 || ti < 0) ? -1 : CGDIGenerator_MuriTimingId(tg, ti);
 	int csId  = ComboCsId();
 	int gamut = Sel(m_gamutCombo);	// 0=BT.709,1=BT.2020 -> cat112
 	int hdr   = Sel(m_hdrCombo);
 	int depth = Sel(m_depthCombo);	// 0=8bit,1=10bit -> cat100
-	// -1 means "unchanged since this dialog opened" and is skipped by MuriApplyOutput.
-	if (timingId == m_initTiming) timingId = -1;
-	if (csId     == m_initCs)     csId     = -1;
-	if (gamut    == m_initGamut)  gamut    = -1;
-	if (hdr      == m_initHdr)    hdr      = -1;
-	if (depth    == m_initDepth)  depth    = -1;
+	int dv = m_dvCombo.GetCurSel(); if (dv < 0) dv = 0;
 	// Greyed out under an engaging Dolby Vision choice (OnDvChange): neither is sent nor recorded.
-	{
-		int dvSel = m_dvCombo.GetCurSel(); if (dvSel < 0) dvSel = 0;
-		if (DolbyVisionTunnel::SettingEngages(dvSel)) { gamut = -1; hdr = -1; }
-	}
+	if (DolbyVisionTunnel::SettingEngages(dv)) { gamut = -1; hdr = -1; }
 	m_status.SetWindowText(LS(IDS_GEN_CONNECTING));
 	m_status.UpdateWindow();
-	CString msg; DWORD landed = 0; bool ok;
-	{ CWaitCursor wait; ok = CGDIGenerator_MuriApplyOutput(net, ip, com, timingId, csId, gamut, hdr, depth, msg, &landed); }
-	// Record exactly what the device took. A partial apply is still a real device state,
-	// and pretending otherwise would leave the configuration describing a machine that
-	// no longer matches it.
-	if (ok || landed) PersistTransport();
-	// A landed value also becomes its baseline. A partial Apply keeps the dialog open, and a
-	// later revert of a landed value must be sent, not compared equal to the open-time
-	// baseline and skipped while the device still holds what just landed.
-	// Same order as the cmds[] array - see PersistSetting.
-	const int sent[5] = { timingId, csId, gamut, hdr, depth };
-	int* const base[5] = { &m_initTiming, &m_initCs, &m_initGamut, &m_initHdr, &m_initDepth };
-	for (int i = 0; i < 5; ++i)	// 5 = the cmds[] count
-		if (landed & (1u << i)) { PersistSetting(i); *base[i] = sent[i]; }
-	if (!ok)
+	CString msg, dvNote; DWORD landed = 0, store = 0; int dvResult = 0; bool ok;
+	{ CWaitCursor wait; ok = CGDIGenerator_MuriApplySettings(net, ip, com, timingId, csId, gamut, hdr, depth, dv, msg, &landed, &store, &dvResult, &dvNote); }
+	// The device answered on this transport: it is the configured one.
+	if (ok || landed || store || dvResult > 0) PersistTransport();
+	// Record what the device holds: after a successful Apply every item the dialog shows - sent,
+	// or read equal to what is shown; after a failed one exactly those, and an item whose send
+	// failed or was not reached keeps its stored value. A partial apply is still a real device
+	// state. Same order as kMuriApplyCat - see PersistSetting.
+	for (int i = 0; i < 5; ++i)	// 5 = the item count
+		if (store & (1u << i)) PersistSetting(i);
+	// The Dolby Vision choice, once it holds on the device: engaged and read back, confirmed, put
+	// back to Off, or nothing of HCFR's on the device at Off.
+	if (dvResult > 0)
 	{
-		// Stay open: the status line is the only place this failure is reported.
-		if (landed) m_applied = TRUE;
-		m_status.SetWindowText(msg);
-		// A Dolby Vision change that could not even be attempted is said in a box too: the
-		// device stays as it was (an Off did not happen) and the stored setting with it.
-		int dvSel = m_dvCombo.GetCurSel(); if (dvSel < 0) dvSel = 0;
-		if (dvSel != m_initDv) MessageBox(msg, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
-		return;
-	}
-	m_applied = TRUE;
-	// Dolby Vision, only when the choice changed: engage in the chosen map mode and read the
-	// packet back, or Off - put back what the engage found. Persisted only once the device
-	// confirmed it; a failure keeps the dialog open with the reason.
-	int dv = m_dvCombo.GetCurSel(); if (dv < 0) dv = 0;
-	if (dv != m_initDv)
-	{
-		m_status.SetWindowText(LS(IDS_GEN_CONNECTING));
-		m_status.UpdateWindow();
-		CString dvMsg; bool dvOk;
-		{ CWaitCursor wait; dvOk = CGDIGenerator_MuriDvApply(net, ip, com, dv, dvMsg); }
-		if (!dvOk)
-		{
-			// The stored setting stays as it was (an Off that did not take leaves the device
-			// engaged, and the INI says so); the box says what happened.
-			m_status.SetWindowText(dvMsg);
-			MessageBox(dvMsg, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
-			return;
-		}
-		if (!dvMsg.IsEmpty())		// done, with a note (the closing black did not show)
-			MessageBox(dvMsg, CString(CGDIGenerator_MuriModelName()), MB_ICONWARNING);
 		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriDolbyVision"), dv);
 		m_initDv = dv;
 	}
+	if (ok || landed || dvResult > 0) m_applied = TRUE;
+	if (!ok)
+	{
+		// Stay open: the status line is the only place a settings failure is reported. A Dolby
+		// Vision step that failed, or a changed choice the Apply did not reach, is said in a box
+		// too: the device stays as it was in that respect (an Off did not happen), and the stored
+		// choice with it.
+		m_status.SetWindowText(msg);
+		if (dvResult < 0 || dv != m_initDv) MessageBox(msg, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
+		return;
+	}
+	if (!dvNote.IsEmpty())		// done, with a note (the closing black did not show)
+		MessageBox(dvNote, CString(CGDIGenerator_MuriModelName()), MB_ICONWARNING);
 	// This Apply engaged Dolby Vision, or kept it engaged, with HCFR's patch range at 0 - 255
 	// (the configuration's - the range the engage used): the one note on the range
 	// (CGDIGenerator_MuriDvFullRangeNote), information only.
@@ -1841,17 +1809,18 @@ void CMuriSettingsDlg::PersistTransport()
 	}
 }
 
-// One setting, by its index in the Apply batch. Called only for the ones the device
-// accepted, so the configuration records what the hardware was actually told.
+// One setting, by its index in the Apply batch. Called for the ones the device holds - it took
+// the command, or it was read holding the value shown (CGDIGenerator_MuriApplySettings'
+// storeOut) - so the configuration records what the hardware is actually set to.
 //
-// The index is a bit position in the mask CGDIGenerator_MuriApplyOutput fills in, so this
-// switch MUST stay in step with the cmds[] array there: 0 timing (cat 97), 1 colour space
+// The index is a bit position in the masks CGDIGenerator_MuriApplySettings fills in, so this
+// switch MUST stay in step with its kMuriApplyCat array: 0 timing (cat 97), 1 colour space
 // (cat 99), 2 gamut (cat 112), 3 HDR mode (cat 111), 4 bit depth (cat 100). Reordering one
 // without the other would persist the wrong key for every setting, silently.
 void CMuriSettingsDlg::PersistSetting(int idx)
 {
-	// Sel() < 0 is "(unchanged)": never sent, so never recorded. Only a landed bit reaches
-	// here and "(unchanged)" never lands, so these guards only keep it that way.
+	// Sel() < 0 is "(unchanged)": never sent, so never recorded. Its bit is never set
+	// (DolbyVisionTunnel::ApplyItemStores), so these guards only keep it that way.
 	switch (idx)
 	{
 	case 0:

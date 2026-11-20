@@ -472,7 +472,11 @@ namespace DolbyVisionTunnel
 	// True when a device holds exactly what HCFR arms: VSIF mode User, the Dolby VSIF and
 	// one of HCFR's run-mode packets, video-range or full-range. Such a device was left
 	// engaged by an earlier session, so what it holds now is not what to put back.
-	inline bool IsHcfrArmedState(int vsifMode, const unsigned char vsif[VSIF_BYTES], const unsigned char meta[PACKET_BYTES])
+	// HcfrArmedMode also says which packet it is: its run mode and whether it is the
+	// full-range one (each left as it was when the state is not HCFR's) - what the settings
+	// Apply compares the Dolby Vision choice with (DvApplyActionFor).
+	inline bool HcfrArmedMode(int vsifMode, const unsigned char vsif[VSIF_BYTES], const unsigned char meta[PACKET_BYTES],
+		int* runMode, bool* fullRange)
 	{
 		if (vsifMode != 1) return false;
 		unsigned char v[VSIF_BYTES];
@@ -486,9 +490,18 @@ namespace DolbyVisionTunnel
 				BuildMetadataPacket(modes[m], p, full != 0);
 				int i = 0;
 				while (i < PACKET_BYTES && p[i] == meta[i]) i++;
-				if (i == PACKET_BYTES) return true;
+				if (i == PACKET_BYTES)
+				{
+					if (runMode) *runMode = modes[m];
+					if (fullRange) *fullRange = (full != 0);
+					return true;
+				}
 			}
 		return false;
+	}
+	inline bool IsHcfrArmedState(int vsifMode, const unsigned char vsif[VSIF_BYTES], const unsigned char meta[PACKET_BYTES])
+	{
+		return HcfrArmedMode(vsifMode, vsif, meta, NULL, NULL);
 	}
 
 	// R8: a state found before the first engage that is itself Dolby Vision ON - VSIF mode
@@ -512,6 +525,68 @@ namespace DolbyVisionTunnel
 	{
 		*vsifMode = 0;
 		BuildMetadataPacket(RUN_MODE_DEFAULT, meta);
+	}
+
+	// ---- The Murideo settings dialog's Apply (Kyle, 2026-11-20) ----
+	// Two independent halves. WHAT IS SENT: each item the dialog shows that differs from what
+	// the generator holds NOW, read at the Apply - not what the dialog opened with and not the
+	// stored setting: the generator can be changed outside HCFR (its own web page, its front
+	// panel, another program). WHAT IS STORED: every item the dialog shows, at every successful
+	// Apply, whether it had to be sent or not. Rig 2026-11-20 11:05 (DeviceTranscript.log):
+	// MuriDolbyVision=1 was stored, the dialog opened on "Verify / Absolute", the generator was
+	// not in Dolby Vision; an Apply with a timing change sent the timing and a black and nothing
+	// about Dolby Vision, because the choice equaled the one the dialog opened with. So the
+	// stored value is an input to neither decision.
+	//
+	// One output item (timing, color format + range, cat 0x70, cat 0x6F, bit depth). shown: the
+	// dialog's value, or APPLY_ITEM_UNCHANGED for "(unchanged)" - the user chose not to touch the
+	// item, so it is neither sent nor stored. device: the value read at this Apply, or
+	// APPLY_ITEM_UNREADABLE when the device did not report it - agreement cannot be
+	// established, so a shown value is sent.
+	enum { APPLY_ITEM_UNCHANGED = -1, APPLY_ITEM_UNREADABLE = -1 };
+	inline bool ApplyItemSends(int shown, int device)
+	{
+		return shown >= 0 && (device < 0 || shown != device);
+	}
+	// Stored when the dialog shows it and the device is known to hold it: sent and taken
+	// (landed), or read equal at this Apply. After a successful Apply every item that sends has
+	// landed, so every shown item is stored; after a failed one exactly those the device holds -
+	// an item whose send failed, or that was never reached after an earlier failure, is not.
+	inline bool ApplyItemStores(int shown, int device, bool landed)
+	{
+		return shown >= 0 && (landed || (device >= 0 && device == shown));
+	}
+
+	// The Dolby Vision choice (setting, the dialog's index). device: what the reads 0x807F /
+	// 0x8080 / 0x807D found - DV_DEVICE_ARMED with HCFR's state in deviceRunMode /
+	// deviceFullRange (HcfrArmedMode), DV_DEVICE_NOT_ARMED, or DV_DEVICE_UNREADABLE (a read got
+	// no reply, or none was made - DvApplyNeedsRead). fullRange: the packet the choice would
+	// send (HCFR's patch range at 0 - 255). hcfrRecord: HCFR has state for the device -
+	// engaged this session, or a found state in memory or in the INI.
+	//   choice engages, device armed in that run mode and range -> DV_APPLY_CONFIRM: nothing is
+	//     armed (the cat 0x70 / 0x6F check still runs)
+	//   choice engages, device not armed, or armed in another mode or range -> DV_APPLY_ENGAGE
+	//   choice Off, HCFR has a record, or the device holds HCFR's armed state -> DV_APPLY_OFF
+	//   choice Off, nothing of HCFR's on the device -> DV_APPLY_NOTHING
+	//   a read that was needed got no reply -> DV_APPLY_NO_REPLY: nothing is sent, the device's
+	//     state is not known
+	enum { DV_DEVICE_UNREADABLE = -1, DV_DEVICE_NOT_ARMED = 0, DV_DEVICE_ARMED = 1 };
+	enum { DV_APPLY_NOTHING = 0, DV_APPLY_CONFIRM, DV_APPLY_ENGAGE, DV_APPLY_OFF, DV_APPLY_NO_REPLY };
+	// An Off with a record takes the Off path whatever the device holds, so it reads nothing.
+	inline bool DvApplyNeedsRead(int setting, bool hcfrRecord)
+	{
+		return SettingEngages(setting) || !hcfrRecord;
+	}
+	inline int DvApplyActionFor(int setting, bool fullRange, int device, int deviceRunMode, bool deviceFullRange, bool hcfrRecord)
+	{
+		if (!SettingEngages(setting))
+		{
+			if (hcfrRecord || device == DV_DEVICE_ARMED) return DV_APPLY_OFF;
+			return (device == DV_DEVICE_NOT_ARMED) ? DV_APPLY_NOTHING : DV_APPLY_NO_REPLY;
+		}
+		if (device == DV_DEVICE_ARMED)
+			return (deviceRunMode == RunModeForSetting(setting) && deviceFullRange == fullRange) ? DV_APPLY_CONFIRM : DV_APPLY_ENGAGE;
+		return (device == DV_DEVICE_NOT_ARMED) ? DV_APPLY_ENGAGE : DV_APPLY_NO_REPLY;
 	}
 
 	// The SETs that put a found state back at Off, in this order, each one acknowledged like
