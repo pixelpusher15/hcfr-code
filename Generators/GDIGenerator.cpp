@@ -1996,6 +1996,18 @@ namespace {
 		if (fmt == _T("?") && rng == _T("?")) return CString(_T("?"));
 		return fmt + _T(" ") + rng;
 	}
+	// And the bit depth after a comma, as the device names it (the separate bit-depth line used
+	// to show it the same way): "RGB Full, 8Bit" (Kyle, 2026-11-20 - the readout still had nine
+	// lines in the pane sized for eight, measured on the rig about half a line short; it has
+	// eight now). An unknown depth is "?" ("RGB Full, ?"), an unknown format and range "?"
+	// ("?, 10Bit"); "?" alone when nothing is known.
+	CString MuriFormatLineValue(const CString& fmt, const CString& rng, const CString& depth)
+	{
+		const CString d = depth.IsEmpty() ? CString(_T("?")) : depth;
+		const CString fr = MuriFormatRangeValue(fmt, rng);
+		if (fr == _T("?") && d == _T("?")) return CString(_T("?"));
+		return fr + _T(", ") + d;
+	}
 
 	// Multi-line labeled readout (tab-separated label\tvalue) like the PGenerator panel.
 	bool MuriStatusReadout(CString& out)
@@ -2053,9 +2065,8 @@ namespace {
 		out.Empty();
 		out += (LS(IDS_GEN_DYNAMIC_RANGE) + _T("\t")) + dyn + _T("\r\n");
 		MURI_LINE(LS(IDS_GEN_RESOLUTION),   res);
-		MURI_LINE(LS(IDS_GEN_BIT_DEPTH),    depth);
 		out += (LS(IDS_GEN_COLOR_SPACE) + _T("\t"))  + colorSpace + _T("\r\n");
-		out += (LS(IDS_GEN_COLOR_FORMAT) + _T("\t")) + MuriFormatRangeValue(fmt, rng) + _T("\r\n");
+		out += (LS(IDS_GEN_COLOR_FORMAT) + _T("\t")) + MuriFormatLineValue(fmt, rng, depth) + _T("\r\n");
 		MURI_LINE(LS(IDS_GEN_LBL_OUTPUT),       output);
 		out += CString(_T("HDCP\t")) + (hdcp.IsEmpty()?CString(_T("?")):hdcp);
 		#undef MURI_LINE
@@ -4009,9 +4020,9 @@ static CString MuriDvReadoutLine()
 
 // The Dolby Vision line goes directly under the resolution line, so it is on screen without
 // scrolling (rig 2026-11-19: as the last line it was the one that scrolled). The panel shows
-// these eight lines under its own address line, nine in all, in a pane sized for eight
-// (gdigeneproppage.cpp, Relayout): HDCP, the last, is the one below the fold. (Color format and
-// signal range share one line, MuriFormatRangeValue; before that it was ten lines.)
+// these seven lines under its own address line, eight in all, in a pane sized for eight
+// (gdigeneproppage.cpp, Relayout): nothing is below the fold. (Color format, signal range and
+// bit depth share one line, MuriFormatLineValue; before that it was nine lines, and ten.)
 // A readout without a resolution line gets the line at the end, as before.
 static void MuriAddDvReadoutLine(CString& readout)
 {
@@ -4284,9 +4295,8 @@ static bool MuriSerialStatusReadout(CString& out)
 	out.Empty();
 	out += (LS(IDS_GEN_DYNAMIC_RANGE) + _T("\t")) + dyn   + _T("\r\n");
 	out += (LS(IDS_GEN_RESOLUTION) + _T("\t"))    + res   + _T("\r\n");
-	out += (LS(IDS_GEN_BIT_DEPTH) + _T("\t"))     + dep   + _T("\r\n");
 	out += (LS(IDS_GEN_COLOR_SPACE) + _T("\t"))   + gamut + _T("\r\n");
-	out += (LS(IDS_GEN_COLOR_FORMAT) + _T("\t"))  + MuriFormatRangeValue(fmt, rng) + _T("\r\n");
+	out += (LS(IDS_GEN_COLOR_FORMAT) + _T("\t"))  + MuriFormatLineValue(fmt, rng, dep) + _T("\r\n");
 	out += (LS(IDS_GEN_LBL_OUTPUT) + _T("\t"))        + outp  + _T("\r\n");
 	out += CString(_T("HDCP\t"))          + hdcpS;
 	return true;
