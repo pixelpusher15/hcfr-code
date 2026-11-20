@@ -2984,7 +2984,9 @@ namespace {
 	}
 
 	// ---- wire ----
-	enum { DVSEND_NOT_SENT = -2, DVSEND_NO_ACK = -1, DVSET_UNREACHABLE = -1, DVSET_DIFFERS = -3 };
+	// DVSEND_SELECT_LOST: a Dolby Vision patch whose 0x0062 pattern select (MuriDvPatch) was
+	// sent but not acknowledged - the patch cannot be taken as on screen.
+	enum { DVSEND_NOT_SENT = -2, DVSEND_NO_ACK = -1, DVSET_UNREACHABLE = -1, DVSET_DIFFERS = -3, DVSEND_SELECT_LOST = -4 };
 	enum { DVSET_MAX_SENDS = 3 };
 
 	// How long a Dolby Vision command holds its connection for the acknowledgment: Debug
@@ -3102,18 +3104,54 @@ namespace {
 		}
 	}
 
+	// The keyword the last MuriDvPatch failed on, for the message that names it: 0x007C, or the
+	// 0x0062 pattern select that follows it on the SEVEN-G.
+	int s_muriDvPatchKw = 0x007C;
+
 	// One DV HDR patch: 0x007C, foreground even + odd pixel, background even + odd pixel,
 	// window size %, move 0, MODE 1 = DV HDR (the triplets pass through as tunnel pixels).
-	// Returns MuriDvSend's result. A patch does not depend on an acknowledgment: a non-zero
-	// status is a refusal; none at all is taken as shown, as on the normal patch path.
+	// The 0x007C itself does not depend on an acknowledgment: a non-zero status is a refusal;
+	// none at all is taken as shown, as on the normal patch path.
+	//
+	// SEVEN-G: every 0x007C that went out and was not refused is followed by the pattern select
+	// 0x0062 1A 00, the generator's patch window (DolbyVisionTunnel.h, kPatchWindowPattern): an
+	// acknowledged 0x007C leaves a built-in pattern on screen - one shown from HCFR's Show
+	// pattern, the generator's web page or its front panel while Dolby Vision is engaged - and
+	// this select takes the screen back (rig 2026-11-20, traces/srcrange/pattern-s4.txt). Same
+	// transport and the same bounded acknowledgment wait as the 0x007C (MuriDvSend). The patch
+	// is on screen only once the select is acknowledged, and this returns only then, so the
+	// patch-to-read delay the caller waits starts from the select. A select that is refused
+	// returns its status (> 0) and one that is not acknowledged DVSEND_SELECT_LOST: the callers
+	// handle both as a refused 0x007C, with keyword 0x0062 (s_muriDvPatchKw). A select that did
+	// not go out returns DVSEND_NOT_SENT, as a 0x007C that did not would.
+	// Not on the SIX-G: its pattern ids are not known to match the SEVEN-G's, and nothing was
+	// measured on one.
+	// Returns MuriDvSend's result for the 0x007C when there is no select or the select was
+	// acknowledged with status 0.
 	int MuriDvPatch(const BYTE fgEven[3], const BYTE fgOdd[3], const BYTE bgEven[3], const BYTE bgOdd[3], int size)
 	{
 		BYTE d[15];
 		memcpy(d, fgEven, 3); memcpy(d + 3, fgOdd, 3); memcpy(d + 6, bgEven, 3); memcpy(d + 9, bgOdd, 3);
 		d[12] = (BYTE)size; d[13] = 0; d[14] = 1;
+		s_muriDvPatchKw = 0x007C;
 		const int st = MuriDvSend(0x007C, d, 15);
 		if (st == DVSEND_NO_ACK) MuriTraceNote(_T("Dolby Vision: 0x007C not acknowledged; taken as shown"));
-		return st;
+		if (s_muriModel == 1 || (st != 0 && st != DVSEND_NO_ACK))
+			return st;
+		s_muriDvPatchKw = DolbyVisionTunnel::PATTERN_SELECT_KEYWORD;
+		const int sel = MuriDvSend(DolbyVisionTunnel::PATTERN_SELECT_KEYWORD, DolbyVisionTunnel::kPatchWindowPattern,
+			DolbyVisionTunnel::PATTERN_SELECT_BYTES);
+		if (sel == 0)
+		{
+			s_muriDvPatchKw = 0x007C;
+			return st;
+		}
+		CString note;
+		if (sel == DVSEND_NO_ACK) note = _T("Dolby Vision: the 0x0062 patch-window select not acknowledged; the patch is not taken as shown");
+		else if (sel > 0) note.Format(_T("Dolby Vision: the 0x0062 patch-window select REFUSED (%d)"), sel);
+		else note = _T("Dolby Vision: the 0x0062 patch-window select NOT SENT");
+		MuriTraceNote(note);
+		return (sel == DVSEND_NO_ACK) ? (int)DVSEND_SELECT_LOST : sel;
 	}
 
 	// Black while Dolby Vision is engaged, as a full field, for the range and container of the
@@ -3489,7 +3527,10 @@ namespace {
 		// under DV patches that were all acknowledged - while a 0x008C patch does (rig
 		// 2026-11-17 14:47-15:05). Sent before the VSIF is armed, so it is an ordinary SDR
 		// black; the DV black below then replaces it. Not a condition of the engage: a black
-		// that did not go out is noted and the SETs below still decide.
+		// that did not go out is noted and the SETs below still decide. A pattern put up while
+		// engaged is taken back by the 0x0062 select every DV patch now carries (MuriDvPatch);
+		// this black stays, as it also resets format, range, cat 0x70 and cat 0x6F in one
+		// command (rig 2026-11-20).
 		if (!MuriNormalBlack())
 			MuriTraceNote(_T("Dolby Vision: the normal black before the engage did not go out"));
 		if ((st = MuriDvSet(0x007F, &user, 1)) != 0) kw = 0x007F;
@@ -3500,8 +3541,13 @@ namespace {
 		else if (memcmp(&got[0], pkt, PACKET_BYTES) != 0) { kw = 0x807D; fail = IDS_GEN_MURI_DV_NO_ECHO; }
 		else if (!MuriDvRead(0x8080, got, VSIF_BYTES)) { kw = 0x8080; fail = IDS_GEN_MURI_DV_NO_REPLY; }
 		else if (memcmp(&got[0], vsif, VSIF_BYTES) != 0) { kw = 0x8080; fail = IDS_GEN_MURI_DV_NO_ECHO; }
-		else if ((st = MuriDvBlack(full, container)) > 0 || st == DVSEND_NOT_SENT)
-		{ kw = 0x007C; fail = (st > 0) ? IDS_GEN_MURI_DV_PATCH_REFUSED : IDS_GEN_MURI_DV_SEND_FAIL; }
+		else if ((st = MuriDvBlack(full, container)) > 0 || st == DVSEND_NOT_SENT || st == DVSEND_SELECT_LOST)
+		{	// kw: 0x007C, or the 0x0062 pattern select after it (MuriDvPatch); a select that was
+			// not acknowledged is said as a refusal with status -1
+			kw = s_muriDvPatchKw;
+			fail = (st == DVSEND_NOT_SENT) ? IDS_GEN_MURI_DV_SEND_FAIL : IDS_GEN_MURI_DV_PATCH_REFUSED;
+			if (st == DVSEND_SELECT_LOST) st = DVSEND_NO_ACK;
+		}
 		if (fail == IDS_GEN_MURI_DV_SEND_FAIL && (st == DVSEND_NOT_SENT || st == DVSET_UNREACHABLE))
 			s_muriDvDevs[i].proven = false;		// the restore below proves it again first
 		if (fail)
@@ -3964,7 +4010,8 @@ bool CGDIGenerator_MuriDvOnRelease()
 		MuriConnect(d.useNet, d.ip, d.com, true);
 	if (MuriDvKeyNow() != d.key)
 		return true;		// engaged but not reachable: a normal black could not get there either
-	if (MuriDvBlack(d.fullRange, d.container) > 0)
+	const int st = MuriDvBlack(d.fullRange, d.container);
+	if (st > 0 || st == DVSEND_SELECT_LOST)		// refused, or its 0x0062 select not acknowledged
 	{
 		int kw = 0;
 		if (!MuriDvRestore(i, &kw))
@@ -4856,7 +4903,8 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 	// ... or the device the transport has open now: no normal-mode patch to an engaged device.
 	const bool dv = MuriDvIsEngagedKey(MuriDvKey(s_muriModel, m_muriUseNetwork != 0, m_muriIp, m_muriComPort))
 		|| MuriDvIsEngaged();
-	int dvRefused = 0;		// the device's non-zero status for a DV patch
+	int dvRefused = 0;		// the device's non-zero status for a DV patch (-1: its 0x0062 select not acknowledged)
+	int dvRefusedKw = 0x007C;	// the keyword refused: 0x007C, or the 0x0062 select after it (MuriDvPatch)
 	BYTE dvFgEven[3], dvFgOdd[3], dvBgEven[3], dvBgOdd[3];
 	const CString dvKeyCfg = MuriDvKey(s_muriModel, m_muriUseNetwork != 0, m_muriIp, m_muriComPort);
 	const bool dvFull = MuriDvIsEngagedKey(dvKeyCfg) ? MuriDvEngagedFullRange(dvKeyCfg) : MuriDvEngagedFullRange(MuriDvKeyNow());
@@ -4904,7 +4952,12 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 			{
 				const int st = MuriDvPatch(dvFgEven, dvFgOdd, dvBgEven, dvBgOdd, win);
 				sent = (st == 0 || st == DVSEND_NO_ACK);		// no acknowledgment: shown, as on the normal path
-				if (st > 0) { dvRefused = st; break; }	// refused, not lost: no retry, no link-lost box
+				if (st > 0 || st == DVSEND_SELECT_LOST)	// refused, not lost: no retry, no link-lost box
+				{
+					dvRefused = (st > 0) ? st : (int)DVSEND_NO_ACK;
+					dvRefusedKw = s_muriDvPatchKw;
+					break;
+				}
 			}
 			else if (s_muriModel == 1)
 				sent = SixGCmdRgbTriplet(r, g, b, bgR, bgG, bgB, win);
@@ -4933,10 +4986,11 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 
 	if (dvRefused)
 	{
-		// The device refused the DV HDR patch command: leave Dolby Vision (restore, normal
-		// black) so the run still ends on black, and say so - this is not a lost link.
+		// The device refused the DV HDR patch command, or the 0x0062 pattern select after it was
+		// refused or not acknowledged: leave Dolby Vision (restore, normal black) so the run still
+		// ends on black, and say so - this is not a lost link.
 		CString msg, more, note;
-		msg.Format(LS(IDS_GEN_MURI_DV_PATCH_REFUSED), CGDIGenerator_MuriModelName(), 0x007C, dvRefused);
+		msg.Format(LS(IDS_GEN_MURI_DV_PATCH_REFUSED), CGDIGenerator_MuriModelName(), dvRefusedKw, dvRefused);
 		msg += _T(" ");
 		msg += MuriDvLeaveForNormal(more, &note) ? note : more;		// a failed restore still sends the normal black
 		GetColorApp()->InMeasureMessageBox(msg, CGDIGenerator_MuriModelName(), MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);

@@ -557,6 +557,26 @@ namespace DolbyVisionTunnel
 		return -1;
 	}
 
+	// The pattern select that puts the SEVEN-G's patch window back on screen: keyword 0x0062
+	// (the generator's pattern category 0x62) with data 1A 00 - pattern 26, second byte 0, the
+	// generator's RGB-triplet patch window, the value the device reports (VIDEOGEN ...
+	// HEX62NUM26) whenever patches are showing. An acknowledged 0x007C Dolby Vision patch does
+	// not take the screen back from a built-in pattern; this does. Measured on the SEVEN-G
+	// 2026-11-20 (bench traces/srcrange/pattern-s4.txt, seveng_patternsel.py): with built-in
+	// pattern 29 up and Dolby Vision engaged, two acknowledged 0x007C white patches read 0.000
+	// cd/m2; after the frame AA 00 00 07 00 00 00 62 00 1A 00 D3 (acknowledged AB 00 00 08 00 00
+	// 00 FF FF 62 00 00 ED, followed on the same connection by the status frame 62 80 1A 00) the
+	// patch read 89.7, then 92.4 cd/m2. Another calibration program's traffic to the same
+	// generator (bench traces/cs-seveng.decoded.txt) sends it after every 0x007C patch, its
+	// acknowledgment 47 - 111 ms after the send. SEVEN-G only: the SIX-G's pattern ids are not
+	// known to match, and nothing was measured on one.
+	enum { PATTERN_SELECT_KEYWORD = 0x0062, PATTERN_SELECT_BYTES = 2, PATTERN_SELECT_FRAME_BYTES = 12 };
+	static const unsigned char kPatchWindowPattern[PATTERN_SELECT_BYTES] = { 0x1A, 0x00 };
+	inline int MurideoPatchWindowSelectFrame(unsigned char out[PATTERN_SELECT_FRAME_BYTES])
+	{
+		return MurideoFrame(PATTERN_SELECT_KEYWORD, kPatchWindowPattern, PATTERN_SELECT_BYTES, out, PATTERN_SELECT_FRAME_BYTES);
+	}
+
 	// The black of HCFR's patch range in a Murideo 0x008C frame whose depth byte is d (0 = 8,
 	// 1 = 10, 2 = 12 bit): code 0 for a 0 - 255 page; for 16 - 235, video black 16 at the
 	// frame's depth (64 at 10 bits, 256 at 12) - at 8 and 10 bits the code PiPercentToCode

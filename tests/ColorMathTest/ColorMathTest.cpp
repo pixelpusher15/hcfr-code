@@ -8997,6 +8997,26 @@ static void RunT55()
                 Fail("T55 (x7) only %d of 1331 signals encode differently under BT.2020", differs2020);
         }
     }
+
+    // (y) the patch-window pattern select sent after every SEVEN-G Dolby Vision patch: the
+    // 12 bytes the rig sent (2026-11-20, bench traces/srcrange/pattern-s4.txt), and its
+    // acknowledgment read out of the reply the device gave, a status frame behind it
+    {
+        const std::vector<unsigned char> want = Hex("AA0000070000006200" "1A00D3");
+        unsigned char got[PATTERN_SELECT_FRAME_BYTES + 4];
+        memset(got, 0xEE, sizeof(got));
+        const int n = MurideoPatchWindowSelectFrame(got);
+        if (want.size() != 12 || n != 12 || memcmp(got, &want[0], 12) != 0)
+            Fail("T55 (y) the 0x0062 1A 00 frame: %d bytes %02X %02X .. %02X %02X %02X, want the rig's AA 00 00 07 00 00 00 62 00 1A 00 D3",
+                 n, got[0], got[3], got[7], got[9], got[11]);
+        if (PATTERN_SELECT_KEYWORD != 0x0062 || kPatchWindowPattern[0] != 26 || kPatchWindowPattern[1] != 0)
+            Fail("T55 (y) the pattern select is not keyword 0x0062 with pattern 26, second byte 0");
+        const std::vector<unsigned char> reply = Hex("AB00000800000" "0FFFF620000ED" "AB000007000000" "62801A0052");
+        if (reply.size() != 25 || MurideoFindAck(&reply[0], (int)reply.size(), PATTERN_SELECT_KEYWORD) != 0)
+            Fail("T55 (y) the rig's 0x0062 acknowledgment not read as status 0");
+        if (MurideoFindAck(&reply[0], (int)reply.size(), 0x007C) != -1)
+            Fail("T55 (y) the 0x0062 acknowledgment taken for a 0x007C one");
+    }
 }
 
 int main(int argc, char* argv[])
