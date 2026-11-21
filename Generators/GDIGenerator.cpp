@@ -611,6 +611,7 @@ CString CGDIGenerator_MuriKey(LPCSTR muriKey);
 const char* CGDIGenerator_MuriModelName();
 const char* CGDIGenerator_MuriModelNameOf(int model);
 static int MuriSessionColorSpace();
+static bool MuriRunStartTiming(CString& msgOut);	// the stored resolution, when the device is in another (below)
 
 BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 {
@@ -807,7 +808,14 @@ BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 				// says why in msg, which ends Init below with the one box (m_initShowedError).
 				const int dvSetting = GetConfig()->GetProfileInt("GDIGenerator", CGDIGenerator_MuriKey("MuriDolbyVision"), 0);
 				CString msg;
-				if ( DolbyVisionTunnel::SettingEngages(dvSetting) )
+				// First the resolution: the stored one goes back when the device is in another
+				// (MuriRunStartTiming); it leaves Dolby Vision for that, and the step below engages again.
+				if ( ! MuriRunStartTiming(msg) )
+				{
+					if ( msg.IsEmpty() )
+						msg = LS(m_nDisplayMode == DISPLAY_SIXG ? IDS_GEN_SIXG_INIT_FAIL : IDS_GEN_MURI_INIT_FAIL);
+				}
+				else if ( DolbyVisionTunnel::SettingEngages(dvSetting) )
 				{
 					CString note;
 					if ( MuriDvEngage(DolbyVisionTunnel::RunModeForSetting(dvSetting), msg)
@@ -4536,6 +4544,19 @@ bool CGDIGenerator_MuriQueryState(bool useNet, const CString& ip, const CString&
 	return true;
 }
 
+// After a timing command the generator restarts its output and does not answer its command
+// port at once: the Dolby Vision read 0x807F sent 16 ms after HEX61NUM28 got no reply and the
+// re-engage failed, while a status read 340 ms after it was answered (rig 2026-11-20 18:38:20,
+// traces/real-gen9-r11). So nothing follows a timing command for Debug / MuriTimingReadyMs
+// (default 1500, at most 10000).
+static void MuriTimingReadyWait()
+{
+	int ms = GetConfig()->GetProfileInt("Debug", "MuriTimingReadyMs", 1500);
+	if (ms < 0) ms = 0;
+	if (ms > 10000) ms = 10000;
+	Sleep(ms);
+}
+
 // The settings dialog's Apply, whole (Kyle, 2026-11-20; DolbyVisionTunnel::ApplyItemSends,
 // ApplyItemStores, DvApplyActionFor): every item the dialog shows is compared with what the
 // device holds NOW, read here - the generator can be changed outside HCFR - and only what
@@ -4583,6 +4604,50 @@ static bool MuriApplyRead(const int shown[5], int dev[5], bool send[5])
 	MuriTraceNote(note);
 	return any;
 }
+// Run start (CGDIGenerator::Init): the resolution the device is in against the one stored for it.
+// A built-in pattern picked on the generator - at its front panel or web page, to aim a probe -
+// can carry its own timing: pattern 40 took a SEVEN-G from 2160p 23.98 to 1080p 60, and the
+// 0x008C patch that followed brought the patch window back but left 1080p 60 (rig 2026-11-20,
+// traces/srcrange/patternsdr-s1.txt). The run would then measure at a resolution nobody chose.
+// One read per run: the stored timing (MuriTimingId) is sent when the device reports another
+// one. Nothing is sent when no timing was ever stored (the device's own is then the setting)
+// or when the device does not report one - a device that cannot be shown to differ is left
+// alone, so a run never starts with a needless re-lock of the display.
+// A timing command is a normal-mode picture command: a device with Dolby Vision state of
+// HCFR's leaves it first, as in a settings Apply, and Init's Dolby Vision step engages it
+// again. Then a full black of the patch range, and a pause for the display to lock to the new
+// signal before the first patch (Debug / MuriTimingSettleMs, default 6000, at most 30000).
+// Returns false with msgOut when the device did not take the command or could not leave Dolby
+// Vision; the run does not start. A change made on the generator DURING a run is not seen.
+static bool MuriRunStartTiming(CString& msgOut)
+{
+	CSingleLock lock ( &s_genSerialLock, TRUE );
+	const int want = GetConfig()->GetProfileInt("GDIGenerator", CGDIGenerator_MuriKey("MuriTimingId"), -1);
+	if (want < 0) return true;
+	int have = -1;
+	if (!s_muriUseNet)
+		have = MuriSerialReadValue(0x8061);
+	else
+	{
+		MuriDevState st;
+		if (MuriReadDevState(st)) have = st.timing;
+	}
+	if (have < 0 || have == want) return true;
+	CString note;
+	note.Format(_T("Run start: device timing %d, stored %d; sending the stored timing"), have, want);
+	MuriTraceNote(note);
+	if (!MuriDvLeaveForNormal(msgOut)) return false;
+	msgOut.Empty();
+	if (!MuriCmdSingle(97, want)) { msgOut = s_muriDiag; return false; }
+	MuriTimingReadyWait();
+	MuriSendBlackKnown(-1, -1);
+	int settle = GetConfig()->GetProfileInt("Debug", "MuriTimingSettleMs", 6000);
+	if (settle < 0) settle = 0;
+	if (settle > 30000) settle = 30000;
+	Sleep(settle);
+	return true;
+}
+
 bool CGDIGenerator_MuriApplySettings(bool useNet, const CString& ip, const CString& comPort,
 	int timingId, int csId, int bt2020, int hdrMode, int bitDepth, int dvSetting,
 	CString& msgOut, DWORD* landedOut, DWORD* storeOut, int* dvResultOut, CString* dvNoteOut)
@@ -4648,6 +4713,7 @@ bool CGDIGenerator_MuriApplySettings(bool useNet, const CString& ip, const CStri
 		if (!MuriCmdSingle(kMuriApplyCat[k], shown[k])) { msgOut = s_muriDiag; failed = true; break; }
 		landed |= (1u << k);	// the device took this one; it is now state
 		if (k == 1) s_muriApplyCsId = shown[k];
+		if (k == 0) MuriTimingReadyWait();
 	}
 	*landedOut = landed;
 	for (int k = 0; k < 5; ++k) if (ApplyItemStores(shown[k], dev[k], (landed & (1u << k)) != 0)) *storeOut |= (1u << k);
