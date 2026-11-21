@@ -4616,7 +4616,9 @@ static bool MuriApplyRead(const int shown[5], int dev[5], bool send[5])
 // A timing command is a normal-mode picture command: a device with Dolby Vision state of
 // HCFR's leaves it first, as in a settings Apply, and Init's Dolby Vision step engages it
 // again. Then a full black of the patch range, and a pause for the display to lock to the new
-// signal before the first patch (Debug / MuriTimingSettleMs, default 6000, at most 30000).
+// signal before the first patch (Debug / MuriTimingSettleMs, default 8000, at most 30000:
+// on the rig the TV showed the new signal 5 to 6 s into the run, 2026-11-21; a projector
+// can take 15 s, and its user raises the key).
 // Returns false with msgOut when the device did not take the command or could not leave Dolby
 // Vision; the run does not start. A change made on the generator DURING a run is not seen.
 static bool MuriRunStartTiming(CString& msgOut)
@@ -4641,7 +4643,7 @@ static bool MuriRunStartTiming(CString& msgOut)
 	if (!MuriCmdSingle(97, want)) { msgOut = s_muriDiag; return false; }
 	MuriTimingReadyWait();
 	MuriSendBlackKnown(-1, -1);
-	int settle = GetConfig()->GetProfileInt("Debug", "MuriTimingSettleMs", 6000);
+	int settle = GetConfig()->GetProfileInt("Debug", "MuriTimingSettleMs", 8000);
 	if (settle < 0) settle = 0;
 	if (settle > 30000) settle = 30000;
 	Sleep(settle);
