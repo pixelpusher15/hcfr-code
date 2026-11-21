@@ -2042,6 +2042,7 @@ namespace {
 		if (!MuriHttpGetBody("WebReq.CGI", "VIDEOGEN", body) || body.IsEmpty()) { out.Empty(); return false; }
 		CString res, cs, depth, output, hdcp, bt2020;
 		int dynMode = -1;		// HDR mode from the HEX6f echo (cat 0x6F), 0-10
+		int bt2020Echo = -1;	// BT.2020 flag from the HEX70 echo (cat 0x70), 0 or 1
 		int pos = 0, len = body.GetLength();
 		while (pos < len)
 		{
@@ -2054,6 +2055,11 @@ namespace {
 				{
 					int np = t.Find(_T("NUM")); if (np < 0) np = t.Find(_T("num"));
 					if (np >= 0) dynMode = _ttoi(t.Mid(np + 3));
+				}
+				else if (bt2020Echo < 0 && t.GetLength() >= 6 && t.Left(5).CompareNoCase(_T("HEX70")) == 0)	// BT.2020 flag command echo (cat 0x70)
+				{
+					int np = t.Find(_T("NUM")); if (np < 0) np = t.Find(_T("num"));
+					if (np >= 0) bt2020Echo = _ttoi(t.Mid(np + 3));
 				}
 				else if (res.IsEmpty() && t.Find(_T('@')) >= 0) res = t;		// resolution is the only field with '@'
 				else if (cs.IsEmpty() && (t.Find(_T("RGB")) >= 0 || t.Find(_T("YC")) >= 0)) cs = t;
@@ -2086,7 +2092,12 @@ namespace {
 		else if (dynMode >= 3 && dynMode <= 10) dyn.Format(_T("Custom %d"), dynMode - 2);
 		else dyn = _T("?");
 		// Colour space = the gamut, from the BT.2020 field (Disable = BT.709, Enable = BT.2020).
-		CString colorSpace = (bt2020.CompareNoCase(_T("Enable")) == 0) ? _T("BT.2020") : (bt2020.CompareNoCase(_T("Disable")) == 0) ? _T("BT.709") : _T("?");
+		// The HEX70 echo is the value the device holds; the Enable/Disable text of the same page
+		// still read Disable right after a 0x70 = 1 command (rig 2026-11-21: echo HEX70NUM1 and
+		// "Disable" in one reply, so the pane said BT.709 after an Apply that set BT.2020). The
+		// echo decides; the text is the fallback for a page without it.
+		CString colorSpace = (bt2020Echo == 1) ? _T("BT.2020") : (bt2020Echo == 0) ? _T("BT.709")
+		                   : (bt2020.CompareNoCase(_T("Enable")) == 0) ? _T("BT.2020") : (bt2020.CompareNoCase(_T("Disable")) == 0) ? _T("BT.709") : _T("?");
 		#define MURI_LINE(lbl,val) out += (lbl) + _T("\t") + (val.IsEmpty()?CString(_T("?")):val) + _T("\r\n")
 		out.Empty();
 		out += (LS(IDS_GEN_DYNAMIC_RANGE) + _T("\t")) + dyn + _T("\r\n");
