@@ -4177,6 +4177,24 @@ static CString MuriDvReadoutLine()
 	return LS(IDS_GEN_MURI_DV_LABEL) + _T("\t") + v;
 }
 
+// Replaces the value of the readout line that starts with label (label, tab, value).
+static void MuriSetReadoutValue(CString& readout, const CString& label, const CString& value)
+{
+	const CString key = label + _T("\t");
+	int at = -1;
+	if (readout.Left(key.GetLength()) == key) at = 0;
+	else
+	{
+		const int k = readout.Find(_T("\r\n") + key);
+		if (k >= 0) at = k + 2;
+	}
+	if (at < 0) return;
+	const int v = at + key.GetLength();
+	int eol = readout.Find(_T("\r\n"), v);
+	if (eol < 0) eol = readout.GetLength();
+	readout = readout.Left(v) + value + readout.Mid(eol);
+}
+
 // The Dolby Vision line goes directly under the resolution line, so it is on screen without
 // scrolling (rig 2026-11-19: as the last line it was the one that scrolled). The panel shows
 // these seven lines under its own address line, eight in all, in a pane sized for eight
@@ -4185,6 +4203,18 @@ static CString MuriDvReadoutLine()
 // A readout without a resolution line gets the line at the end, as before.
 static void MuriAddDvReadoutLine(CString& readout)
 {
+	// While HCFR has the device engaged, its HDR mode (cat 0x6F) and BT.2020 flag (cat 0x70)
+	// are held at 0 for the tunnel, so the device reports SDR and BT.709 under a Dolby Vision
+	// picture in a P3 or BT.2020 container (rig 2026-11-21: read as a wrong setup). The two
+	// lines then say what is on screen: Dolby Vision, and the container of the packet by the
+	// name of its color standard, as the settings dialog's container line names it.
+	const int dvi = MuriDvFind(MuriDvKeyNow());
+	if (dvi >= 0 && s_muriDvDevs[dvi].engaged)
+	{
+		MuriSetReadoutValue(readout, LS(IDS_GEN_DYNAMIC_RANGE), _T("Dolby Vision"));
+		MuriSetReadoutValue(readout, LS(IDS_GEN_COLOR_SPACE),
+			GetColorStandardName(s_muriDvDevs[dvi].container == DolbyVisionTunnel::CONTAINER_BT2020 ? UHDTV2 : UHDTV));
+	}
 	const CString line = MuriDvReadoutLine();
 	const CString res = LS(IDS_GEN_RESOLUTION) + _T("\t");
 	int at = -1;
