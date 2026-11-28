@@ -660,6 +660,8 @@ void C3DColorView::BuildScene()
 	// Everywhere else the two coincide and this is the same number as before.
 	// PQ keeps the scene white: there SceneDiffuseWhiteY returns the tone-mapped
 	// diffuse white and GetRefPrimary already carries GetHDRRefScale internally.
+	// primWhiteY is the PLOT white of this block only (marker scale and the
+	// inspected Y ratio); the dE below takes the primaries page's own white.
 	double primWhiteY = whiteY;
 	if ( GetConfig()->m_GammaOffsetType != 5 )
 	{
@@ -667,18 +669,115 @@ void C3DColorView::BuildScene()
 		if ( pw.isValid() && pw.GetY() > 0.0 )
 			primWhiteY = pw.GetY();
 	}
+
+	// dE: exactly the primaries page's (UpdateGrid mode 1 + GetItemText), asked of
+	// CMeasure::GetPrimaryDENorm - the function the grid, the RGB levels pane and
+	// the exports call - rather than re-derived here. This used to grade every
+	// primary and secondary against the scene white, which in PQ is the
+	// THEORETICAL tone-mapped diffuse white, while the page grades them against
+	// the MEASURED prime white (and, for the standards that are not anchored at
+	// diffuse white, rescales the measurement by 94.37844 / tmWhite). The two read
+	// apart whenever the display's white misses its target: on a white 6.8% over
+	// target, Green 5.38 here against 5.26 on the page.
+	//
+	// The page's white is UpdateGrid's mode-1 chain: the prime white, else the
+	// on/off white, else m_TargetMaxL, replaced by the white the shown-white rule
+	// chose (CMeasure::GetShownPrimaryWhiteSource, as PrimaryPageWhite asks it)
+	// when there is one - never when the prime white was measured. In SDR and HLG
+	// GetPrimaryDENorm hands that white back with YWhiteRef 1.0 and the grid's
+	// gray-world weight, which is what the page uses there without calling it.
+	double pageWhiteY;
+	{
+		const CColor pw = pMeasure->GetPrimeWhite();
+		const CColor ow = pMeasure->GetOnOffWhite();
+		const double yOnOff = ow.isValid() ? ow[1] : -1.0;
+		pageWhiteY = pw.isValid() ? pw[1] : yOnOff;
+		if ( pageWhiteY == -1.0 )
+			pageWhiteY = GetConfig()->m_TargetMaxL;
+		CColor chosen;
+		if ( pMeasure->GetShownPrimaryChosenWhite( &chosen ) )
+			pageWhiteY = chosen[1];
+	}
+	// GetItemText's bRef for the primaries page. The dE is spent through
+	// AppendMeasure's dEOverride, so it is the page's call itself, including under
+	// dICtCp (dE_form 6), where the YWhiteRef = 1.0 respelling is not equivalent
+	// (see the ColorDENorm caveat in Measure.h).
+	const CColorReference pageDERef = ( active.m_standard == UHDTV3 || active.m_standard == UHDTV4 ) ? ContainerTransportReference( active )
+									: ( active.m_standard == HDTVa || active.m_standard == HDTVb ) ? CColorReference( HDTV )
+									: active;
 	const std::wstring primName[3] = { LoadResWide( IDS_REDPRIMARY ),
 	                                   LoadResWide( IDS_GREENPRIMARY ),
 	                                   LoadResWide( IDS_BLUEPRIMARY ) };
 	const std::wstring secName[3]  = { LoadResWide( IDS_YELLOWSECONDARY ),
 	                                   LoadResWide( IDS_CYANSECONDARY ),
 	                                   LoadResWide( IDS_MAGENTASECONDARY ) };
-	for ( i = 0; i < 3; i++ )
+	const std::wstring whiteName   = LoadResWide( IDS_WHITE );	// the page's white column header
+	for ( i = 0; i < 7; i++ )
 	{
-		CColor refP = pMeasure->GetRefPrimary( i );
-		AppendMeasure( pMeasure->GetPrimary( i ), primWhiteY, ref, refP, refP, false, primWhiteY, primName[i].c_str(), SRC_PRIMARY, i );
-		CColor refS = pMeasure->GetRefSecondary( i );
-		AppendMeasure( pMeasure->GetSecondary( i ), primWhiteY, ref, refS, refS, false, primWhiteY, secName[i].c_str(), SRC_SECONDARY, i );
+		// i 0..2 primaries, 3..5 secondaries, 6 the prime white: the page's
+		// columns 1..7 (nCol), the order GetPrimaryDENorm is indexed by.
+		CColor c, refC;
+		const int nCol = i + 1;
+		double yWhite = pageWhiteY;
+		const wchar_t * lbl;
+		int src, srcA;
+		if ( i < 3 )
+		{
+			c    = pMeasure->GetPrimary( i );
+			refC = pMeasure->GetRefPrimary( i );
+			lbl  = primName[i].c_str();
+			src  = SRC_PRIMARY;
+			srcA = i;
+		}
+		else if ( i < 6 )
+		{
+			c    = pMeasure->GetSecondary( i - 3 );
+			refC = pMeasure->GetRefSecondary( i - 3 );
+			lbl  = secName[i - 3].c_str();
+			src  = SRC_SECONDARY;
+			srcA = i - 3;
+		}
+		else
+		{
+			// The white column, only for a white the primaries run MEASURED:
+			// never the constructor's placeholder, never a stand-in. Its
+			// YWhite is the white itself, as on the page.
+			c = pMeasure->MeasuredPrimeWhite();
+			if ( !c.isValid() )
+				continue;
+			refC = active.GetWhite();
+			yWhite = c[1];
+			lbl  = whiteName.c_str();
+			src  = SRC_PRIMEWHITE;
+			srcA = 0;
+		}
+		if ( !c.isValid() || !refC.isValid() )
+		{
+			// AppendMeasure drops a no-data reading itself; a reading without a
+			// reference still plots, untargeted, as before.
+			AppendMeasure( c, primWhiteY, ref, refC, refC, false, primWhiteY, lbl, src, srcA );
+			continue;
+		}
+		const PrimaryDENorm pn = pMeasure->GetPrimaryDENorm( yWhite, nCol );
+		const double dE = c.GetDeltaE( pn.yWhite, refC, pn.refWhite, pageDERef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		// The same grading in the YWhiteRef = 1.0 form AppendMeasure plots by:
+		// the measurement over pn.yWhite against refDE = refC / refWhite. The
+		// marker is not free (see the saturation block below): an on-target patch
+		// draws no tail only when refMark * primWhiteY == refDE * pn.yWhite.
+		// GetDeltaE's own substitutions for a non-positive white are applied so
+		// the plotted target is the one graded.
+		const double refWhite = ( pn.refWhite > 0.0 ) ? pn.refWhite : 1.0;
+		const double deWhite  = ( pn.yWhite > 0.0 ) ? pn.yWhite : 120.;
+		const double deScale  = 1.0 / refWhite;
+		const double markScale = ( primWhiteY > 0.0 ) ? deScale * deWhite / primWhiteY : deScale;
+		CColor refDE = refC, refMark = refC;
+		refDE.SetX( refC.GetX() * deScale );
+		refDE.SetY( refC.GetY() * deScale );
+		refDE.SetZ( refC.GetZ() * deScale );
+		refMark.SetX( refC.GetX() * markScale );
+		refMark.SetY( refC.GetY() * markScale );
+		refMark.SetZ( refC.GetZ() * markScale );
+		AppendMeasure( c, primWhiteY, ref, refDE, refMark, false, deWhite, lbl, src, srcA, 0, 0, dE );
 	}
 
 	// Saturation sweeps: plot EVERY measured stimulus level from the store, not
@@ -2439,6 +2538,7 @@ void C3DColorView::PushSelectionToMainView(const ScenePoint & S)
 		case SRC_NEARWHITE: nAvail = pM->GetNearWhiteScaleSize(); break;
 		case SRC_PRIMARY:
 		case SRC_SECONDARY: nAvail = 3;                           break;
+		case SRC_PRIMEWHITE: nAvail = 1;                          break;
 		case SRC_SAT:       nAvail = pM->GetSaturationSize();     break;
 		case SRC_CC24:      nAvail = MAX_USER_CC_PATCH_SIZE;      break;
 		case SRC_FREE:      nAvail = pM->GetMeasurementsSize();   break;
@@ -2455,6 +2555,7 @@ void C3DColorView::PushSelectionToMainView(const ScenePoint & S)
 		case SRC_NEARWHITE: sel = pM->GetNearWhite( S.srcA ); break;
 		case SRC_PRIMARY:   sel = pM->GetPrimary( S.srcA );   break;
 		case SRC_SECONDARY: sel = pM->GetSecondary( S.srcA ); break;
+		case SRC_PRIMEWHITE: sel = pM->MeasuredPrimeWhite();  break;	// noData once unmeasured
 		case SRC_CC24:      sel = pM->GetCC24Sat( S.srcA );   break;
 		case SRC_FREE:      sel = pM->GetMeasurement( S.srcA ); break;
 		case SRC_PROFILE:   sel = pM->GetProfileMeasure( S.srcA ); break;
@@ -2483,14 +2584,15 @@ void C3DColorView::PushSelectionToMainView(const ScenePoint & S)
 
 	// Map the point to the data grid's display mode + column (same layout as
 	// CMainView's grid selection handler: 0=gray, 1=primaries(1-3)+secondaries
-	// (4-6), 2=free measures, 3=near black, 4=near white, 5-10=R/G/B/Y/C/M sat,
-	// 11=color checker).
+	// (4-6)+white(7), 2=free measures, 3=near black, 4=near white, 5-10=R/G/B/Y/C/M
+	// sat, 11=color checker).
 	int mode = -1, col = -1;
 	switch ( S.srcType )
 	{
 		case SRC_GRAY:      mode = 0;            col = S.srcA + 1; break;
 		case SRC_PRIMARY:   mode = 1;            col = S.srcA + 1; break;
 		case SRC_SECONDARY: mode = 1;            col = S.srcA + 4; break;
+		case SRC_PRIMEWHITE: mode = 1;           col = 7;          break;
 		case SRC_FREE:      mode = 2;            col = S.srcA + 1; break;
 		case SRC_NEARBLACK: mode = 3;            col = S.srcA + 1; break;
 		case SRC_NEARWHITE: mode = 4;            col = S.srcA + 1; break;

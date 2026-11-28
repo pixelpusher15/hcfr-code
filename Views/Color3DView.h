@@ -69,8 +69,11 @@ public:
 	// original CColor, spectrum included, and push it to the main view).
 	// Public because CMainView maps a selected grid column back to one of
 	// these to drive SelectMeasurePoint.
+	// SRC_PRIMEWHITE is the primaries run's measured white (the primaries page's
+	// white column); appended last so the existing values keep their numbers.
 	enum PointSource { SRC_GRAY = 0, SRC_NEARBLACK, SRC_NEARWHITE, SRC_PRIMARY,
-					   SRC_SECONDARY, SRC_SAT, SRC_CC24, SRC_FREE, SRC_PROFILE };
+					   SRC_SECONDARY, SRC_SAT, SRC_CC24, SRC_FREE, SRC_PROFILE,
+					   SRC_PRIMEWHITE };
 
 	// Halo the point a measurement identity resolves to -- the grid -> viewer
 	// half of the selection sync. srcType < 0 (or no matching point) clears it.

@@ -6650,7 +6650,9 @@ void CMainView::OnGrayScaleGridEndSelChange(NMHDR *pNotifyStruct,LRESULT* pResul
 						srcType = C3DColorView::SRC_SECONDARY;
 						srcA = minCol - 4;
 					 }
-					 break;	// white (7) and black (8) have no scene point
+					 else if ( minCol == 7 )
+						srcType = C3DColorView::SRC_PRIMEWHITE;	// a point only once measured
+					 break;	// black (8) has no scene point
 
 			case 2:  srcType = C3DColorView::SRC_FREE;      srcA = minCol - 1; break;
 
