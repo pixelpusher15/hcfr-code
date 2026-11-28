@@ -75,6 +75,9 @@
     <ClCompile Include="..\PrimarySet.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\DeltaEITP.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\ArchiveExtension.h">
@@ -150,6 +153,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\PrimarySet.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\DeltaEITP.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\SummarySources.h">

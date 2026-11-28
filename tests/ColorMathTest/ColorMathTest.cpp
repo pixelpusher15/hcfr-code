@@ -32,6 +32,7 @@
 #include <limits>
 #include "../../libHCFR/SaturationTracking.h"
 #include "../../libHCFR/Ti3Export.h"
+#include "../../libHCFR/DeltaEITP.h"
 #include "../../Tools/spectro/cgats.h"
 
 #include <cstdio>
@@ -11138,6 +11139,244 @@ static void RunT63()
     T63Pdf::CheckClassify();
 }
 
+//////////////////////////////////////////////////////////////////////////
+// T64 - dE ITP per ITU-R BT.2124-0 (libHCFR/DeltaEITP.h).
+// Pure assertions, no golden file. The expected values come from the
+// Recommendation's printed worked example (Annex 4) where our arithmetic
+// agrees with that print, and otherwise from literal constants produced by an
+// independent implementation of the same text (bench de-itp-2026-11-28,
+// itp_spec.py), printed with %.17g. It also pins HCFR's EXISTING dE form 6
+// ("dICtCp", ColorXYZ::GetDeltaE case 6), which is a different metric and must
+// not move.
+//
+// The Annex 4 worked example does not reproduce at full precision, and this
+// oracle does not pretend it does:
+//  - Step 2 prints the normalized codes rounded to 4 digits,
+//    [0.2893, 0.1964, 0.5689] (201/1023 = 0.19648 is printed as 0.1964), and
+//    step 3's linear RGB [8.753, 2.291, 181.3] is the PQ EOTF of THOSE rounded
+//    values. From the exact codes 296/1023, 201/1023, 582/1023 the EOTF gives
+//    [8.7582, 2.2942, 181.32]. Both are asserted below, each against its own
+//    input.
+//  - Step 4 prints the reference ITP as [0.3554, 0.1346, -0.1613]. Only T
+//    reproduces. I gives 0.35572 (0.3557) from the exact codes and 0.35570
+//    from the printed linear RGB; P gives -0.161395 (-0.1614) from the exact
+//    codes and -0.16142 from the printed linear RGB. The printed I and P are
+//    treated as unconfirmed, and nothing here is tuned toward them.
+//  - The measured ITP [0.3568, 0.1321, -0.1629] reproduces to every printed
+//    digit.
+//  - So the printed result 2.363 is exactly the step-5 formula applied to the
+//    two PRINTED triplets (asserted as such), while the full-precision
+//    end-to-end value for the same inputs is 2.2819 (asserted against the
+//    independent implementation's literal).
+//////////////////////////////////////////////////////////////////////////
+namespace T64Itp
+{
+    // Annex 4: the measured color, X, Y, Z in cd/m2.
+    static const double kMeasXYZ[3] = { 36.0, 15.0, 190.0 };
+    // Annex 4: the 58% PQ BT.709 blue of BT.2111, 10-bit full range codes.
+    static const double kCodes[3] = { 296.0, 201.0, 582.0 };
+    // The reference as X, Y, Z in cd/m2: the PQ EOTF of the exact codes taken
+    // through the inverse of the Annex 2 conversion 1 matrix (itp_spec.py).
+    static const double kRefXYZ[3] = { 36.531539890130624, 14.608682149256083, 192.44016031704678 };
+
+    static bool Near(double got, double want, double tol) { return fabs(got - want) <= tol; }
+
+    static void CheckTriplet(const char* what, const double got[3], const double want[3], double tol)
+    {
+        for (int k = 0; k < 3; ++k)
+            if (!Near(got[k], want[k], tol))
+                Fail("T64%s[%d] = %.17g, expected %.17g (tol %g)", what, k, got[k], want[k], tol);
+    }
+
+    // (a) Annex 2 conversion 3 / Annex 4 step 3: the PQ EOTF.
+    static void CheckLinearRGB()
+    {
+        // The spec's own step-2 values reproduce its step-3 print to every
+        // printed digit (tolerance = half a unit of the last printed digit).
+        static const double printedNorm[3] = { 0.2893, 0.1964, 0.5689 };
+        static const double printedLin[3]  = { 8.753, 2.291, 181.3 };
+        static const double printedTol[3]  = { 0.0005, 0.0005, 0.05 };
+        for (int k = 0; k < 3; ++k)
+        {
+            double v = ItpPQEOTF(printedNorm[k]);
+            if (!Near(v, printedLin[k], printedTol[k]))
+                Fail("T64(a) PQ EOTF(%.4f) = %.17g, spec prints %.4g (tol %g)", printedNorm[k], v, printedLin[k], printedTol[k]);
+        }
+        // From the exact codes: literals from itp_spec.py, tol 1e-9 cd/m2.
+        static const double exactLin[3] = { 8.7581821143652814, 2.2941560775375138, 181.31806454725231 };
+        double lin[3];
+        for (int k = 0; k < 3; ++k)
+            lin[k] = ItpPQEOTF(kCodes[k] / 1023.0);
+        CheckTriplet("(a) PQ EOTF of the exact codes", lin, exactLin, 1e-9);
+        // Round trip through the sign-preserving inverse, tol 1e-12 (signal).
+        for (int k = 0; k < 3; ++k)
+        {
+            double back = ItpPQInverseEOTF(lin[k]);
+            if (!Near(back, kCodes[k] / 1023.0, 1e-12))
+                Fail("T64(a) PQ round trip code %g: %.17g, expected %.17g (tol 1e-12)", kCodes[k], back, kCodes[k] / 1023.0);
+        }
+    }
+
+    // (b) Annex 4 section 2: the measured ITP.
+    static void CheckMeasuredITP()
+    {
+        double itp[3];
+        XYZNitsToITP(kMeasXYZ[0], kMeasXYZ[1], kMeasXYZ[2], itp[0], itp[1], itp[2]);
+        static const double printed[3] = { 0.3568, 0.1321, -0.1629 };
+        CheckTriplet("(b) measured ITP vs the spec's print", itp, printed, 0.00005);
+        static const double exact[3] = { 0.35680193959044193, 0.13209011716295027, -0.16292453794217707 };
+        CheckTriplet("(b) measured ITP vs literal", itp, exact, 1e-12);
+    }
+
+    // (c) Annex 4 step 4: the reference ITP from the exact codes. Only T
+    // agrees with the print; I (0.35572) and P (-0.161395, which rounds to
+    // -0.1614) are asserted against the calculation, not the printed 0.3554
+    // and -0.1613.
+    static void CheckReferenceITP()
+    {
+        double lin[3], itp[3];
+        for (int k = 0; k < 3; ++k)
+            lin[k] = ItpPQEOTF(kCodes[k] / 1023.0);
+        ItpBT2100RGBToITP(lin[0], lin[1], lin[2], itp[0], itp[1], itp[2]);
+        if (!Near(itp[1], 0.1346, 0.00005))
+            Fail("T64(c) reference T = %.17g, spec prints 0.1346 (tol 0.00005)", itp[1]);
+        static const double exact[3] = { 0.35572052505405283, 0.13464668734492197, -0.16139506957522345 };
+        CheckTriplet("(c) reference ITP from codes vs literal", itp, exact, 1e-12);
+        // The same reference entered as X, Y, Z (the form the app will pass)
+        // lands on the same ITP: the literal kRefXYZ and Annex 2 agree.
+        double itp2[3];
+        XYZNitsToITP(kRefXYZ[0], kRefXYZ[1], kRefXYZ[2], itp2[0], itp2[1], itp2[2]);
+        CheckTriplet("(c) reference ITP from XYZ vs literal", itp2, exact, 1e-12);
+    }
+
+    // (d) Annex 1 step 5 on the two PRINTED triplets: the printed 2.363.
+    static void CheckFormulaStep()
+    {
+        static const double ref[3] = { 0.3554, 0.1346, -0.1613 };
+        static const double mea[3] = { 0.3568, 0.1321, -0.1629 };
+        double dE = DeltaEITPFromITP(ref, mea);
+        if (!Near(dE, 2.363, 0.0005))
+            Fail("T64(d) dE ITP of the printed triplets = %.17g, spec prints 2.363 (tol 0.0005)", dE);
+        if (!Near(dE, 2.362872827724761, 1e-12))
+            Fail("T64(d) dE ITP of the printed triplets = %.17g, expected 2.362872827724761 (tol 1e-12)", dE);
+    }
+
+    // (e) End to end at full precision: 2.2819, not 2.363 (see the header).
+    static void CheckEndToEnd()
+    {
+        double dE = DeltaEITP(kMeasXYZ, kRefXYZ);
+        if (!Near(dE, 2.2819322905434656, 1e-9))
+            Fail("T64(e) dE ITP Annex 4 pair end to end = %.17g, expected 2.2819322905434656 (tol 1e-9)", dE);
+    }
+
+    // (f) identity and (g) symmetry, exact (no tolerance).
+    static void CheckIdentityAndSymmetry()
+    {
+        static const double colors[4][3] = {
+            { 36.0, 15.0, 190.0 },
+            { 36.531539890130624, 14.608682149256083, 192.44016031704678 },
+            { 95.047, 100.0, 108.883 },
+            { -0.02, 0.001, 0.004 },
+        };
+        for (int a = 0; a < 4; ++a)
+        {
+            double self = DeltaEITP(colors[a], colors[a]);
+            if (self != 0.0)
+                Fail("T64(f) dE ITP of color %d with itself = %.17g, expected exactly 0", a, self);
+            for (int b = 0; b < 4; ++b)
+            {
+                double ab = DeltaEITP(colors[a], colors[b]);
+                double ba = DeltaEITP(colors[b], colors[a]);
+                if (ab != ba)
+                    Fail("T64(g) dE ITP(%d,%d) = %.17g but (%d,%d) = %.17g, expected identical", a, b, ab, b, a, ba);
+            }
+        }
+    }
+
+    // (h) Annex 4 section 2: out of the BT.2100 gamut, nothing clamps. A
+    // near-black meter reading with a negative X gives L < 0 (R = -0.0357,
+    // L = -0.00663, M and S positive). Literals from itp_spec.py; the clamped
+    // triplet is the same calculation with L, M, S clamped at 0 before the PQ.
+    static void CheckNoClamp()
+    {
+        static const double oog[3] = { -0.02, 0.001, 0.004 };
+        double itp[3];
+        XYZNitsToITP(oog[0], oog[1], oog[2], itp[0], itp[1], itp[2]);
+        for (int k = 0; k < 3; ++k)
+            if (!std::isfinite(itp[k]))
+                Fail("T64(h) out-of-gamut ITP[%d] = %.17g, expected finite", k, itp[k]);
+        static const double exact[3] = { -0.00099652201911498185, -0.029394718558715352, -0.14360850371275666 };
+        CheckTriplet("(h) out-of-gamut ITP vs unclamped literal", itp, exact, 1e-12);
+        static const double clamped[3] = { 0.0077275638464219054, -0.015316054600903144, -0.067217374891139006 };
+        double dE = DeltaEITPFromITP(itp, clamped);
+        if (!(dE > 50.0) || !Near(dE, 56.279517511452589, 1e-9))
+            Fail("T64(h) dE ITP unclamped vs clamped = %.17g, expected 56.279517511452589 (tol 1e-9; must not be ~0)", dE);
+    }
+
+    // (i) Annex 1 step 5 weights: a pure I, T or P difference d gives 720 d.
+    static void CheckPureAxes()
+    {
+        static const double base[3] = { 0.30, 0.01, -0.02 };
+        static const char* axis[3] = { "I", "T", "P" };
+        for (int k = 0; k < 3; ++k)
+        {
+            double other[3] = { base[0], base[1], base[2] };
+            other[k] += 0.001;
+            double dE = DeltaEITPFromITP(base, other);
+            if (!Near(dE, 0.72, 1e-12))
+                Fail("T64(i) pure %s difference 0.001: dE ITP = %.17g, expected 0.72 (tol 1e-12)", axis[k], dE);
+        }
+    }
+
+    // (j) Absolute level matters: the same pair scaled by 1.07 (both sides)
+    // gives a different value. Literal from itp_spec.py.
+    static void CheckAbsoluteLevel()
+    {
+        const double k = 1.07;
+        double m[3], r[3];
+        for (int i = 0; i < 3; ++i) { m[i] = kMeasXYZ[i] * k; r[i] = kRefXYZ[i] * k; }
+        double scaled = DeltaEITP(m, r);
+        double base = DeltaEITP(kMeasXYZ, kRefXYZ);
+        if (!Near(scaled, 2.2956178362714037, 1e-9))
+            Fail("T64(j) dE ITP of the pair x1.07 = %.17g, expected 2.2956178362714037 (tol 1e-9)", scaled);
+        if (!(fabs(scaled - base) > 0.01))
+            Fail("T64(j) dE ITP x1.07 = %.17g vs x1 = %.17g: expected them to differ by > 0.01", scaled, base);
+    }
+
+    // (k) Pin of the EXISTING dE form 6 ("dICtCp") on the Annex 4 pair. In
+    // GetDeltaE case 6 the measured side is scaled by YWhiteRef and the
+    // reference side by YWhite; passing 1.0 for both makes each side enter
+    // ColorICtCp in true cd/m2. BT.2020 color reference (UHDTV2), isGS false,
+    // no gray-world weight. The value is the one observed from the code as it
+    // stands (and agrees with a Python re-reading of case 6 to 1e-15); it is a
+    // pin, not a claim of correctness: form 6 is not BT.2124.
+    static void CheckForm6Pin()
+    {
+        CColorReference bt2020(UHDTV2);
+        ColorXYZ meas(kMeasXYZ[0], kMeasXYZ[1], kMeasXYZ[2]);
+        ColorXYZ ref(kRefXYZ[0], kRefXYZ[1], kRefXYZ[2]);
+        const double pinned = 0.88263122266434491;
+        double dE6 = meas.GetDeltaE(1.0, ref, 1.0, bt2020, 6, false, 0);
+        if (!Near(dE6, pinned, 1e-9))
+            Fail("T64(k) form 6 (dICtCp) on the Annex 4 pair = %.17g, pinned %.17g (tol 1e-9)", dE6, pinned);
+    }
+}
+
+static void RunT64()
+{
+    printf("T64 dE ITP (BT.2124)...\n");
+    T64Itp::CheckLinearRGB();
+    T64Itp::CheckMeasuredITP();
+    T64Itp::CheckReferenceITP();
+    T64Itp::CheckFormulaStep();
+    T64Itp::CheckEndToEnd();
+    T64Itp::CheckIdentityAndSymmetry();
+    T64Itp::CheckNoClamp();
+    T64Itp::CheckPureAxes();
+    T64Itp::CheckAbsoluteLevel();
+    T64Itp::CheckForm6Pin();
+}
+
 int main(int argc, char* argv[])
 {
     const char* mode = (argc > 1) ? argv[1] : "verify";
@@ -11191,6 +11430,7 @@ int main(int argc, char* argv[])
     RunT61();
     RunT62();
     RunT63();
+    RunT64();
 
     if (g_failures)
     {
