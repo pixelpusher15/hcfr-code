@@ -161,6 +161,7 @@ void BuildListGrayRamp ( const CsvPatchRow * rows, int nRows, const CColor * rea
 	out->points.clear();
 	out->blackIndex = -1;
 	out->whiteIndex = -1;
+	out->carriedWhite = noDataColor;
 	if ( rows == NULL || readings == NULL )
 		return;
 	const int n = ( nRows < nReadings ) ? nRows : nReadings;
@@ -231,6 +232,8 @@ CColor GrayRampWhite ( const GrayRamp & r, const CColor & fallback )
 {
 	if ( r.whiteIndex >= 0 && r.whiteIndex < (int) r.points.size() && GrayRampWhiteUsable ( r.points[r.whiteIndex].reading ) )
 		return r.points[r.whiteIndex].reading;
+	if ( GrayRampWhiteUsable ( r.carriedWhite ) )
+		return r.carriedWhite;
 	return fallback;
 }
 

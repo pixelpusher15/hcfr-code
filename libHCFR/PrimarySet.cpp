@@ -340,3 +340,65 @@ bool ListPointWhiteChanged ( ShownWhiteSource before, const CColor & whiteBefore
 		return false;
 	return whiteBefore.GetX () != whiteNow.GetX () || whiteBefore.GetY () != whiteNow.GetY () || whiteBefore.GetZ () != whiteNow.GetZ ();
 }
+
+ListReadings ChooseListReadings ( bool runInProgress, const CColor * live, int nLive, const CColor * stored, int nStored )
+{
+	ListReadings r;
+	if ( runInProgress && live != NULL && nLive > 0 )
+	{
+		r.readings = live;
+		r.count = nLive;
+		r.run = true;
+	}
+	else
+	{
+		r.readings = stored;
+		r.count = nStored;
+	}
+	return r;
+}
+
+void BuildShownListGrayRamp ( const CsvPatchRow * rows, int nRows, const ListReadings & shown, const CColor * stored, int nStored, GrayRamp * out )
+{
+	BuildListGrayRamp ( rows, nRows, shown.readings, shown.count, out );
+	if ( ! shown.run )
+		return;
+	const bool runHasWhite = GrayRampWhiteUsable ( GrayRampWhite ( *out, noDataColor ) );
+	// With a white of its own the band is the run's whatever the stored
+	// readings hold, so they are read only without one.
+	CColor storedWhite = noDataColor;
+	bool storedHasWhite = false;
+	if ( ! runHasWhite && stored != NULL )
+	{
+		GrayRamp previous;
+		BuildListGrayRamp ( rows, nRows, stored, nStored, & previous );
+		storedWhite = GrayRampWhite ( previous, noDataColor );
+		storedHasWhite = GrayRampWhiteUsable ( storedWhite );
+	}
+	if ( ChooseListPointWhiteBand ( true, runHasWhite, storedHasWhite ) == LIST_WHITE_BAND_MASTER )
+		out->carriedWhite = storedWhite;
+}
+
+static bool SameShownColor ( const CColor & a, const CColor & b )
+{
+	if ( a.isValid () != b.isValid () )
+		return false;
+	if ( ! a.isValid () )
+		return true;
+	return a.GetX () == b.GetX () && a.GetY () == b.GetY () && a.GetZ () == b.GetZ ();
+}
+
+bool ShownPrimaryStateChanged ( const ShownPrimaryState & before, const ShownPrimaryState & now )
+{
+	if ( before.primKey != now.primKey || before.secKey != now.secKey )
+		return true;
+	for ( int i = 0; i < 3; i++ )
+		if ( ! SameShownColor ( before.primaries[i], now.primaries[i] ) || ! SameShownColor ( before.secondaries[i], now.secondaries[i] ) )
+			return true;
+	return ListPointWhiteChanged ( before.whiteSource, before.white, now.whiteSource, now.white );
+}
+
+bool ListRunViewStale ( bool drewDuringRun, bool runInProgress )
+{
+	return drewDuringRun && ! runInProgress;
+}

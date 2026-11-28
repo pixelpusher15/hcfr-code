@@ -38,6 +38,8 @@ class CDataSetDoc;
 
 #include "PPTooltip.h" 
 
+#include "PrimarySet.h"	// ShownPrimaryState
+
 class CCIEGraphPoint
 {
 // Operations
@@ -205,6 +207,14 @@ protected:
 	// full DrawChart pass (which re-derives every reference point and tooltip,
 	// and made sweeps several times slower while this chart was visible).
 	BOOL	m_bRealtimeIncrement;
+
+	// During a run of a user list (CMeasure::UserListRunInProgress) the shown
+	// primaries and secondaries can come from the run's readings so far: what
+	// the chart drew of them at its last realtime pass of the run
+	// (m_bRunShownSeen: there was one). OnUpdate makes a pass a full render when
+	// that changed (libHCFR ShownPrimaryStateChanged) or is the run's first.
+	BOOL	m_bRunShownSeen;
+	ShownPrimaryState	m_runShownSeen;
 
 	// Retained-chart repaint (CIE-001/CIE-006): m_drawBitmap keeps the last
 	// full DrawChart output, so a paint where neither the data (m_bChartDirty,

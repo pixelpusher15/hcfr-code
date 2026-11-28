@@ -78,7 +78,13 @@ struct GrayRamp
 	std::vector<GrayRampPoint> points;
 	int                        blackIndex;	// the point with isBlack, or -1
 	int                        whiteIndex;	// the point with isWhite, or -1
-	GrayRamp() : source(GRAY_RAMP_SWEEP), blackIndex(-1), whiteIndex(-1) {}
+	// A white the ramp divides by without a point of its own: a list ramp built
+	// during a run of the list from this run's readings, before they hold a
+	// usable 100% gray, carries the stored (previous run's) 100% gray
+	// (BuildShownListGrayRamp, PrimarySet.h). noDataColor otherwise: every other
+	// builder leaves it so.
+	CColor                     carriedWhite;
+	GrayRamp() : source(GRAY_RAMP_SWEEP), blackIndex(-1), whiteIndex(-1), carriedWhite(noDataColor) {}
 };
 
 // The sweep, slot for slot (see above). An empty series gives no points.
@@ -110,7 +116,8 @@ CColor AverageGrayReadings ( const CColor * const * members, int n, const CColor
 // GrayScaleWhite applies).
 bool GrayRampWhiteUsable ( const CColor & c );
 
-// The white point's reading when GrayRampWhiteUsable, else fallback.
+// The white point's reading when GrayRampWhiteUsable, else the ramp's
+// carriedWhite when GrayRampWhiteUsable, else fallback.
 CColor GrayRampWhite ( const GrayRamp & r, const CColor & fallback );
 
 // The black point's reading when it is valid with a finite Y (the test

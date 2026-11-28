@@ -226,11 +226,13 @@ public:
 	BOOL	m_bIREScaleMode;
 	BOOL	m_binMeasure;
 	// TRUE from the start of a color checker sweep (MeasureCC24SatScale, and
-	// MeasureAllSaturationScales, whose last leg is one) until SweepActiveGuard
-	// ends it: the sweep has wiped the live array m_cc24SatMeasureArray and
-	// fills it patch by patch, and GetCC24Sat shows it while m_binMeasure is up.
-	// Only the two together say the live readings are this run's (the other
-	// sweeps raise m_binMeasure too, with the live array left as it was).
+	// the last leg of MeasureAllSaturationScales, which is one) until
+	// SweepActiveGuard ends it: the sweep has wiped the live array
+	// m_cc24SatMeasureArray and fills it patch by patch, and GetCC24Sat shows it
+	// while m_binMeasure is up. Only the two together say the live readings are
+	// this run's (the other sweeps raise m_binMeasure too, with the live array
+	// left as it was; MeasureAllSaturationScales wipes it at its start but reads
+	// the color checker only in its last leg, and never with bPrimaryOnly).
 	BOOL	m_bCCSweepLive;
 	volatile BOOL	m_bAbortSweep;
 	BOOL	bDisplayRT;
@@ -284,7 +286,9 @@ public:
 	// The gray graphs' readings (libHCFR GrayRamp.h): the gray sweep when it
 	// holds a reading (GraySweepHoldsReading), else the active patch list's
 	// grays when one is measured, else the sweep. The list is this document's
-	// active set, classified from its own rows, whatever the CC mode is.
+	// active set, classified from its own rows, whatever the CC mode is, read
+	// as GetShownUserBand says (during a run of the list, this run's readings
+	// so far; BuildShownListGrayRamp for the white).
 	GrayRamp GetGrayGraphRamp() const;
 	// Whether the gray sweep holds a reading: a valid slot that is neither a
 	// constructor placeholder nor the black override's synthetic black (the
@@ -306,6 +310,24 @@ public:
 	// array, slot i paired with row i), as the list graphs take them. FALSE
 	// when the document has no active set with rows and a band.
 	bool GetActiveUserBand(const CsvPatchRow ** pRows, int * pRowCount, const CColor ** pReadings, int * pReadingCount) const;
+	// The active set's rows and the readings the views built from its measured
+	// rows read: the gray graphs and the Summary's white and black lines
+	// (GetGrayGraphRamp), and the primaries and secondaries shown from the list
+	// (GetListPrimarySet, behind GetShownPrimary / GetShownSecondary /
+	// GetShownPrimaryChoice). The one place that picks them (libHCFR
+	// ChooseListReadings): while a run of the list is in progress
+	// (UserListRunReadings) this run's live readings so far - a row the run has
+	// not read has none - else the stored band. *pStored / *pStoredCount: the
+	// stored band (GetActiveUserBand) either way. FALSE exactly when
+	// GetActiveUserBand is.
+	bool GetShownUserBand(const CsvPatchRow ** pRows, int * pRowCount, ListReadings * pShown, const CColor ** pStored, int * pStoredCount) const;
+	// Whether a run of the active user list is in progress, so GetShownUserBand
+	// gives its live readings (UserListRunReadings).
+	bool UserListRunInProgress() const;
+	// What the CIE chart draws of the shown primaries and secondaries (libHCFR
+	// ShownPrimaryState): GetShownPrimaryChoice's keys, GetShownPrimary /
+	// GetShownSecondary and GetShownPrimaryWhiteSource.
+	ShownPrimaryState GetShownPrimaryState() const;
 	// The primaries and secondaries the display views show (libHCFR
 	// PrimarySet.h, ChoosePrimarySetShown), per group: the dedicated
 	// measurement (GetPrimary / GetSecondary, returned unchanged) when it holds
@@ -336,6 +358,10 @@ public:
 	// the test GetGrayGraphWhite applies); else SHOWN_WHITE_NONE (the groups
 	// shown from the list then get no dE). *pWhite receives the white for the
 	// three choices that name one (ShownWhiteIsChosen) and is untouched otherwise.
+	// While a run of the list is in progress the list's white is the one
+	// GetListPointWhiteSource takes (this run's once it holds one, else the
+	// stored one), with the groups read from this run's readings
+	// (GetShownUserBand).
 	ShownWhiteSource GetShownPrimaryWhiteSource(CColor * pWhite) const;
 	// GetShownPrimaryWhiteSource's white when it names one (TRUE), else FALSE.
 	bool GetShownPrimaryChosenWhite(CColor * pWhite) const;
