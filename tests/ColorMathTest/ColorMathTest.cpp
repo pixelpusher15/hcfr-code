@@ -8925,6 +8925,128 @@ namespace T60Ramp
                      cases[c].what, (int)fit, nFit, gamma, (int)cases[c].fit, cases[c].nFit, want);
         }
     }
+
+    // 14. A white the ramp carries without a point (carriedWhite, set by
+    // BuildShownListGrayRamp during a run of the list): GrayRampWhite takes the
+    // white point first, the carried white when the point is missing or not
+    // usable, the fallback last. Every builder starts the ramp with none.
+    static void CheckCarriedWhite()
+    {
+        const int F = CSV_RANGE_FULL;
+        const CColor fallback(0.25, 0.5, 0.75), carried(91.0, 96.0, 104.0);
+        {
+            GrayRamp fresh;
+            if (fresh.carriedWhite.isValid() || GrayRampWhite(fresh, fallback).GetY() != 0.5)
+                Fail("T60 carried white: a new ramp carries a white (valid %d)", (int)fresh.carriedWhite.isValid());
+        }
+        {
+            // a white point wins over the carried white
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Gray(128, 8, F)); readings.push_back(Reading(20, 21, 22, 128, 8, F));
+            rows.push_back(Gray(255, 8, F)); readings.push_back(Reading(95, 100, 108, 255, 8, F));
+            GrayRamp r = Build(rows, readings);
+            r.carriedWhite = carried;
+            if (GrayRampWhite(r, fallback).GetY() != 100.0)
+                Fail("T60 carried white: with a white point GrayRampWhite gave Y %.17g, expected the point's 100", GrayRampWhite(r, fallback).GetY());
+        }
+        {
+            // no white point: the carried white, bit for bit; a carried white
+            // that is not usable: the fallback
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Gray(128, 8, F)); readings.push_back(Reading(20, 21, 22, 128, 8, F));
+            GrayRamp r = Build(rows, readings);
+            r.carriedWhite = carried;
+            if (!SameXYZ(GrayRampWhite(r, fallback), carried))
+                Fail("T60 carried white: without a white point GrayRampWhite gave Y %.17g, expected the carried 96", GrayRampWhite(r, fallback).GetY());
+            if ((int)r.points.size() != 1)
+                Fail("T60 carried white: the carried white became a point (%d points)", (int)r.points.size());
+            r.carriedWhite = CColor(91.0, 0.0, 104.0);
+            if (GrayRampWhite(r, fallback).GetY() != 0.5)
+                Fail("T60 carried white: a carried white with Y 0 was taken (Y %.17g)", GrayRampWhite(r, fallback).GetY());
+            r.carriedWhite = noDataColor;
+            if (GrayRampWhite(r, fallback).GetY() != 0.5)
+                Fail("T60 carried white: no carried white did not give the fallback");
+        }
+        {
+            // a white point without light: the carried white
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Gray(255, 8, F)); readings.push_back(Reading(0.0, 0.0, 0.0, 255, 8, F));
+            GrayRamp r = Build(rows, readings);
+            r.carriedWhite = carried;
+            if (r.whiteIndex < 0 || !SameXYZ(GrayRampWhite(r, fallback), carried))
+                Fail("T60 carried white: a dark white point (index %d) did not give the carried white", r.whiteIndex);
+        }
+        {
+            // building into a ramp that carried a white drops it
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Gray(128, 8, F)); readings.push_back(Reading(20, 21, 22, 128, 8, F));
+            GrayRamp r;
+            r.carriedWhite = carried;
+            BuildListGrayRamp(&rows[0], 1, &readings[0], 1, &r);
+            if (r.carriedWhite.isValid() || GrayRampWhite(r, fallback).GetY() != 0.5)
+                Fail("T60 carried white: BuildListGrayRamp kept a carried white");
+        }
+    }
+
+    // 15. Every builder starts the ramp with no carried white: the sweep's
+    // (BuildSweepGrayRamp) into a ramp that carried one drops it; and which
+    // white GrayRampWhite gives is the carried one (GrayRampWhiteIsCarried):
+    // only with no usable white point and a usable carried white.
+    static void CheckCarriedWhiteReset()
+    {
+        const CColor carried(91.0, 96.0, 104.0), fallback(0.25, 0.5, 0.75);
+        CColor slots[3] = { CColor(0.05, 0.06, 0.07), CColor(20.0, 21.0, 22.0), CColor(95.0, 100.0, 108.0) };
+        GraySeriesView v = GraySeriesView();
+        v.series = GRAY_SERIES_GRAYSCALE;
+        v.readings = slots;
+        v.size = 3;
+        GrayRamp r;
+        r.carriedWhite = carried;
+        BuildSweepGrayRamp(v, &r);
+        if (r.carriedWhite.isValid())
+            Fail("T60 carried white reset: BuildSweepGrayRamp kept a carried white");
+        if (GrayRampWhiteIsCarried(r))
+            Fail("T60 carried white reset: a sweep ramp reports a carried white");
+        GrayRamp empty;
+        empty.carriedWhite = carried;
+        GraySeriesView none = GraySeriesView();
+        none.readings = NULL;
+        none.size = 0;
+        BuildSweepGrayRamp(none, &empty);
+        if (empty.carriedWhite.isValid() || GrayRampWhite(empty, fallback).GetY() != 0.5)
+            Fail("T60 carried white reset: an empty sweep kept a carried white");
+
+        // GrayRampWhiteIsCarried, case by case: (white point: none / usable /
+        // dark) x (carried: none / usable / dark).
+        const int F = CSV_RANGE_FULL;
+        const CColor points[3] = { noDataColor, Reading(95, 100, 108, 255, 8, F), Reading(0.0, 0.0, 0.0, 255, 8, F) };
+        const CColor carries[3] = { noDataColor, carried, CColor(91.0, 0.0, 104.0) };
+        // expected[point][carried], written out
+        const bool expected[3][3] = {
+            { false, true,  false },	// no white point
+            { false, false, false },	// a usable white point
+            { false, true,  false },	// a white point without light
+        };
+        for (int p = 0; p < 3; p++)
+            for (int c = 0; c < 3; c++)
+            {
+                std::vector<CsvPatchRow> rows;
+                std::vector<CColor> readings;
+                rows.push_back(Gray(128, 8, F)); readings.push_back(Reading(20, 21, 22, 128, 8, F));
+                if (p > 0)
+                {
+                    rows.push_back(Gray(255, 8, F)); readings.push_back(points[p]);
+                }
+                GrayRamp lr = Build(rows, readings);
+                lr.carriedWhite = carries[c];
+                if (GrayRampWhiteIsCarried(lr) != expected[p][c])
+                    Fail("T60 carried white is carried: point %d, carried %d gives %d, expected %d", p, c, (int)GrayRampWhiteIsCarried(lr), (int)expected[p][c]);
+            }
+    }
 }
 
 static void RunT60()
@@ -8943,6 +9065,8 @@ static void RunT60()
     T60Ramp::CheckOrderFree();
     T60Ramp::CheckStampedMembers();
     T60Ramp::CheckShortFit();
+    T60Ramp::CheckCarriedWhite();
+    T60Ramp::CheckCarriedWhiteReset();
 }
 
 // ---------------------------------------------------------------------------
@@ -8954,6 +9078,7 @@ static void RunT60()
 // golden files; every value is exact.
 // ---------------------------------------------------------------------------
 #include "../../libHCFR/SummarySources.h"
+#include "../../libHCFR/PrimarySet.h"	// ChooseListReadings, BuildShownListGrayRamp (T61 run sources)
 
 namespace T61Summary
 {
@@ -8966,6 +9091,7 @@ namespace T61Summary
         case GRAY_WHITE_LIST: return "list 100%";
         case GRAY_WHITE_CONTRAST: return "contrast";
         case GRAY_WHITE_NOMINAL: return "nominal";
+        case GRAY_WHITE_LIST_PREVIOUS: return "list 100%, previous run";
         }
         return "?";
     }
@@ -9222,6 +9348,114 @@ namespace T61Summary
         if (SummaryUserText(user + genOld, genNew) != user + genOld)
             Fail("T61 user text: a stale pane stripped against the current string changed");
     }
+
+    // 7. The Summary's white and black lines during a run of a patch list
+    // (PrimarySet.h ChooseListReadings / BuildShownListGrayRamp, the ramp
+    // CMeasure::GetGrayGraphRamp hands GetGrayGraphAnchorStr): this run's
+    // readings only, so the black is this run's 0% gray or none from the list;
+    // the white is this run's 100% gray once read, else the previous run's
+    // stored one, else none from the list. Outside a run, the stored readings.
+    // The ramp is the one GetGrayGraphRamp chooses (BuildGrayGraphRamp, with a
+    // sweep that holds nothing), and the white carried from the previous run
+    // is named as such (GRAY_WHITE_LIST_PREVIOUS).
+    static void CheckRunSources()
+    {
+        // 10-bit legal: black, 50% gray, white.
+        std::vector<CsvPatchRow> rows;
+        rows.push_back(T60Ramp::Gray(64, 10, CSV_RANGE_LEGAL));
+        rows.push_back(T60Ramp::Gray(502, 10, CSV_RANGE_LEGAL));
+        rows.push_back(T60Ramp::Gray(940, 10, CSV_RANGE_LEGAL));
+        const int n = (int)rows.size();
+        const CColor oldB(0.05, 0.06, 0.07), oldM(20.0, 21.0, 22.0), oldW(80.0, 84.0, 90.0);
+        const CColor newB(0.08, 0.09, 0.1), newM(22.0, 23.0, 24.0), newW(95.0, 100.0, 108.0);
+        struct Step { bool run; bool prior; int filled; GrayGraphWhiteSource ws; double whiteY; GrayGraphBlackSource bs; double blackY; const char* what; };
+        const Step steps[] = {
+            { true,  true,  0, GRAY_WHITE_LIST_PREVIOUS, 84.0,  GRAY_BLACK_CONTRAST, -1.0, "re-run, nothing read" },
+            { true,  true,  1, GRAY_WHITE_LIST_PREVIOUS, 84.0,  GRAY_BLACK_LIST,     0.09, "re-run, the black read" },
+            { true,  true,  2, GRAY_WHITE_LIST_PREVIOUS, 84.0,  GRAY_BLACK_LIST,     0.09, "re-run, the 50% gray read" },
+            { true,  true,  3, GRAY_WHITE_LIST, 100.0, GRAY_BLACK_LIST,     0.09, "re-run, the white read" },
+            { false, true,  2, GRAY_WHITE_LIST, 84.0,  GRAY_BLACK_LIST,     0.06, "re-run's readings outside a run" },
+            { true,  false, 2, GRAY_WHITE_NONE, -1.0,  GRAY_BLACK_LIST,     0.09, "first run before its white" },
+            { true,  false, 3, GRAY_WHITE_LIST, 100.0, GRAY_BLACK_LIST,     0.09, "first run, the white read" },
+            { true,  false, 0, GRAY_WHITE_NOMINAL, -1.0, GRAY_BLACK_CONTRAST, -1.0, "first run, nothing read (the sweep)" },
+        };
+        const CColor fill[3] = { newB, newM, newW };
+        for (int s = 0; s < (int)(sizeof(steps) / sizeof(steps[0])); s++)
+        {
+            std::vector<CColor> stored(n, noDataColor), live(n, noDataColor);
+            if (steps[s].prior)
+            {
+                stored[0] = oldB; stored[1] = oldM; stored[2] = oldW;
+            }
+            for (int i = 0; i < steps[s].filled; i++)
+                live[i] = fill[i];
+            const ListReadings shown = ChooseListReadings(steps[s].run, &live[0], n, &stored[0], n);
+            GrayRamp ramp;
+            const GrayRamp emptySweep;	// a document without a gray scale
+            BuildGrayGraphRamp(emptySweep, false, true, &rows[0], n, shown, &stored[0], n, &ramp);
+            // The facts as GetGrayGraphAnchorStr gathers them, with no on/off
+            // white measured and a valid on/off black (the document's contrast).
+            const bool listRamp = ramp.source == GRAY_RAMP_LIST;
+            GrayGraphWhiteFacts wf;
+            wf.listRamp = listRamp;
+            wf.listWhiteUsable = GrayRampWhiteUsable(GrayRampWhite(ramp, noDataColor));
+            wf.contrastValid = true;
+            wf.listWhiteCarried = listRamp && GrayRampWhiteIsCarried(ramp);
+            GrayGraphBlackFacts bf;
+            bf.listRamp = listRamp;
+            bf.listBlackUsable = GrayRampBlack(ramp, noDataColor).isValid();
+            bf.contrastValid = true;
+            const GrayGraphWhiteSource ws = ChooseGrayGraphWhiteSource(wf);
+            const GrayGraphBlackSource bs = ChooseGrayGraphBlackSource(bf);
+            if (ws != steps[s].ws)
+                Fail("T61 run sources, %s: white %s, expected %s", steps[s].what, WhiteName(ws), WhiteName(steps[s].ws));
+            if (bs != steps[s].bs)
+                Fail("T61 run sources, %s: black %s, expected %s", steps[s].what, BlackName(bs), BlackName(steps[s].bs));
+            if (steps[s].whiteY >= 0.0 && GrayRampWhite(ramp, noDataColor).GetY() != steps[s].whiteY)
+                Fail("T61 run sources, %s: white Y %.17g, expected %.17g", steps[s].what, GrayRampWhite(ramp, noDataColor).GetY(), steps[s].whiteY);
+            if (steps[s].blackY >= 0.0 && GrayRampBlack(ramp, noDataColor).GetY() != steps[s].blackY)
+                Fail("T61 run sources, %s: black Y %.17g, expected %.17g", steps[s].what, GrayRampBlack(ramp, noDataColor).GetY(), steps[s].blackY);
+        }
+    }
+
+    // 8. The wording of the white line when the patch list's 100% gray in use
+    // is the previous run's (listWhiteCarried, GRAY_WHITE_LIST_PREVIOUS):
+    // only for a list ramp whose 100% gray is usable and carried; the moment
+    // the run reads its own white (not carried) it is GRAY_WHITE_LIST again;
+    // the sweep and the fallbacks never take it, and the fact changes nothing
+    // else.
+    static GrayGraphWhiteFacts WC(int list, int top, int listW, int cValid, int cMeas, int cUse, int carried)
+    {
+        GrayGraphWhiteFacts f = W(list, top, listW, cValid, cMeas, cUse);
+        f.listWhiteCarried = carried != 0;
+        return f;
+    }
+    static void CheckCarriedWording()
+    {
+        ExpectWhite("list, previous run's 100% gray carried", WC(1, 0, 1, 0, 0, 0, 1), GRAY_WHITE_LIST_PREVIOUS);
+        ExpectWhite("list, previous run's 100% gray carried, contrast measured", WC(1, 1, 1, 1, 1, 1, 1), GRAY_WHITE_LIST_PREVIOUS);
+        ExpectWhite("list, this run's 100% gray", WC(1, 0, 1, 0, 0, 0, 0), GRAY_WHITE_LIST);
+        ExpectWhite("list, carried flag but no usable white, contrast measured", WC(1, 0, 0, 1, 1, 1, 1), GRAY_WHITE_CONTRAST);
+        ExpectWhite("list, carried flag but no usable white", WC(1, 0, 0, 0, 0, 0, 1), GRAY_WHITE_NONE);
+        ExpectWhite("sweep, carried flag set", WC(0, 1, 1, 1, 1, 1, 1), GRAY_WHITE_SWEEP_TOP);
+        ExpectWhite("sweep without top, carried flag set", WC(0, 0, 1, 1, 0, 1, 1), GRAY_WHITE_NOMINAL);
+        for (int m = 0; m < 128; m++)
+        {
+            const GrayGraphWhiteFacts f = WC(m & 1, m & 2, m & 4, m & 8, m & 16, m & 32, m & 64);
+            const GrayGraphWhiteSource s = ChooseGrayGraphWhiteSource(f);
+            const bool wantPrev = f.listRamp && f.listWhiteUsable && f.listWhiteCarried;
+            if ((s == GRAY_WHITE_LIST_PREVIOUS) != wantPrev)
+                Fail("T61 carried wording, facts %d: %s", m, WhiteName(s));
+            // Without the fact, everything else is the 6-fact rule.
+            GrayGraphWhiteFacts g = f;
+            g.listWhiteCarried = false;
+            const GrayGraphWhiteSource s0 = ChooseGrayGraphWhiteSource(g);
+            if (!wantPrev && s != s0)
+                Fail("T61 carried wording, facts %d: the fact moved %s to %s", m, WhiteName(s0), WhiteName(s));
+            if (wantPrev && s0 != GRAY_WHITE_LIST)
+                Fail("T61 carried wording, facts %d: the previous run's white is not the list's (%s)", m, WhiteName(s0));
+        }
+    }
 }
 
 static void RunT61()
@@ -9233,6 +9467,8 @@ static void RunT61()
     T61Summary::CheckGammaShown();
     T61Summary::CheckUserSets();
     T61Summary::CheckUserText();
+    T61Summary::CheckRunSources();
+    T61Summary::CheckCarriedWording();
 }
 
 // T62: primaries and secondaries from a patch list (libHCFR/PrimarySet.h).
@@ -10468,6 +10704,342 @@ namespace T62Prim
             }
         }
     }
+
+    // 26. Which readings the list's views read (ChooseListReadings) and what
+    // the gray ramp and the primary set built from them hold during a re-run
+    // of one list, patch by patch (BuildShownListGrayRamp, BuildListPrimarySet):
+    // during the run this run's readings only - a row it has not read has
+    // nothing, never the previous run's reading - and the white alone the
+    // previous run's until this run reads one, carried, never a point; outside
+    // a run the stored readings, with nothing carried.
+    static void CheckListReadings()
+    {
+        const CColor a(1.0, 2.0, 3.0), b(4.0, 5.0, 6.0);
+        const CColor live[2] = { a, a }, stored[3] = { b, b, b };
+        struct Case { bool run; const CColor* live; int nLive; bool wantRun; const char* what; };
+        const Case cases[] = {
+            { true,  live, 2, true,  "a run with live readings" },
+            { true,  live, 0, false, "a run with no live readings" },
+            { true,  NULL, 2, false, "a run with no live array" },
+            { false, live, 2, false, "outside a run" },
+        };
+        for (int c = 0; c < (int)(sizeof(cases) / sizeof(cases[0])); c++)
+        {
+            const ListReadings r = ChooseListReadings(cases[c].run, cases[c].live, cases[c].nLive, stored, 3);
+            const CColor* want = cases[c].wantRun ? live : stored;
+            const int wantN = cases[c].wantRun ? 2 : 3;
+            if (r.run != cases[c].wantRun || r.readings != want || r.count != wantN)
+                Fail("T62 list readings: %s gives run %d count %d (%s), expected run %d count %d (%s)", cases[c].what,
+                     (int)r.run, r.count, r.readings == live ? "live" : r.readings == stored ? "stored" : "other",
+                     (int)cases[c].wantRun, wantN, cases[c].wantRun ? "live" : "stored");
+        }
+        {
+            const ListReadings r = ChooseListReadings(false, NULL, 0, NULL, 0);
+            if (r.run || r.readings != NULL || r.count != 0)
+                Fail("T62 list readings: nothing stored outside a run gives readings");
+        }
+
+        // A 10-bit legal list: black, 50% gray, white, red, green.
+        std::vector<CsvPatchRow> rows;
+        rows.push_back(Row(64, 64, 64, 10, CSV_RANGE_LEGAL));
+        rows.push_back(Row(502, 502, 502, 10, CSV_RANGE_LEGAL));
+        rows.push_back(Row(940, 940, 940, 10, CSV_RANGE_LEGAL));
+        rows.push_back(ColorRow(PATCH_COLOR_RED, 940, 64, 10, CSV_RANGE_LEGAL));
+        rows.push_back(ColorRow(PATCH_COLOR_GREEN, 940, 64, 10, CSV_RANGE_LEGAL));
+        const int n = (int)rows.size();
+        const CColor oldRow[5] = { CColor(0.05, 0.06, 0.07), CColor(20.0, 21.0, 22.0), CColor(80.0, 84.0, 90.0), CColor(35.0, 18.0, 1.5), CColor(30.0, 60.0, 9.0) };
+        const CColor newRow[5] = { CColor(0.08, 0.09, 0.1), CColor(22.0, 23.0, 24.0), CColor(95.0, 100.0, 108.0), CColor(41.0, 21.0, 2.0), CColor(36.0, 72.0, 12.0) };
+        const CColor kSentinel(7.0, 8.0, 9.0);
+        for (int prior = 0; prior <= 1; prior++)
+        {
+            std::vector<CColor> st(n, noDataColor), lv(n, noDataColor);
+            if (prior)
+                for (int i = 0; i < n; i++)
+                    st[i] = oldRow[i];
+            for (int filled = 0; filled <= n + 1; filled++)
+            {
+                const bool run = filled <= n;	// filled n + 1: the same readings outside a run
+                for (int i = 0; i < n; i++)
+                    lv[i] = (i < filled) ? newRow[i] : noDataColor;
+                const ListReadings shown = ChooseListReadings(run, &lv[0], n, &st[0], n);
+                // What the views read, row by row.
+                for (int i = 0; i < n; i++)
+                {
+                    const CColor& want = run ? ((i < filled) ? newRow[i] : noDataColor) : st[i];
+                    if (shown.readings[i].isValid() != want.isValid() || (want.isValid() && !SameXYZ(shown.readings[i], want)))
+                        Fail("T62 list readings: prior %d, %d read (run %d), row %d is Y %.17g (valid %d), expected Y %.17g (valid %d)",
+                             prior, filled, (int)run, i, shown.readings[i].GetY(), (int)shown.readings[i].isValid(), want.GetY(), (int)want.isValid());
+                }
+                // The gray ramp: this run's grays only; the white this run's once
+                // read, else the stored one carried (re-run), else none.
+                GrayRamp ramp;
+                BuildShownListGrayRamp(&rows[0], n, shown, &st[0], n, &ramp);
+                const int readGrays = run ? (filled < 3 ? filled : 3) : (prior ? 3 : 0);
+                if ((int)ramp.points.size() != readGrays)
+                    Fail("T62 list readings: prior %d, %d read (run %d), %d gray points, expected %d", prior, filled, (int)run, (int)ramp.points.size(), readGrays);
+                for (int p = 0; p < (int)ramp.points.size(); p++)
+                {
+                    const CColor& want = run ? newRow[ramp.points[p].firstRow] : st[ramp.points[p].firstRow];
+                    if (!SameXYZ(ramp.points[p].reading, want))
+                        Fail("T62 list readings: prior %d, %d read (run %d), gray point %d is Y %.17g, expected Y %.17g",
+                             prior, filled, (int)run, p, ramp.points[p].reading.GetY(), want.GetY());
+                }
+                const bool runWhite = run && filled >= 3;
+                const CColor* wantWhite = runWhite ? &newRow[2] : (prior ? &oldRow[2] : NULL);
+                const CColor white = GrayRampWhite(ramp, kSentinel);
+                if (!SameXYZ(white, wantWhite ? *wantWhite : kSentinel))
+                    Fail("T62 list readings: prior %d, %d read (run %d), gray white Y %.17g, expected %.17g",
+                         prior, filled, (int)run, white.GetY(), wantWhite ? wantWhite->GetY() : kSentinel.GetY());
+                const bool wantCarried = run && !runWhite && prior;
+                if (ramp.carriedWhite.isValid() != wantCarried || (wantCarried && !SameXYZ(ramp.carriedWhite, oldRow[2])))
+                    Fail("T62 list readings: prior %d, %d read (run %d), carried white valid %d, expected %d",
+                         prior, filled, (int)run, (int)ramp.carriedWhite.isValid(), (int)wantCarried);
+                // The primary set: this run's red and green once read, never the
+                // previous run's while the run is in progress.
+                ListPrimarySet set;
+                BuildListPrimarySet(&rows[0], n, shown.readings, shown.count, &set);
+                for (int c = 0; c < 2; c++)
+                {
+                    const int row = 3 + c;
+                    const bool has = run ? (filled > row) : (prior != 0);
+                    const CColor& want = run ? newRow[row] : oldRow[row];
+                    if (set.entries[c].present != has || (has && !SameXYZ(set.entries[c].reading, want)))
+                        Fail("T62 list readings: prior %d, %d read (run %d), %s present %d Y %.17g, expected present %d Y %.17g",
+                             prior, filled, (int)run, kColor[c], (int)set.entries[c].present, set.entries[c].reading.GetY(), (int)has, has ? want.GetY() : 0.0);
+                }
+            }
+        }
+        // A stored white without light is never carried.
+        {
+            std::vector<CColor> st(n, noDataColor), lv(n, noDataColor);
+            st[2] = CColor(80.0, 0.0, 90.0);
+            lv[1] = newRow[1];
+            GrayRamp ramp;
+            BuildShownListGrayRamp(&rows[0], n, ChooseListReadings(true, &lv[0], n, &st[0], n), &st[0], n, &ramp);
+            if (ramp.carriedWhite.isValid() || !SameXYZ(GrayRampWhite(ramp, kSentinel), kSentinel))
+                Fail("T62 list readings: a stored white with Y 0 was carried");
+        }
+    }
+
+    // 27. When the CIE chart's realtime pass during a run must be a full render
+    // (ShownPrimaryStateChanged): a group's source key, a color's validity or
+    // (both valid) any of its X, Y, Z bit for bit, or the white as
+    // ListPointWhiteChanged judges it; two invalid colors are the same.
+    static void CheckShownPrimaryState()
+    {
+        ShownPrimaryState base;
+        base.primKey = 1; base.secKey = 2;
+        for (int i = 0; i < 3; i++)
+        {
+            base.primaries[i] = CColor(40.0 + i, 20.0 + i, 2.0 + i);
+            base.secondaries[i] = CColor(70.0 + i, 80.0 + i, 10.0 + i);
+        }
+        base.whiteSource = SHOWN_WHITE_LIST;
+        base.white = CColor(95.0, 100.0, 108.0);
+        if (ShownPrimaryStateChanged(base, base))
+            Fail("T62 shown state: an identical state changed");
+        {
+            ShownPrimaryState s = base; s.primKey = 3;
+            if (!ShownPrimaryStateChanged(base, s)) Fail("T62 shown state: a primaries key change not seen");
+            s = base; s.secKey = 0;
+            if (!ShownPrimaryStateChanged(base, s)) Fail("T62 shown state: a secondaries key change not seen");
+        }
+        for (int g = 0; g < 2; g++)
+            for (int i = 0; i < 3; i++)
+                for (int k = 0; k < 4; k++)
+                {
+                    ShownPrimaryState s = base;
+                    CColor& c = g ? s.secondaries[i] : s.primaries[i];
+                    if (k == 0) c.SetX(c.GetX() * (1.0 + 1e-15));
+                    else if (k == 1) c.SetY(c.GetY() * (1.0 + 1e-15));
+                    else if (k == 2) c.SetZ(c.GetZ() * (1.0 + 1e-15));
+                    else c = noDataColor;
+                    if (!ShownPrimaryStateChanged(base, s))
+                        Fail("T62 shown state: %s %d change %d not seen", g ? "secondary" : "primary", i, k);
+                    if (!ShownPrimaryStateChanged(s, base))
+                        Fail("T62 shown state: %s %d change %d not seen backward", g ? "secondary" : "primary", i, k);
+                }
+        {
+            ShownPrimaryState a = base, b = base;
+            a.primaries[1] = noDataColor; b.primaries[1] = noDataColor;
+            if (ShownPrimaryStateChanged(a, b)) Fail("T62 shown state: two missing colors compared as different");
+        }
+        // The white: as ListPointWhiteChanged, for every pair of sources.
+        const ShownWhiteSource all[5] = { SHOWN_WHITE_CALLER, SHOWN_WHITE_LIST, SHOWN_WHITE_NONE, SHOWN_WHITE_GRAY_SCALE, SHOWN_WHITE_ON_OFF };
+        const CColor w2(95.0, 100.5, 108.0);
+        for (int p = 0; p < 5; p++)
+            for (int q = 0; q < 5; q++)
+                for (int o = 0; o < 2; o++)
+                {
+                    ShownPrimaryState a = base, b = base;
+                    a.whiteSource = all[p]; b.whiteSource = all[q];
+                    if (o) b.white = w2;
+                    const bool want = ListPointWhiteChanged(all[p], a.white, all[q], b.white);
+                    if (ShownPrimaryStateChanged(a, b) != want)
+                        Fail("T62 shown state: white %d -> %d (white moved %d) gives %d, expected %d", (int)all[p], (int)all[q], o, (int)!want, (int)want);
+                }
+        // The same pairs against expectations written out, not derived:
+        // [before][after] for an unmoved white, then for a moved one.
+        // Order: CALLER, LIST, NONE, GRAY_SCALE, ON_OFF.
+        const int sameWhite[5][5] = {
+            { 0, 1, 1, 1, 1 },
+            { 1, 0, 1, 1, 1 },
+            { 1, 1, 0, 1, 1 },
+            { 1, 1, 1, 0, 1 },
+            { 1, 1, 1, 1, 0 },
+        };
+        const int movedWhite[5][5] = {
+            { 0, 1, 1, 1, 1 },
+            { 1, 1, 1, 1, 1 },
+            { 1, 1, 0, 1, 1 },
+            { 1, 1, 1, 1, 1 },
+            { 1, 1, 1, 1, 1 },
+        };
+        for (int p = 0; p < 5; p++)
+            for (int q = 0; q < 5; q++)
+                for (int o = 0; o < 2; o++)
+                {
+                    ShownPrimaryState a = base, b = base;
+                    a.whiteSource = all[p]; b.whiteSource = all[q];
+                    if (o) b.white = w2;
+                    const bool want = (o ? movedWhite[p][q] : sameWhite[p][q]) != 0;
+                    if (ShownPrimaryStateChanged(a, b) != want)
+                        Fail("T62 shown state (table): white %d -> %d (white moved %d) gives %d, expected %d", (int)all[p], (int)all[q], o, (int)!want, (int)want);
+                }
+        // A default state differs from one with a key, so a run's first pass is full.
+        ShownPrimaryState fresh;
+        if (!ShownPrimaryStateChanged(fresh, base))
+            Fail("T62 shown state: a default state equals a shown one");
+    }
+
+    // 28. When a view that followed a run of the list redraws on an update it
+    // would skip (ListRunViewStale): it drew during a run and none is in
+    // progress now; never during a run, never for a view that did not draw one.
+    static void CheckListRunViewStale()
+    {
+        for (int k = 0; k < 4; k++)
+        {
+            const bool drew = (k & 1) != 0, run = (k & 2) != 0;
+            if (ListRunViewStale(drew, run) != (drew && !run))
+                Fail("T62 list run stale: drew %d, run %d gives %d", (int)drew, (int)run, (int)ListRunViewStale(drew, run));
+        }
+        // Written out: { drewDuringRun, runInProgress, stale }.
+        const int table[4][3] = {
+            { 0, 0, 0 },
+            { 0, 1, 0 },
+            { 1, 0, 1 },
+            { 1, 1, 0 },
+        };
+        for (int k = 0; k < 4; k++)
+            if ((int)ListRunViewStale(table[k][0] != 0, table[k][1] != 0) != table[k][2])
+                Fail("T62 list run stale (table): drew %d, run %d gives %d, expected %d",
+                     table[k][0], table[k][1], (int)ListRunViewStale(table[k][0] != 0, table[k][1] != 0), table[k][2]);
+    }
+
+    // 29. Which ramp the gray graphs draw (ChooseShownGrayRampSource, and the
+    // whole choice of CMeasure::GetGrayGraphRamp, BuildGrayGraphRamp). The
+    // chooser over all 16 facts, written out; then a re-run of a list whose
+    // grays come last, patch by patch: before any gray is read the ramp is
+    // still the list's, with no point and the previous run's white, so the
+    // gray graphs and the Summary keep that white as the list's points and the
+    // shown primaries do; a first run with nothing read gives the sweep.
+    static void CheckGrayGraphSource()
+    {
+        // [sweepHolds][listHasPoint][carriedUsable][run]: 1 = the list
+        const int want[2][2][2][2] = {
+            { { { 0, 0 }, { 0, 1 } }, { { 1, 1 }, { 1, 1 } } },
+            { { { 0, 0 }, { 0, 0 } }, { { 0, 0 }, { 0, 0 } } },
+        };
+        std::vector<CsvPatchRow> one;
+        one.push_back(Row(502, 502, 502, 10, CSV_RANGE_LEGAL));
+        std::vector<CColor> oneReading(1, CColor(20.0, 21.0, 22.0));
+        for (int k = 0; k < 16; k++)
+        {
+            const int sw = (k >> 3) & 1, pt = (k >> 2) & 1, ca = (k >> 1) & 1, run = k & 1;
+            GrayRamp list;
+            if (pt)
+                BuildListGrayRamp(&one[0], 1, &oneReading[0], 1, &list);
+            else
+                list.source = GRAY_RAMP_LIST;
+            list.carriedWhite = ca ? CColor(80.0, 84.0, 90.0) : noDataColor;
+            const GrayRampSource got = ChooseShownGrayRampSource(sw != 0, list, run != 0);
+            const GrayRampSource expect = want[sw][pt][ca][run] ? GRAY_RAMP_LIST : GRAY_RAMP_SWEEP;
+            if (got != expect)
+                Fail("T62 gray graph source: sweep %d, point %d, carried %d, run %d gives %d, expected %d", sw, pt, ca, run, (int)got, (int)expect);
+            // Outside a run, exactly ChooseGrayRampSource.
+            if (!run && got != ChooseGrayRampSource(sw != 0, pt != 0))
+                Fail("T62 gray graph source: outside a run, facts %d differ from ChooseGrayRampSource", k);
+        }
+        {
+            // A carried white with no light is not a white to keep.
+            GrayRamp list;
+            list.source = GRAY_RAMP_LIST;
+            list.carriedWhite = CColor(80.0, 0.0, 90.0);
+            if (ChooseShownGrayRampSource(false, list, true) != GRAY_RAMP_SWEEP)
+                Fail("T62 gray graph source: a dark carried white kept the empty list ramp");
+        }
+
+        // The list: red, green, then black, 50% gray, white (grays last).
+        std::vector<CsvPatchRow> rows;
+        rows.push_back(ColorRow(PATCH_COLOR_RED, 940, 64, 10, CSV_RANGE_LEGAL));
+        rows.push_back(ColorRow(PATCH_COLOR_GREEN, 940, 64, 10, CSV_RANGE_LEGAL));
+        rows.push_back(Row(64, 64, 64, 10, CSV_RANGE_LEGAL));
+        rows.push_back(Row(502, 502, 502, 10, CSV_RANGE_LEGAL));
+        rows.push_back(Row(940, 940, 940, 10, CSV_RANGE_LEGAL));
+        const int n = (int)rows.size();
+        const CColor oldRow[5] = { CColor(35.0, 18.0, 1.5), CColor(30.0, 60.0, 9.0), CColor(0.05, 0.06, 0.07), CColor(20.0, 21.0, 22.0), CColor(80.0, 84.0, 90.0) };
+        const CColor newRow[5] = { CColor(41.0, 21.0, 2.0), CColor(36.0, 72.0, 12.0), CColor(0.08, 0.09, 0.1), CColor(22.0, 23.0, 24.0), CColor(95.0, 100.0, 108.0) };
+        // A sweep ramp that holds nothing (a document without a gray scale):
+        // three placeholder slots, as a new document's.
+        GrayRamp sweep;
+        sweep.source = GRAY_RAMP_SWEEP;
+        sweep.points.resize(3);
+        struct Step { int prior; int filled; int run; int listSource; int points; double whiteY; int carried; const char* what; };
+        const Step steps[] = {
+            { 1, 0, 1, 1, 0, 84.0,  1, "re-run, nothing read" },
+            { 1, 2, 1, 1, 0, 84.0,  1, "re-run, red and green read" },
+            { 1, 3, 1, 1, 1, 84.0,  1, "re-run, the black read" },
+            { 1, 5, 1, 1, 3, 100.0, 0, "re-run, all read" },
+            { 1, 2, 0, 1, 3, 84.0,  0, "re-run's readings outside a run" },
+            { 0, 0, 1, 0, 3, -1.0,  0, "first run, nothing read" },
+            { 0, 2, 1, 0, 3, -1.0,  0, "first run, red and green read" },
+            { 0, 3, 1, 1, 1, -1.0,  0, "first run, the black read" },
+            { 0, 2, 0, 0, 3, -1.0,  0, "first run's readings outside a run" },
+        };
+        for (int s = 0; s < (int)(sizeof(steps) / sizeof(steps[0])); s++)
+        {
+            std::vector<CColor> st(n, noDataColor), lv(n, noDataColor);
+            if (steps[s].prior)
+                for (int i = 0; i < n; i++)
+                    st[i] = oldRow[i];
+            for (int i = 0; i < steps[s].filled; i++)
+                lv[i] = newRow[i];
+            const ListReadings shown = ChooseListReadings(steps[s].run != 0, &lv[0], n, &st[0], n);
+            GrayRamp ramp;
+            BuildGrayGraphRamp(sweep, false, true, &rows[0], n, shown, &st[0], n, &ramp);
+            const GrayRampSource expect = steps[s].listSource ? GRAY_RAMP_LIST : GRAY_RAMP_SWEEP;
+            if (ramp.source != expect)
+                Fail("T62 gray graph ramp: %s gives source %d, expected %d", steps[s].what, (int)ramp.source, (int)expect);
+            if ((int)ramp.points.size() != steps[s].points)
+                Fail("T62 gray graph ramp: %s gives %d points, expected %d", steps[s].what, (int)ramp.points.size(), steps[s].points);
+            if (steps[s].whiteY >= 0.0 && GrayRampWhite(ramp, noDataColor).GetY() != steps[s].whiteY)
+                Fail("T62 gray graph ramp: %s gives white Y %.17g, expected %.17g", steps[s].what, GrayRampWhite(ramp, noDataColor).GetY(), steps[s].whiteY);
+            if ((int)GrayRampWhiteIsCarried(ramp) != steps[s].carried)
+                Fail("T62 gray graph ramp: %s gives carried %d, expected %d", steps[s].what, (int)GrayRampWhiteIsCarried(ramp), steps[s].carried);
+        }
+        // The sweep when it holds a reading, or without an active band, whatever the list holds.
+        {
+            std::vector<CColor> st(oldRow, oldRow + n), lv(n, noDataColor);
+            const ListReadings shown = ChooseListReadings(true, &lv[0], n, &st[0], n);
+            for (int c = 0; c < 2; c++)
+            {
+                GrayRamp ramp;
+                BuildGrayGraphRamp(sweep, c == 0, c == 1 ? false : true, &rows[0], n, shown, &st[0], n, &ramp);
+                if (ramp.source != GRAY_RAMP_SWEEP || ramp.points.size() != 3 || ramp.carriedWhite.isValid())
+                    Fail("T62 gray graph ramp: %s does not give the sweep", c == 0 ? "a sweep holding a reading" : "no active band");
+            }
+        }
+    }
 }
 
 static void RunT62()
@@ -10498,6 +11070,10 @@ static void RunT62()
     T62Prim::CheckListPointLevelsDE();
     T62Prim::CheckDrivenCodes();
     T62Prim::CheckListPointDEWhite();
+    T62Prim::CheckListReadings();
+    T62Prim::CheckShownPrimaryState();
+    T62Prim::CheckListRunViewStale();
+    T62Prim::CheckGrayGraphSource();
 }
 
 //////////////////////////////////////////////////////////////////////////

@@ -603,7 +603,9 @@ void CRGBHistoView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 {
 	// Update this view only when we are concerned
 	// UPD_CC24SAT: a patch-list run, whose grays this chart draws without a sweep
-	if ( lHint == UPD_EVERYTHING || lHint == UPD_GRAYSCALEANDCOLORS || lHint == UPD_GRAYSCALE || lHint == UPD_DATAREFDOC || lHint == UPD_REFERENCEDATA || lHint == UPD_ARRAYSIZES || lHint == UPD_GENERALREFERENCES || lHint == UPD_SENSORCONFIG || lHint == UPD_FREEMEASUREAPPENDED || lHint == UPD_CC24SAT || (lHint >= UPD_REALTIME && lHint != UPD_DISPLAYPROFILE && lHint != UPD_REALTIME + 13))
+	// ListRunRedrawDue: also once after a run of the user list this view
+	// followed, so it never keeps live readings the document did not store.
+	if ( ListRunRedrawDue ( lHint == UPD_EVERYTHING || lHint == UPD_GRAYSCALEANDCOLORS || lHint == UPD_GRAYSCALE || lHint == UPD_DATAREFDOC || lHint == UPD_REFERENCEDATA || lHint == UPD_ARRAYSIZES || lHint == UPD_GENERALREFERENCES || lHint == UPD_SENSORCONFIG || lHint == UPD_FREEMEASUREAPPENDED || lHint == UPD_CC24SAT || (lHint >= UPD_REALTIME && lHint != UPD_DISPLAYPROFILE && lHint != UPD_REALTIME + 13) ) )
 	{
 		m_Grapher.UpdateGraph ( GetDocument () );
 		// Keep the two stacked charts' x-axes aligned so their vertical gridlines line up:

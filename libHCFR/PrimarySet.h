@@ -44,6 +44,8 @@
 
 #include "Color.h"
 
+#include "GrayRamp.h"	// GrayRamp, GrayRampSource
+
 enum PrimarySetSource
 {
 	PRIMARY_SET_DEDICATED = 0,	// the primaries / secondaries measurement
@@ -350,6 +352,88 @@ ListPointWhiteBand BuildListPointWhite ( const CsvPatchRow * rows, int nRows, co
 // The page's incremental pass during a run keeps earlier columns computed
 // against the white of their own pass, so a change forces a full pass.
 bool ListPointWhiteChanged ( ShownWhiteSource before, const CColor & whiteBefore, ShownWhiteSource now, const CColor & whiteNow );
+
+// Which readings of the active user list the views built from its measured
+// rows read (CMeasure::GetShownUserBand): the gray graphs and the Summary's
+// white and black lines (CMeasure::GetGrayGraphRamp), and the primaries and
+// secondaries shown from the list - the CIE chart, its coverage figures and
+// the primaries page (CMeasure::GetListPrimarySet). During a run of the list
+// (runInProgress, with live the run's live readings: the ones the patch-list
+// page shows, wiped at the run's start and filled patch by patch): those
+// readings, so the views follow the run. A row the run has not read yet has
+// no reading there even when a previous run of the list stored one: the two
+// runs' readings are never shown together, so no gray, primary or secondary
+// of the previous run is drawn beside this run's or judged against this
+// run's white. The white alone keeps the previous run's until the run reads
+// its own (ChooseListPointWhiteBand, the rule of the list's own points; see
+// BuildShownListGrayRamp and CMeasure::ResolveShownWhite). Outside a run, or
+// with no live readings (live NULL or nLive below 1): the stored readings,
+// exactly as before.
+struct ListReadings
+{
+	const CColor * readings;	// row i of the list is readings[i], i below count
+	int            count;
+	bool           run;			// readings are the run's live readings
+	ListReadings() : readings(NULL), count(0), run(false) {}
+};
+ListReadings ChooseListReadings ( bool runInProgress, const CColor * live, int nLive, const CColor * stored, int nStored );
+
+// The gray ramp the gray graphs draw for the list, read as shown says:
+// BuildListGrayRamp on shown's readings. During a run (shown.run) whose
+// readings hold no usable 100% gray yet, the ramp carries the stored
+// readings' 100% gray (stored: the list's stored readings, the previous run)
+// as its carriedWhite when that one is usable - a white the graphs divide by,
+// never a point they draw (ChooseListPointWhiteBand: this run's white once it
+// has one, else the previous run's). Outside a run no white is carried.
+void BuildShownListGrayRamp ( const CsvPatchRow * rows, int nRows, const ListReadings & shown, const CColor * stored, int nStored, GrayRamp * out );
+
+// Which ramp the gray graphs draw, given the list ramp BuildShownListGrayRamp
+// built: the sweep when it holds a reading; else the list when it has a
+// point; else, during a run of the list (runInProgress), the list when it
+// carries a usable white (a re-run that has read no gray yet: the graphs and
+// the Summary keep the previous run's white, as the list's points and the
+// shown primaries do, instead of falling to the sweep); else the sweep.
+// Outside a run exactly ChooseGrayRampSource.
+GrayRampSource ChooseShownGrayRampSource ( bool sweepHoldsReading, const GrayRamp & listRamp, bool runInProgress );
+
+// The whole choice CMeasure::GetGrayGraphRamp makes: *out is sweep when
+// sweepHoldsReading or without an active band (haveBand false); else the
+// list ramp (BuildShownListGrayRamp on rows, shown and stored) when
+// ChooseShownGrayRampSource takes it, else sweep.
+void BuildGrayGraphRamp ( const GrayRamp & sweep, bool sweepHoldsReading, bool haveBand, const CsvPatchRow * rows, int nRows, const ListReadings & shown, const CColor * stored, int nStored, GrayRamp * out );
+
+// What the CIE chart draws of the shown primaries and secondaries
+// (CMeasure::GetShownPrimaryState): each group's source (PrimarySetShownKey),
+// the six colors (CMeasure::GetShownPrimary / GetShownSecondary) and the white
+// they are judged against (CMeasure::GetShownPrimaryWhiteSource).
+struct ShownPrimaryState
+{
+	int              primKey;
+	int              secKey;
+	CColor           primaries[3];
+	CColor           secondaries[3];
+	ShownWhiteSource whiteSource;
+	CColor           white;			// the chosen white, noDataColor when none is chosen
+	ShownPrimaryState() : primKey(-1), secKey(-1), whiteSource(SHOWN_WHITE_CALLER), white(noDataColor)
+	{
+		for ( int i = 0; i < 3; i++ )
+			primaries[i] = secondaries[i] = noDataColor;
+	}
+};
+
+// Whether that state changed between two passes of the chart during a run: a
+// group's source, a color's validity or (both valid) its X, Y or Z, bit for
+// bit, or the white as ListPointWhiteChanged judges it. The chart paints a run
+// patch by patch on top of its last full render, so a change makes the pass a
+// full render (the triangles, their markers and dE).
+bool ShownPrimaryStateChanged ( const ShownPrimaryState & before, const ShownPrimaryState & now );
+
+// Whether a view that draws the list's readings while it is measured must
+// redraw on an update it would otherwise skip: it last drew during a run of
+// the list (drewDuringRun) and no run is in progress now - the run ended,
+// completed or aborted, and what the view shows may be live readings the
+// document did not store.
+bool ListRunViewStale ( bool drewDuringRun, bool runInProgress );
 
 // Whether the RGB levels widget shows nothing for a list point with the white
 // choice ws: with no white (SHOWN_WHITE_NONE), except under absoluteLuminance

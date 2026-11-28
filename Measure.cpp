@@ -1901,13 +1901,16 @@ GrayRamp CMeasure::GetGrayGraphRamp() const
 	BuildSweepGrayRamp ( GetGraySeriesView ( GRAY_SERIES_GRAYSCALE ), & sweep );
 	const bool sweepHolds = GraySweepHoldsReading ();
 	const CsvPatchRow * rows = NULL;
-	const CColor * readings = NULL;
-	int nRows = 0, nReadings = 0;
-	if ( sweepHolds || ! GetActiveUserBand ( & rows, & nRows, & readings, & nReadings ) )
-		return sweep;
-	GrayRamp list;
-	BuildListGrayRamp ( rows, nRows, readings, nReadings, & list );
-	return ( ChooseGrayRampSource ( sweepHolds, ! list.points.empty () ) == GRAY_RAMP_LIST ) ? list : sweep;
+	const CColor * stored = NULL;
+	int nRows = 0, nStored = 0;
+	ListReadings shown;
+	const bool haveBand = ! sweepHolds && GetShownUserBand ( & rows, & nRows, & shown, & stored, & nStored );
+	// The choice is libHCFR's (BuildGrayGraphRamp / ChooseShownGrayRampSource):
+	// during a run of the list a ramp with no gray read yet but the previous
+	// run's white carried stays the list's.
+	GrayRamp ramp;
+	BuildGrayGraphRamp ( sweep, sweepHolds, haveBand, rows, nRows, shown, stored, nStored, & ramp );
+	return ramp;
 }
 
 bool CMeasure::GetActiveUserBand(const CsvPatchRow ** pRows, int * pRowCount, const CColor ** pReadings, int * pReadingCount) const
@@ -1948,6 +1951,24 @@ bool CMeasure::UserListRunReadings(const CColor ** pReadings, int * pReadingCoun
 	*pReadings = m_cc24SatMeasureArray.GetData ();
 	*pReadingCount = n;
 	return true;
+}
+
+bool CMeasure::GetShownUserBand(const CsvPatchRow ** pRows, int * pRowCount, ListReadings * pShown, const CColor ** pStored, int * pStoredCount) const
+{
+	if ( ! GetActiveUserBand ( pRows, pRowCount, pStored, pStoredCount ) )
+		return false;
+	const CColor * live = NULL;
+	int nLive = 0;
+	const bool run = UserListRunReadings ( & live, & nLive );
+	*pShown = ChooseListReadings ( run, live, nLive, *pStored, *pStoredCount );
+	return true;
+}
+
+bool CMeasure::UserListRunInProgress() const
+{
+	const CColor * live = NULL;
+	int nLive = 0;
+	return UserListRunReadings ( & live, & nLive );
 }
 
 CColor CMeasure::GetGrayGraphWhite(const GrayRamp & ramp) const
@@ -2002,10 +2023,11 @@ ListPrimarySet CMeasure::GetListPrimarySet() const
 {
 	ListPrimarySet s;
 	const CsvPatchRow * rows = NULL;
-	const CColor * readings = NULL;
-	int nRows = 0, nReadings = 0;
-	if ( GetActiveUserBand ( & rows, & nRows, & readings, & nReadings ) )
-		BuildListPrimarySet ( rows, nRows, readings, nReadings, & s );
+	const CColor * stored = NULL;
+	int nRows = 0, nStored = 0;
+	ListReadings shown;
+	if ( GetShownUserBand ( & rows, & nRows, & shown, & stored, & nStored ) )
+		BuildListPrimarySet ( rows, nRows, shown.readings, shown.count, & s );
 	return s;
 }
 
@@ -2013,10 +2035,11 @@ ListPrimarySet CMeasure::GetListPrimarySetAtLevel(double level) const
 {
 	ListPrimarySet s;
 	const CsvPatchRow * rows = NULL;
-	const CColor * readings = NULL;
-	int nRows = 0, nReadings = 0;
-	if ( GetActiveUserBand ( & rows, & nRows, & readings, & nReadings ) )
-		BuildListPrimarySetAtLevel ( rows, nRows, readings, nReadings, level, & s );
+	const CColor * stored = NULL;
+	int nRows = 0, nStored = 0;
+	ListReadings shown;
+	if ( GetShownUserBand ( & rows, & nRows, & shown, & stored, & nStored ) )
+		BuildListPrimarySetAtLevel ( rows, nRows, shown.readings, shown.count, level, & s );
 	return s;
 }
 
@@ -2072,6 +2095,20 @@ CColor CMeasure::GetShownSecondary(int i) const
 	return GetSecondary ( i );
 }
 
+ShownPrimaryState CMeasure::GetShownPrimaryState() const
+{
+	ShownPrimaryState s;
+	s.primKey = PrimarySetShownKey ( GetShownPrimaryChoice ( false, NULL ) );
+	s.secKey = PrimarySetShownKey ( GetShownPrimaryChoice ( true, NULL ) );
+	for ( int i = 0; i < 3; i++ )
+	{
+		s.primaries[i] = GetShownPrimary ( i );
+		s.secondaries[i] = GetShownSecondary ( i );
+	}
+	s.whiteSource = GetShownPrimaryWhiteSource ( & s.white );
+	return s;
+}
+
 bool CMeasure::GetShownPrimaryChosenWhite(CColor * pWhite) const
 {
 	return ShownWhiteIsChosen ( GetShownPrimaryWhiteSource ( pWhite ) );
@@ -2121,18 +2158,19 @@ ShownWhiteSource CMeasure::ResolveShownWhite(bool bListPoints, bool anyGroupFrom
 	if ( bListPoints ? ( GetConfig()->m_CCMode == USER ) : anyList )
 		haveBand = GetActiveUserBand ( & rows, & nRows, & readings, & nReadings );
 	const bool userList = bListPoints && haveBand;
-	if ( haveBand && bListPoints )
+	if ( haveBand )
 	{
-		// The list's points while a run of the list is in progress: the white of
-		// the live readings the page shows, once they hold one, else the stored
-		// (previous run's) white; outside a run the stored one only.
+		// The list's white while a run of the list is in progress: the white of
+		// the live readings - the ones the page, the gray graphs and the shown
+		// groups read (GetShownUserBand) - once they hold one, else the stored
+		// (previous run's) white; outside a run the stored one only. The same
+		// for the list's points and the shown groups, so a reading judged as a
+		// list point and as a primary marker gets the same white.
 		const CColor * live = NULL;
 		int nLive = 0;
 		const bool runLive = UserListRunReadings ( & live, & nLive );
 		listHasWhite = BuildListPointWhite ( rows, nRows, live, nLive, readings, nReadings, runLive, PrimeWhiteIRELevel ( NULL ), & w ) != LIST_WHITE_BAND_NONE;
 	}
-	else if ( haveBand )
-		listHasWhite = BuildListWhiteAtLevel ( rows, nRows, readings, nReadings, PrimeWhiteIRELevel ( NULL ), & w );
 	// A white the document measured, for a run whose white is its 100% white:
 	// the gray scale's top slot unless it is the constructor's placeholder, and
 	// the on/off white only when flagged measured and holding a reading.
@@ -2195,6 +2233,7 @@ CString CMeasure::GetGrayGraphAnchorStr() const
 	wf.contrastValid = m_OnOffWhite.isValid ();
 	wf.contrastMeasured = m_bOnOffWhiteMeasured && HoldsReading ( m_OnOffWhite );
 	wf.contrastUsable = GrayRampWhiteUsable ( m_OnOffWhite );
+	wf.listWhiteCarried = listRamp && GrayRampWhiteIsCarried ( ramp );
 	const GrayGraphWhiteSource ws = ChooseGrayGraphWhiteSource ( wf );
 
 	// The override's synthetic black: the document's m_userBlack, or the live
@@ -2224,6 +2263,7 @@ CString CMeasure::GetGrayGraphAnchorStr() const
 	{
 		src.LoadString ( ws == GRAY_WHITE_SWEEP_TOP ? IDS_GRAYGRAPH_SRC_SWEEP_WHITE
 		               : ws == GRAY_WHITE_LIST ? IDS_GRAYGRAPH_SRC_LIST_WHITE
+		               : ws == GRAY_WHITE_LIST_PREVIOUS ? IDS_GRAYGRAPH_SRC_LIST_WHITE_PREV
 		               : ws == GRAY_WHITE_CONTRAST ? IDS_GRAYGRAPH_SRC_CONTRAST
 		               : IDS_GRAYGRAPH_SRC_NOMINAL );
 		fmt.LoadString ( IDS_GRAYGRAPH_WHITE_LINE );
@@ -5835,9 +5875,12 @@ BOOL CMeasure::MeasureAllSaturationScales(CSensor *pSensor, CGenerator *pGenerat
 	m_cc24SatMeasureArray[i] = noDataColor;
 
 	m_binMeasure = TRUE;
-	m_bCCSweepLive = TRUE;	// the live array is this run's (Measure.h)
 	for ( j = 0 ; j < ( bPrimaryOnly ? 3 : 7 ) ; j ++ )
 	{
+		// The color checker's leg: from here the live array is this run's
+		// (Measure.h). The saturation legs before it leave it as wiped above.
+		if ( j == 6 )
+			m_bCCSweepLive = TRUE;
 		m_currentIndex = 0;
 		if (j>0)
 			GetConfig()->m_isSettling=FALSE;

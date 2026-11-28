@@ -3274,6 +3274,7 @@ BEGIN
     IDS_GRAYGRAPH_SRC_OVERRIDE "el ajuste ""Forzar el negro"""
     IDS_GRAYGRAPH_SRC_SWEEP_BLACK "medición de escala de grises, 0%"
     IDS_GRAYGRAPH_SRC_LIST_BLACK "lista de parches, gris al 0%"
+    IDS_GRAYGRAPH_SRC_LIST_WHITE_PREV "lista de parches, gris al 100%, de la medición anterior"
     IDS_CCSTR_PATCHLIST        "Lista de parches: %s"
     IDS_CCSTR_PATCHLIST_UNNAMED "Lista de parches (sin nombre)"
     IDS_PRIMPAGE_LIST_PRIMARIES "primarios de la lista de parches"

@@ -3068,6 +3068,7 @@ CCIEChartView::CCIEChartView()
 {
 	m_bDelayedUpdate = FALSE;
 	m_bRealtimeIncrement = FALSE;
+	m_bRunShownSeen = FALSE;
 	m_bChartDirty = TRUE;
 	m_bResizeSettling = FALSE;
 	m_chartW = 0;
@@ -3175,6 +3176,11 @@ void CCIEChartView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 	// bitmap stale even for the hints below that skip the immediate repaint,
 	// so the next natural paint re-renders (the pre-retained behavior).
 	m_bChartDirty = TRUE;
+	// Outside a run of a user list nothing is remembered of the shown groups
+	// (m_runShownSeen), so a run's first realtime pass is a full render.
+	const BOOL bListRun = GetDocument()->GetMeasure()->UserListRunInProgress();
+	if ( ! bListRun )
+		m_bRunShownSeen = FALSE;
 
 	// Do nothing when not concerned
 	switch ( lHint )
@@ -3198,7 +3204,23 @@ void CCIEChartView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 		// incrementally. The sweep-end update comes as a non-realtime hint with
 		// m_binMeasure off, which repaints everything (targets, tooltips, dE).
 		if ( lHint >= UPD_REALTIME && lHint != UPD_DISPLAYPROFILE && lHint != UPD_REALTIME + 13 && GetDocument()->GetMeasure()->m_binMeasure )
+		{
 			m_bRealtimeIncrement = TRUE;
+			// A run of a user list: the shown primaries and secondaries can be
+			// the list's readings so far (CMeasure::GetShownUserBand). When what
+			// the chart shows of them changed since the run's last pass, or this
+			// is its first, the pass is a full render, so the triangles, their
+			// markers, their dE and the coverage figures follow the run; else the
+			// incremental dot as before. Every other sweep: unchanged.
+			if ( bListRun )
+			{
+				const ShownPrimaryState now = GetDocument()->GetMeasure()->GetShownPrimaryState();
+				if ( ! m_bRunShownSeen || ShownPrimaryStateChanged ( m_runShownSeen, now ) )
+					m_bRealtimeIncrement = FALSE;
+				m_runShownSeen = now;
+				m_bRunShownSeen = TRUE;
+			}
+		}
 		RedrawWindow( NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW );
 		// The flag must not outlive the synchronous repaint above: if the paint
 		// was skipped (window clipped to nothing), a later unrelated WM_PAINT

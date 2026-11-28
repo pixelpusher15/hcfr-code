@@ -3352,6 +3352,7 @@ BEGIN
     IDS_GRAYGRAPH_SRC_OVERRIDE "l'impostazione ""Sovrascrivi nero"""
     IDS_GRAYGRAPH_SRC_SWEEP_BLACK "misura della scala di grigi, 0%"
     IDS_GRAYGRAPH_SRC_LIST_BLACK "lista di patch, grigio allo 0%"
+    IDS_GRAYGRAPH_SRC_LIST_WHITE_PREV "lista di patch, grigio al 100%, dalla misura precedente"
     IDS_CCSTR_PATCHLIST        "Lista di patch: %s"
     IDS_CCSTR_PATCHLIST_UNNAMED "Lista di patch (senza nome)"
     IDS_PRIMPAGE_LIST_PRIMARIES "primari dalla lista di patch"
