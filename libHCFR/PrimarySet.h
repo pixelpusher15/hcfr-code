@@ -44,7 +44,7 @@
 
 #include "Color.h"
 
-struct GrayRamp;	// GrayRamp.h
+#include "GrayRamp.h"	// GrayRamp, GrayRampSource
 
 enum PrimarySetSource
 {
@@ -386,6 +386,21 @@ ListReadings ChooseListReadings ( bool runInProgress, const CColor * live, int n
 // never a point they draw (ChooseListPointWhiteBand: this run's white once it
 // has one, else the previous run's). Outside a run no white is carried.
 void BuildShownListGrayRamp ( const CsvPatchRow * rows, int nRows, const ListReadings & shown, const CColor * stored, int nStored, GrayRamp * out );
+
+// Which ramp the gray graphs draw, given the list ramp BuildShownListGrayRamp
+// built: the sweep when it holds a reading; else the list when it has a
+// point; else, during a run of the list (runInProgress), the list when it
+// carries a usable white (a re-run that has read no gray yet: the graphs and
+// the Summary keep the previous run's white, as the list's points and the
+// shown primaries do, instead of falling to the sweep); else the sweep.
+// Outside a run exactly ChooseGrayRampSource.
+GrayRampSource ChooseShownGrayRampSource ( bool sweepHoldsReading, const GrayRamp & listRamp, bool runInProgress );
+
+// The whole choice CMeasure::GetGrayGraphRamp makes: *out is sweep when
+// sweepHoldsReading or without an active band (haveBand false); else the
+// list ramp (BuildShownListGrayRamp on rows, shown and stored) when
+// ChooseShownGrayRampSource takes it, else sweep.
+void BuildGrayGraphRamp ( const GrayRamp & sweep, bool sweepHoldsReading, bool haveBand, const CsvPatchRow * rows, int nRows, const ListReadings & shown, const CColor * stored, int nStored, GrayRamp * out );
 
 // What the CIE chart draws of the shown primaries and secondaries
 // (CMeasure::GetShownPrimaryState): each group's source (PrimarySetShownKey),

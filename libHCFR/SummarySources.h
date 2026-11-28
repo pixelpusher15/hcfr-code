@@ -40,7 +40,9 @@ enum GrayGraphWhiteSource
 	GRAY_WHITE_SWEEP_TOP,	// the gray scale sweep's 100% slot
 	GRAY_WHITE_LIST,		// the patch list's 100% gray
 	GRAY_WHITE_CONTRAST,	// the on/off (contrast) white
-	GRAY_WHITE_NOMINAL		// the nominal white a new document starts with: not a reading
+	GRAY_WHITE_NOMINAL,		// the nominal white a new document starts with: not a reading
+	GRAY_WHITE_LIST_PREVIOUS	// the patch list's 100% gray from its previous run, during a run
+							// of the list that has not read its own (GrayRamp carriedWhite)
 };
 
 struct GrayGraphWhiteFacts
@@ -51,12 +53,16 @@ struct GrayGraphWhiteFacts
 	bool contrastValid;		// the on/off white is valid
 	bool contrastMeasured;	// the on/off white is flagged measured and holds a reading
 	bool contrastUsable;	// the on/off white passes GrayRampWhiteUsable
+	bool listWhiteCarried;	// that 100% gray is the one the ramp carries (GrayRampWhiteIsCarried)
 	GrayGraphWhiteFacts() : listRamp(false), sweepTopUsable(false), listWhiteUsable(false),
-	                        contrastValid(false), contrastMeasured(false), contrastUsable(false) {}
+	                        contrastValid(false), contrastMeasured(false), contrastUsable(false),
+	                        listWhiteCarried(false) {}
 };
 
-// The order GetGrayGraphWhite takes. A patch list: its 100% gray, else a
-// measured, usable on/off white, else none. The sweep (GetGrayScaleWhite):
+// The order GetGrayGraphWhite takes. A patch list: its 100% gray - named as
+// the previous run's (GRAY_WHITE_LIST_PREVIOUS) when it is the white the ramp
+// carries (listWhiteCarried), so the Summary says the white in use is not
+// this run's - else a measured, usable on/off white, else none. The sweep (GetGrayScaleWhite):
 // its top slot, else the on/off white whatever it holds - measured, or the
 // constructor's nominal white when it was never measured.
 inline GrayGraphWhiteSource ChooseGrayGraphWhiteSource ( const GrayGraphWhiteFacts & f )
@@ -64,7 +70,7 @@ inline GrayGraphWhiteSource ChooseGrayGraphWhiteSource ( const GrayGraphWhiteFac
 	if ( f.listRamp )
 	{
 		if ( f.listWhiteUsable )
-			return GRAY_WHITE_LIST;
+			return f.listWhiteCarried ? GRAY_WHITE_LIST_PREVIOUS : GRAY_WHITE_LIST;
 		if ( f.contrastMeasured && f.contrastUsable )
 			return GRAY_WHITE_CONTRAST;
 		return GRAY_WHITE_NONE;

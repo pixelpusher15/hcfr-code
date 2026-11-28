@@ -379,6 +379,29 @@ void BuildShownListGrayRamp ( const CsvPatchRow * rows, int nRows, const ListRea
 		out->carriedWhite = storedWhite;
 }
 
+GrayRampSource ChooseShownGrayRampSource ( bool sweepHoldsReading, const GrayRamp & listRamp, bool runInProgress )
+{
+	if ( sweepHoldsReading )
+		return GRAY_RAMP_SWEEP;
+	if ( ! listRamp.points.empty () )
+		return GRAY_RAMP_LIST;
+	if ( runInProgress && GrayRampWhiteUsable ( listRamp.carriedWhite ) )
+		return GRAY_RAMP_LIST;
+	return GRAY_RAMP_SWEEP;
+}
+
+void BuildGrayGraphRamp ( const GrayRamp & sweep, bool sweepHoldsReading, bool haveBand, const CsvPatchRow * rows, int nRows, const ListReadings & shown, const CColor * stored, int nStored, GrayRamp * out )
+{
+	if ( sweepHoldsReading || ! haveBand )
+	{
+		*out = sweep;
+		return;
+	}
+	GrayRamp list;
+	BuildShownListGrayRamp ( rows, nRows, shown, stored, nStored, & list );
+	*out = ( ChooseShownGrayRampSource ( sweepHoldsReading, list, shown.run ) == GRAY_RAMP_LIST ) ? list : sweep;
+}
+
 static bool SameShownColor ( const CColor & a, const CColor & b )
 {
 	if ( a.isValid () != b.isValid () )

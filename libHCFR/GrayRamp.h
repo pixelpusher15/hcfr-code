@@ -120,6 +120,11 @@ bool GrayRampWhiteUsable ( const CColor & c );
 // carriedWhite when GrayRampWhiteUsable, else fallback.
 CColor GrayRampWhite ( const GrayRamp & r, const CColor & fallback );
 
+// Whether the white GrayRampWhite gives is the carried one: no usable white
+// point, and a usable carriedWhite (the previous run's white, during a run of
+// the list that has not read its own).
+bool GrayRampWhiteIsCarried ( const GrayRamp & r );
+
 // The black point's reading when it is valid with a finite Y (the test
 // GrayScaleBlack applies), else fallback.
 CColor GrayRampBlack ( const GrayRamp & r, const CColor & fallback );

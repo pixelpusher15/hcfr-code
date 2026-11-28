@@ -30,6 +30,7 @@ void BuildSweepGrayRamp ( const GraySeriesView & v, GrayRamp * out )
 	out->points.clear();
 	out->blackIndex = -1;
 	out->whiteIndex = -1;
+	out->carriedWhite = noDataColor;
 	if ( v.readings == NULL || v.size <= 0 )
 		return;
 	out->points.resize ( v.size );
@@ -235,6 +236,12 @@ CColor GrayRampWhite ( const GrayRamp & r, const CColor & fallback )
 	if ( GrayRampWhiteUsable ( r.carriedWhite ) )
 		return r.carriedWhite;
 	return fallback;
+}
+
+bool GrayRampWhiteIsCarried ( const GrayRamp & r )
+{
+	const bool pointUsable = r.whiteIndex >= 0 && r.whiteIndex < (int) r.points.size() && GrayRampWhiteUsable ( r.points[r.whiteIndex].reading );
+	return ! pointUsable && GrayRampWhiteUsable ( r.carriedWhite );
 }
 
 CColor GrayRampBlack ( const GrayRamp & r, const CColor & fallback )

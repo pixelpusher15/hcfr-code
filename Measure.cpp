@@ -1904,11 +1904,13 @@ GrayRamp CMeasure::GetGrayGraphRamp() const
 	const CColor * stored = NULL;
 	int nRows = 0, nStored = 0;
 	ListReadings shown;
-	if ( sweepHolds || ! GetShownUserBand ( & rows, & nRows, & shown, & stored, & nStored ) )
-		return sweep;
-	GrayRamp list;
-	BuildShownListGrayRamp ( rows, nRows, shown, stored, nStored, & list );
-	return ( ChooseGrayRampSource ( sweepHolds, ! list.points.empty () ) == GRAY_RAMP_LIST ) ? list : sweep;
+	const bool haveBand = ! sweepHolds && GetShownUserBand ( & rows, & nRows, & shown, & stored, & nStored );
+	// The choice is libHCFR's (BuildGrayGraphRamp / ChooseShownGrayRampSource):
+	// during a run of the list a ramp with no gray read yet but the previous
+	// run's white carried stays the list's.
+	GrayRamp ramp;
+	BuildGrayGraphRamp ( sweep, sweepHolds, haveBand, rows, nRows, shown, stored, nStored, & ramp );
+	return ramp;
 }
 
 bool CMeasure::GetActiveUserBand(const CsvPatchRow ** pRows, int * pRowCount, const CColor ** pReadings, int * pReadingCount) const
@@ -2231,6 +2233,7 @@ CString CMeasure::GetGrayGraphAnchorStr() const
 	wf.contrastValid = m_OnOffWhite.isValid ();
 	wf.contrastMeasured = m_bOnOffWhiteMeasured && HoldsReading ( m_OnOffWhite );
 	wf.contrastUsable = GrayRampWhiteUsable ( m_OnOffWhite );
+	wf.listWhiteCarried = listRamp && GrayRampWhiteIsCarried ( ramp );
 	const GrayGraphWhiteSource ws = ChooseGrayGraphWhiteSource ( wf );
 
 	// The override's synthetic black: the document's m_userBlack, or the live
@@ -2260,6 +2263,7 @@ CString CMeasure::GetGrayGraphAnchorStr() const
 	{
 		src.LoadString ( ws == GRAY_WHITE_SWEEP_TOP ? IDS_GRAYGRAPH_SRC_SWEEP_WHITE
 		               : ws == GRAY_WHITE_LIST ? IDS_GRAYGRAPH_SRC_LIST_WHITE
+		               : ws == GRAY_WHITE_LIST_PREVIOUS ? IDS_GRAYGRAPH_SRC_LIST_WHITE_PREV
 		               : ws == GRAY_WHITE_CONTRAST ? IDS_GRAYGRAPH_SRC_CONTRAST
 		               : IDS_GRAYGRAPH_SRC_NOMINAL );
 		fmt.LoadString ( IDS_GRAYGRAPH_WHITE_LINE );
