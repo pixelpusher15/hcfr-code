@@ -13915,6 +13915,152 @@ static void RunT64()
     T64Itp::CheckFormulaLabels();
 }
 
+// ===========================================================================
+// T66: data-reference pairing on the patch-list page (PatchSetPairing.h,
+// issue #260 item 2). Which reading of the reference document each reading of
+// this document is compared with: by index on the same built-in set, by the
+// patch a row drives between two user lists, never when the sets cannot be
+// matched. Every expectation is a literal index vector (-1 = no comparison).
+// ===========================================================================
+#include "../../libHCFR/PatchSetPairing.h"
+
+namespace T66Pair
+{
+    static CsvPatchRow Row(int r, int g, int b)
+    {
+        CsvPatchRow row;
+        row.patch = 0;
+        row.r = r; row.g = g; row.b = b;
+        return row;
+    }
+
+    static void Expect(const char * what, const std::vector<int> & got, const std::vector<int> & expect)
+    {
+        bool same = ( got.size() == expect.size() );
+        for (size_t i = 0; same && i < got.size(); i++)
+            same = ( got[i] == expect[i] );
+        if (same)
+            return;
+        std::string g, e;
+        char buf[16];
+        for (size_t i = 0; i < got.size(); i++)    { sprintf(buf, "%s%d", i ? "," : "", got[i]);    g += buf; }
+        for (size_t i = 0; i < expect.size(); i++) { sprintf(buf, "%s%d", i ? "," : "", expect[i]); e += buf; }
+        Fail("T66 %s: pairs {%s}, expected {%s}", what, g.c_str(), e.c_str());
+    }
+
+    static std::vector<int> Ints(std::initializer_list<int> v) { return std::vector<int>(v); }
+
+    static void CheckUserLists()
+    {
+        using namespace PatchSetPairing;
+        // Three 8-bit legal patches: white, mid red, blue.
+        const std::vector<CsvPatchRow> abc = { Row(235,235,235), Row(126,16,16), Row(16,16,235) };
+        const std::vector<CsvPatchRow> abc2 = abc;
+        const std::vector<CsvPatchRow> cab = { Row(16,16,235), Row(235,235,235), Row(126,16,16) };
+        const std::vector<CsvPatchRow> axb = { Row(235,235,235), Row(200,100,50), Row(16,16,235) };
+        const std::vector<CsvPatchRow> ab  = { Row(235,235,235), Row(16,16,235) };
+        const std::vector<CsvPatchRow> wawW = { Row(235,235,235), Row(126,16,16), Row(235,235,235), Row(235,235,235) };
+        const std::vector<CsvPatchRow> wwa  = { Row(235,235,235), Row(235,235,235), Row(126,16,16) };
+
+        Expect("(a) identical lists",
+               Pair(UserList(&abc, 8, CSV_RANGE_LEGAL), UserList(&abc2, 8, CSV_RANGE_LEGAL)), Ints({0, 1, 2}));
+        Expect("(b) reordered list",
+               Pair(UserList(&abc, 8, CSV_RANGE_LEGAL), UserList(&cab, 8, CSV_RANGE_LEGAL)), Ints({1, 2, 0}));
+        Expect("(c) a patch the reference list lacks",
+               Pair(UserList(&axb, 8, CSV_RANGE_LEGAL), UserList(&ab, 8, CSV_RANGE_LEGAL)), Ints({0, -1, 1}));
+        Expect("(c') the reference list has a patch this list lacks",
+               Pair(UserList(&ab, 8, CSV_RANGE_LEGAL), UserList(&axb, 8, CSV_RANGE_LEGAL)), Ints({0, 2}));
+        // White three times here, twice there: the first two pair in order,
+        // the third has no counterpart.
+        Expect("(d) duplicates of one code",
+               Pair(UserList(&wawW, 8, CSV_RANGE_LEGAL), UserList(&wwa, 8, CSV_RANGE_LEGAL)), Ints({0, 2, 1, -1}));
+    }
+
+    static void CheckGrids()
+    {
+        using namespace PatchSetPairing;
+        // The same three patches on a 10-bit legal grid and on an 8-bit full grid.
+        const std::vector<CsvPatchRow> legal8  = { Row(235,235,235), Row(16,16,16), Row(126,16,235) };
+        const std::vector<CsvPatchRow> legal10 = { Row(940,940,940), Row(64,64,64), Row(504,64,940) };
+        const std::vector<CsvPatchRow> full8   = { Row(255,255,255), Row(0,0,0) };
+        const std::vector<CsvPatchRow> raw128  = { Row(128,128,128) };
+        Expect("(e) 8-bit legal against 10-bit legal",
+               Pair(UserList(&legal8, 8, CSV_RANGE_LEGAL), UserList(&legal10, 10, CSV_RANGE_LEGAL)), Ints({0, 1, 2}));
+        Expect("(e') 8-bit legal against 8-bit full",
+               Pair(UserList(&legal8, 8, CSV_RANGE_LEGAL), UserList(&full8, 8, CSV_RANGE_FULL)), Ints({0, 1, -1}));
+        // The same code number on two bit depths is two different patches.
+        Expect("(e'') code 128 at 8 bits against code 128 at 10 bits",
+               Pair(UserList(&raw128, 8, CSV_RANGE_LEGAL), UserList(&raw128, 10, CSV_RANGE_LEGAL)), Ints({-1}));
+
+        // Below black: a legal or headerless list drives black, an extended one does not.
+        const std::vector<CsvPatchRow> sub  = { Row(8,8,8) };
+        const std::vector<CsvPatchRow> blk  = { Row(16,16,16) };
+        Expect("(f) legal code under black is black",
+               Pair(UserList(&sub, 8, CSV_RANGE_LEGAL), UserList(&blk, 8, CSV_RANGE_LEGAL)), Ints({0}));
+        Expect("(f') headerless code under black is black",
+               Pair(UserList(&sub, 8, CSV_RANGE_NONE), UserList(&blk, 8, CSV_RANGE_LEGAL)), Ints({0}));
+        Expect("(f'') extended code under black is not black",
+               Pair(UserList(&sub, 8, CSV_RANGE_EXTENDED), UserList(&blk, 8, CSV_RANGE_EXTENDED)), Ints({-1}));
+        // A bit depth no list declares pairs nothing, even with itself.
+        Expect("(g) 12-bit list",
+               Pair(UserList(&blk, 12, CSV_RANGE_LEGAL), UserList(&blk, 12, CSV_RANGE_LEGAL)), Ints({-1}));
+    }
+
+    static void CheckBuiltIn()
+    {
+        using namespace PatchSetPairing;
+        const std::vector<CsvPatchRow> abc = { Row(235,235,235), Row(126,16,16), Row(16,16,235) };
+        // Same built-in set: by index, as before (mode numbers are CC modes; 0 and 1 are two sets).
+        Expect("(h) same built-in set",
+               Pair(BuiltIn(1, 3), BuiltIn(1, 3)), Ints({0, 1, 2}));
+        Expect("(h') same built-in set, reference has fewer readings",
+               Pair(BuiltIn(1, 3), BuiltIn(1, 2)), Ints({0, 1, -1}));
+        Expect("(i) different built-in sets",
+               Pair(BuiltIn(0, 3), BuiltIn(1, 3)), Ints({-1, -1, -1}));
+        Expect("(j) user list against built-in set",
+               Pair(UserList(&abc, 8, CSV_RANGE_LEGAL), BuiltIn(1, 3)), Ints({-1, -1, -1}));
+        Expect("(j') built-in set against user list",
+               Pair(BuiltIn(1, 3), UserList(&abc, 8, CSV_RANGE_LEGAL)), Ints({-1, -1, -1}));
+        Expect("(k) reference in user mode with no set active",
+               Pair(UserList(&abc, 8, CSV_RANGE_LEGAL), UserList(NULL, 0, CSV_RANGE_NONE)), Ints({-1, -1, -1}));
+        Expect("(k') this document in user mode with no set active",
+               Pair(UserList(NULL, 0, CSV_RANGE_NONE), UserList(&abc, 8, CSV_RANGE_LEGAL)), Ints({}));
+        if (RefIndex(Ints({4}), 0) != 4 || RefIndex(Ints({4}), 1) != -1 || RefIndex(Ints({4}), -1) != -1)
+            Fail("T66 (l) RefIndex: {4}[0]=%d [1]=%d [-1]=%d, expected 4, -1, -1",
+                 RefIndex(Ints({4}), 0), RefIndex(Ints({4}), 1), RefIndex(Ints({4}), -1));
+    }
+
+    static void CheckOfDocument()
+    {
+        using namespace PatchSetPairing;
+        CUserPatchSet set;
+        set.bits = 10;
+        set.range = CSV_RANGE_FULL;
+        set.rows = { Row(1023,1023,1023), Row(0,0,0) };
+        SetIdentity u = OfDocument(true, 36, 24, &set);
+        if (u.builtInMode != -1 || u.rows != &set.rows || u.count != 2 || u.bits != 10 || u.range != CSV_RANGE_FULL)
+            Fail("T66 (m) OfDocument(user, set): mode %d rows %s count %d bits %d range %d, expected -1, the set's, 2, 10, %d",
+                 u.builtInMode, u.rows == &set.rows ? "the set's" : "other", u.count, u.bits, u.range, CSV_RANGE_FULL);
+        SetIdentity n = OfDocument(true, 36, 24, NULL);
+        if (n.builtInMode != -1 || n.rows != NULL || n.count != 0)
+            Fail("T66 (m') OfDocument(user, none): mode %d rows %s count %d, expected -1, NULL, 0",
+                 n.builtInMode, n.rows ? "set" : "NULL", n.count);
+        SetIdentity b = OfDocument(false, 5, 24, &set);
+        if (b.builtInMode != 5 || b.count != 24 || b.rows != NULL)
+            Fail("T66 (m'') OfDocument(built-in 5, 24): mode %d count %d rows %s, expected 5, 24, NULL",
+                 b.builtInMode, b.count, b.rows ? "set" : "NULL");
+    }
+}
+
+static void RunT66()
+{
+    printf("T66 data-reference patch pairing...\n");
+    T66Pair::CheckUserLists();
+    T66Pair::CheckGrids();
+    T66Pair::CheckBuiltIn();
+    T66Pair::CheckOfDocument();
+}
+
 //////////////////////////////////////////////////////////////////////////
 // T68 - which graded patches enter a dE average (libHCFR/DEAverageRule.h).
 //   (a) IsBlackTarget: no light in the target luminance, NaN included.
@@ -14446,6 +14592,7 @@ int main(int argc, char* argv[])
     RunT62();
     RunT63();
     RunT64();
+    RunT66();
     RunT68();
     RunT65();
     RunT71();

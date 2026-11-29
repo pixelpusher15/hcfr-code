@@ -54,6 +54,7 @@
 #include "libHCFR\Ti3Export.h"
 #include "libHCFR\PdfErrorRule.h"
 #include "libHCFR\DeltaEFormulaLabel.h"
+#include "libHCFR\PatchSetPairing.h"
 jmp_buf env;
 
 // What error_handler needs to know about the export in progress
@@ -1623,9 +1624,19 @@ bool CExport::SavePDF()
 		if (nColors > 96)
 			mi = 96;
 	
+		// The patches on this page are this document's targets; the reading
+		// shown for each is the reference document's reading of the same
+		// patch, which is another index when its active set is another list
+		// (PatchSetPairing.h), and none when it has no such patch.
+		const bool bUserCC = ( GetConfig()->m_CCMode == USER );
+		const std::vector<int> ccRefPair = PatchSetPairing::Pair (
+			PatchSetPairing::OfDocument ( bUserCC, GetConfig()->m_CCMode, mi, m_pDoc->GetMeasure()->GetActiveUserPatchSet() ),
+			PatchSetPairing::OfDocument ( bUserCC, GetConfig()->m_CCMode, mi, pDataRef->GetMeasure()->GetActiveUserPatchSet() ) );
+
 		for ( i=0; i<mi; i++)
 		{
-			aColor = pDataRef->GetMeasure()->GetCC24Sat(i);
+			const int refIdx = PatchSetPairing::RefIndex ( ccRefPair, i );
+			aColor = ( refIdx >= 0 ) ? pDataRef->GetMeasure()->GetCC24Sat(refIdx) : noDataColor;
 			pDataRef->GetMeasure()->GetRefCC24Sat(i, aReference);
 			aRef = aReference.GetRGBValue((cRef.m_standard==UHDTV3||cRef.m_standard==UHDTV4)?ContainerTransportReference(GetColorReference()):GetColorReference());
 			if (GetConfig()->m_GammaOffsetType == 5)
@@ -1652,7 +1663,7 @@ bool CExport::SavePDF()
 			}
 			if (aColor.isValid())
 			{
-				aMeasure = pDataRef->GetMeasure()->GetCC24Sat(i).GetRGBValue(GetColorReference());
+				aMeasure = aColor.GetRGBValue(GetColorReference());
 				tmp = aColor;
 				tmp.SetX(tmp.GetX() / YWhite);
 				tmp.SetY(tmp.GetY() / YWhite);
@@ -1668,8 +1679,8 @@ bool CExport::SavePDF()
 				aMeasure[1] = 0.5;
 				aMeasure[2] = 0.5;
 			}
-			if ( ( bCCNoWhite && ! bCCItpFree ) || ! bCCShowDE )
-				str2[0] = '\0';	// no white: no dE, as on the patch-list page
+			if ( ( bCCNoWhite && ! bCCItpFree ) || ! bCCShowDE || ! aColor.isValid() )
+				str2[0] = '\0';	// no white, or no reading of this patch: no dE, as on the patch-list page
 			else
 				sprintf(str2,"%.2f",dE);
 

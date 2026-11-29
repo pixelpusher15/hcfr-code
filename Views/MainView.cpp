@@ -53,6 +53,7 @@
 #include "DocEnumerator.h"	//Ki
 #include "../ScaleSizes.h"
 #include "BlackOverrideRule.h"
+#include "PatchSetPairing.h"
 #include <math.h>
 #include <algorithm>
 #include <vector>
@@ -4751,6 +4752,18 @@ void CMainView::UpdateGrid()
 			m_bSelNoWhite = FALSE;
 		}
 
+		// Patch-list page: which reading of the data-reference document each
+		// column is compared with. Its active set can be another list
+		// (PatchSetPairing.h); a column with no counterpart gets no comparison.
+		std::vector<int> ccRefPair;
+		if ( pDataRef && m_displayMode == 11 )
+		{
+			const bool bUserCC = ( GetConfig()->m_CCMode == USER );
+			ccRefPair = PatchSetPairing::Pair (
+				PatchSetPairing::OfDocument ( bUserCC, GetConfig()->m_CCMode, nCount, GetDocument()->GetMeasure()->GetActiveUserPatchSet() ),
+				PatchSetPairing::OfDocument ( bUserCC, GetConfig()->m_CCMode, nCount, pDataRef->GetMeasure()->GetActiveUserPatchSet() ) );
+		}
+
 		for( int j = jFirst ; j <= jLast ; j ++ )
 		{
             int i = GetDocument() -> GetMeasure () -> GetGrayScaleSize ();
@@ -5113,7 +5126,10 @@ void CMainView::UpdateGrid()
 					 aColor = GetDocument()->GetMeasure()->GetCC24Sat(j);
 					 GetDocument()->GetMeasure()->GetRefCC24Sat(j, refColor);
 					 if ( pDataRef )
-						refDocColor = pDataRef->GetMeasure()->GetCC24Sat(j);
+					 {
+						const int refIdx = PatchSetPairing::RefIndex ( ccRefPair, j );
+						refDocColor = ( refIdx >= 0 ) ? pDataRef->GetMeasure()->GetCC24Sat(refIdx) : noDataColor;
+					 }
 					 break;
 
 				case 12:
