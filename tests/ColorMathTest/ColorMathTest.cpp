@@ -13646,6 +13646,121 @@ namespace T64Itp
         if (yw != 203.0 || ywr != 1.0)
             Fail("T64(t) DEItpSpendWhites(true, refScale 0) moved the whites to (%.17g, %.17g)", yw, ywr);
     }
+
+    // ------------------------------------------------------------------
+    // Primaries of the standards not anchored at the diffuse white, in PQ.
+    // ------------------------------------------------------------------
+
+    // (u) DEItpPrimaryTargetKnown, literal table: per ColorStandard (enum order
+    // PALSECAM..CC6), the columns nCol 1..8. HDTVa and CC6: none; HDTVb: the
+    // white column only; every other standard: all. Uses the Color.h enum, so a
+    // renumbering of ColorStandard fails here.
+    static void CheckPrimaryTargetTable()
+    {
+        static const struct { ColorStandard st; const char * cols; } rows[12] = {
+            { PALSECAM, "11111111" }, { SDTV,   "11111111" }, { HDTV,   "11111111" },
+            { HDTVa,    "00000000" }, { HDTVb,  "00000010" }, { sRGB,   "11111111" },
+            { UHDTV,    "11111111" }, { UHDTV2, "11111111" }, { UHDTV3, "11111111" },
+            { UHDTV4,   "11111111" }, { CUSTOM, "11111111" }, { CC6,    "00000000" } };
+        for (int r = 0; r < 12; ++r)
+            for (int c = 1; c <= 8; ++c)
+            {
+                const bool want = rows[r].cols[c - 1] == '1';
+                if (DEItpPrimaryTargetKnown((int)rows[r].st, c) != want)
+                    Fail("T64(u) DEItpPrimaryTargetKnown(standard %d, nCol %d) = %d, expected %d", (int)rows[r].st, c, !want, want);
+            }
+    }
+
+    // (v) The PQ target of such a primary, numerically. The primaries run drives
+    // the pure channels at 50.22831%, snapped to the active grid (the code
+    // TmDiffuseWhiteNits evaluates at 0.5022283); with tone mapping off and the
+    // default diffuse white the display's target for that code is its PQ EOTF,
+    // here getL_EOTF mode 5 (* 100) and BT.2100's ItpPQEOTF, both against
+    // literals from itp_spec.py's pq_eotf. The reference (luminance share,
+    // white = 1) with the non-anchored GetPrimaryDENorm whites (W * 94.37844 /
+    // tm, W / tm) and DEItpSpendWhites(true, 10000 / tm) must land on
+    // share * PQ(code), every component, to 1e-12 relative - while that
+    // branch's own implied target, reference * 94.37844, does not equal it on
+    // the full-range grids (the forms 0-5 discrepancy reported, not changed).
+    // The real GetDeltaE form 7 gives the same double with the anchored and
+    // the non-anchored whites, equal to DeltaEITP on the true pair (1e-9).
+    static void CheckPrimaryPQTarget()
+    {
+        struct Grid { const char * name; bool b10, lim; double pq; };
+        static const Grid grids[4] = {
+            { "8-bit limited",  false, true,  94.378447456599645 },
+            { "10-bit limited", true,  true,  94.378447456599645 },
+            { "8-bit full",     false, false, 94.074599172327183 },
+            { "10-bit full",    true,  false, 94.530266971355886 } };
+        static const ColorStandard stds[4] = { PALSECAM, SDTV, sRGB, HDTV };
+        const double W = 203.0;
+        for (int g = 0; g < 4; ++g)
+        {
+            const double code = SnapToVideoGrid(0.5022283, grids[g].b10, grids[g].lim);
+            const double tm = getL_EOTF(code, noDataColor, noDataColor, 0.0, 0.0, 5, 94.37844, 0.0, 4000.0, 0.0, 10000.0) * 100.0;
+            if (!Near(tm, grids[g].pq, 1e-12 * grids[g].pq))
+                Fail("T64(v) %s: getL_EOTF of the diffuse code %.17g = %.17g cd/m2, expected PQ %.17g", grids[g].name, code, tm, grids[g].pq);
+            if (!Near(ItpPQEOTF(code), grids[g].pq, 1e-12 * grids[g].pq))
+                Fail("T64(v) %s: ItpPQEOTF(%.17g) = %.17g, expected %.17g", grids[g].name, code, ItpPQEOTF(code), grids[g].pq);
+            const double s = 10000.0 / tm;
+            for (int si = 0; si < 4; ++si)
+            {
+                CColorReference cref(stds[si]);
+                const ColorXYZ prim[6] = { ColorXYZ(cref.GetRed()), ColorXYZ(cref.GetGreen()), ColorXYZ(cref.GetBlue()),
+                                           ColorXYZ(cref.GetYellow()), ColorXYZ(cref.GetCyan()), ColorXYZ(cref.GetMagenta()) };
+                for (int p = 0; p < 6; ++p)
+                {
+                    const double rel[3] = { prim[p][0], prim[p][1], prim[p][2] };
+                    double yw = W * 94.37844 / tm, ywr = W / tm;	// the non-anchored branch
+                    const double impliedY = rel[1] * yw / ywr;	// what forms 0-5 judge against
+                    DEItpSpendWhites(true, s, yw, ywr);
+                    double mN[3], rN[3];
+                    DeltaEITPNitsFromDEArgs(kMeasXYZ, rel, yw, ywr, mN, rN);
+                    for (int k = 0; k < 3; ++k)
+                        if (!Near(rN[k], rel[k] * grids[g].pq, 1e-12 * fabs(rel[k] * grids[g].pq) + 1e-15))
+                            Fail("T64(v) %s std %d patch %d: reference[%d] = %.17g cd/m2, expected share * PQ(code) = %.17g",
+                                 grids[g].name, (int)stds[si], p, k, rN[k], rel[k] * grids[g].pq);
+                    if (!grids[g].lim && !( fabs(impliedY - rel[1] * grids[g].pq) > 1e-3 * rel[1] * grids[g].pq ))
+                        Fail("T64(v) %s std %d patch %d: the branch's implied target %.17g equals share * PQ(code) %.17g: expected the reported discrepancy",
+                             grids[g].name, (int)stds[si], p, impliedY, rel[1] * grids[g].pq);
+                    // through the real GetDeltaE: a reading 2% bright of the true target
+                    ColorXYZ r(rel[0], rel[1], rel[2]);
+                    ColorXYZ meas(rel[0] * grids[g].pq * 1.02, rel[1] * grids[g].pq * 1.02, rel[2] * grids[g].pq * 1.02);
+                    const double vNon = meas.GetDeltaE(DEItpSpendYWhite(true, s, W * 94.37844 / tm), r, DEItpSpendYWhiteRef(true, s, W / tm), cref, DE_FORM_ITP, false, 0);
+                    const double vAnc = meas.GetDeltaE(DEItpSpendYWhite(true, s, W), r, DEItpSpendYWhiteRef(true, s, W / tm), cref, DE_FORM_ITP, false, 0);
+                    double m3[3] = { meas[0], meas[1], meas[2] }, t3[3];
+                    for (int k = 0; k < 3; ++k) t3[k] = rel[k] * grids[g].pq;
+                    const double truth = DeltaEITP(m3, t3);
+                    if (vNon != vAnc || !Near(vNon, truth, 1e-9))
+                        Fail("T64(v) %s std %d patch %d: form 7 non-anchored %.17g, anchored %.17g, true pair %.17g: expected identical, on the true pair (1e-9)",
+                             grids[g].name, (int)stds[si], p, vNon, vAnc, truth);
+                }
+            }
+        }
+    }
+
+    // (w) DETargetWidgetSource, literal table: forms 0,3,5,6,7,8 x levels
+    // figure no/yes x levels value 0 / 0.5. Per form 4 characters, L = the
+    // levels pane, F = the plain xy fallback, N = no figure. Formulas 0-6 (and
+    // 8): the value decides, as the widget always did; dE ITP: the figure flag
+    // decides and never falls back.
+    static void CheckTargetWidgetSource()
+    {
+        static const int forms[6] = { 0, 3, 5, 6, 7, 8 };
+        static const char * want[6] = { "FLFL", "FLFL", "FLFL", "FLFL", "NNLL", "FLFL" };
+        static const double values[2] = { 0.0, 0.5 };
+        for (int fi = 0; fi < 6; ++fi)
+            for (int fig = 0; fig <= 1; ++fig)
+                for (int v = 0; v <= 1; ++v)
+                {
+                    const char w = want[fi][fig * 2 + v];
+                    const int wantSrc = ( w == 'L' ) ? DE_TARGET_LEVELS : ( w == 'F' ) ? DE_TARGET_PLAIN_FALLBACK : DE_TARGET_NONE;
+                    const int got = DETargetWidgetSource(forms[fi], fig != 0, values[v]);
+                    if (got != wantSrc)
+                        Fail("T64(w) DETargetWidgetSource(form %d, figure %d, value %g) = %d, expected %d",
+                             forms[fi], fig, values[v], got, wantSrc);
+                }
+    }
 }
 
 static void RunT64()
@@ -13669,6 +13784,9 @@ static void RunT64()
     T64Itp::CheckSiteFunctions();
     T64Itp::CheckWhiteFreeTables();
     T64Itp::CheckWhiteIndependence();
+    T64Itp::CheckPrimaryTargetTable();
+    T64Itp::CheckPrimaryPQTarget();
+    T64Itp::CheckTargetWidgetSource();
 }
 
 #include "../../libHCFR/SweepShownRule.h"
