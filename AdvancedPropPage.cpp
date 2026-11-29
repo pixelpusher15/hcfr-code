@@ -24,6 +24,7 @@
 #include "ColorHCFR.h"
 #include "AdvancedPropPage.h"
 #include "RadioExchange.h"
+#include "libHCFR\DeltaEITP.h"	// DE_FORM_ITP
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -156,6 +157,10 @@ void CAdvancedPropPage::OnSelchangedECombo()
 		m_dEgrayEdit.EnableWindow(TRUE);
 		m_gwWeightEdit.EnableWindow(TRUE);
 	}
+	// dE ITP (formula 7) has no reference white to weight: the box is
+	// disabled. The stored choice is kept for the other formulas.
+	if (m_dEform.GetCurSel() == DE_FORM_ITP)
+		m_gwWeightEdit.EnableWindow(FALSE);
 
 	m_isModified=TRUE;
 	m_bSave = TRUE;
@@ -179,6 +184,8 @@ BOOL CAdvancedPropPage::OnApply()
         gw_Weight = 0;
         m_gwWeightEdit.EnableWindow(FALSE);
     }
+    if (m_dE_form == DE_FORM_ITP)	// no reference white to weight
+        m_gwWeightEdit.EnableWindow(FALSE);
 
 //	m_isModified=TRUE;
 //	GetConfig()->ApplySettings(FALSE);
@@ -272,6 +279,8 @@ BOOL CAdvancedPropPage::OnSetActive()
         gw_Weight = 0;
         m_gwWeightEdit.EnableWindow(FALSE);
     }
+    if (m_dE_form == DE_FORM_ITP)	// no reference white to weight
+        m_gwWeightEdit.EnableWindow(FALSE);
 	m_bSave = GetConfig()->m_bSave2;
 	m_dE_formold = m_dE_form;
 	m_dE_grayold = m_dE_gray;
