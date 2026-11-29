@@ -43,7 +43,11 @@ enum DEFormulaContext
 {
 	DE_LABEL_COLOR = 0,	// what grades a color
 	DE_LABEL_GRAY,		// what grades a gray
-	DE_LABEL_BOTH		// a place that stands for both (the target widget)
+	DE_LABEL_BOTH,		// a place that stands for both
+	DE_LABEL_BOTH_AFTER_DE	// the same, printed right after "dE " (the target
+						// widget's ring note, IDS_TARGET_RINGS "Rings: dE %s"):
+						// index 7 reads "ITP" so the note is "dE ITP", not
+						// "dE dE ITP"; every other index as DE_LABEL_BOTH
 };
 
 // The formula's name, without brackets: the callers keep their own format.

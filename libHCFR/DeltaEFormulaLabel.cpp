@@ -33,11 +33,11 @@ const char * DeltaEFormulaLabel ( int dE_form, int context )
 		case 5:
 			if ( context == DE_LABEL_GRAY )
 				return "CIE76(uv)";
-			if ( context == DE_LABEL_BOTH )
+			if ( context == DE_LABEL_BOTH || context == DE_LABEL_BOTH_AFTER_DE )
 				return "CIE2000 / CIE76(uv) gray";
 			return "CIE2000";
 		case 6: return "dICtCp";
-		case 7: return "dE ITP";
+		case 7: return ( context == DE_LABEL_BOTH_AFTER_DE ) ? "ITP" : "dE ITP";
 		default: return "CIE2000";	// GetDeltaE's fallback for an unknown index
 	}
 }

@@ -13764,26 +13764,28 @@ namespace T64Itp
     }
 
     // (x) One name per dE formula (libHCFR/DeltaEFormulaLabel.h): the full
-    // 8 x 3 table of DeltaEFormulaLabel (color, gray, both) as literals, the
+    // 8 x 4 table of DeltaEFormulaLabel (color, gray, both, both after "dE ")
+    // as literals, the
     // out-of-range fallback (CIE2000, GetDeltaE's clamp), the Preferences list
     // entries with an English and a French "Recommended", and balanced
     // parentheses in every name (the stats bar splits captions on them).
     static void CheckFormulaLabels()
     {
-        static const char * want[DE_FORMULA_COUNT][3] = {
-            { "CIE76(uv)", "CIE76(uv)", "CIE76(uv)" },
-            { "CIE76(ab)", "CIE76(ab)", "CIE76(ab)" },
-            { "CIE94",     "CIE94",     "CIE94" },
-            { "CIE2000",   "CIE2000",   "CIE2000" },
-            { "CMC(1:1)",  "CMC(1:1)",  "CMC(1:1)" },
-            { "CIE2000",   "CIE76(uv)", "CIE2000 / CIE76(uv) gray" },
-            { "dICtCp",    "dICtCp",    "dICtCp" },
-            { "dE ITP",    "dE ITP",    "dE ITP" } };
-        static const int ctx[3] = { DE_LABEL_COLOR, DE_LABEL_GRAY, DE_LABEL_BOTH };
+        // contexts: color, gray, both, both printed after "dE " (the ring note)
+        static const char * want[DE_FORMULA_COUNT][4] = {
+            { "CIE76(uv)", "CIE76(uv)", "CIE76(uv)",                "CIE76(uv)" },
+            { "CIE76(ab)", "CIE76(ab)", "CIE76(ab)",                "CIE76(ab)" },
+            { "CIE94",     "CIE94",     "CIE94",                    "CIE94" },
+            { "CIE2000",   "CIE2000",   "CIE2000",                  "CIE2000" },
+            { "CMC(1:1)",  "CMC(1:1)",  "CMC(1:1)",                 "CMC(1:1)" },
+            { "CIE2000",   "CIE76(uv)", "CIE2000 / CIE76(uv) gray", "CIE2000 / CIE76(uv) gray" },
+            { "dICtCp",    "dICtCp",    "dICtCp",                   "dICtCp" },
+            { "dE ITP",    "dE ITP",    "dE ITP",                   "ITP" } };
+        static const int ctx[4] = { DE_LABEL_COLOR, DE_LABEL_GRAY, DE_LABEL_BOTH, DE_LABEL_BOTH_AFTER_DE };
         if (DE_FORMULA_COUNT != 8)
             Fail("T64(x) DE_FORMULA_COUNT = %d, expected 8 (the Preferences list's 0..7)", DE_FORMULA_COUNT);
         for (int f = 0; f < DE_FORMULA_COUNT; ++f)
-            for (int c = 0; c < 3; ++c)
+            for (int c = 0; c < 4; ++c)
             {
                 const char * got = DeltaEFormulaLabel(f, ctx[c]);
                 if (strcmp(got, want[f][c]) != 0)
@@ -13799,7 +13801,7 @@ namespace T64Itp
             }
         static const int bad[3] = { -1, 8, 99 };
         for (int b = 0; b < 3; ++b)
-            for (int c = 0; c < 3; ++c)
+            for (int c = 0; c < 4; ++c)
                 if (strcmp(DeltaEFormulaLabel(bad[b], ctx[c]), "CIE2000") != 0)
                     Fail("T64(x) DeltaEFormulaLabel(%d, context %d) = \"%s\", expected the CIE2000 fallback", bad[b], c, DeltaEFormulaLabel(bad[b], ctx[c]));
         static const char * wantList[DE_FORMULA_COUNT] = {

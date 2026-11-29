@@ -297,9 +297,11 @@ END_MESSAGE_MAP()
 static const WCHAR * DeltaEFormulaName()
 {
 	// one name per formula (DeltaEFormulaLabel); the ring note stands for both
-	// the gray and the color patches, so "Recommended" reads as the pair
+	// the gray and the color patches, so "Recommended" reads as the pair, and
+	// its format (IDS_TARGET_RINGS, "Rings: dE %s") already prints "dE ", so
+	// dE ITP reads "Rings: dE ITP"
 	static CStringW name;
-	name = CStringW ( DeltaEFormulaLabel ( GetConfig()->m_dE_form, DE_LABEL_BOTH ) );
+	name = CStringW ( DeltaEFormulaLabel ( GetConfig()->m_dE_form, DE_LABEL_BOTH_AFTER_DE ) );
 	return name;
 }
 
