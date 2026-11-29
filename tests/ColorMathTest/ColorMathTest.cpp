@@ -14061,6 +14061,48 @@ static void RunT66()
     T66Pair::CheckOfDocument();
 }
 
+// ===========================================================================
+// T67: the comparator's code grid (ComparatorCodeGrid.h, issue #260 item 3).
+// The Measure and the Reference triplets are printed on the grid this decides:
+// the reading's own list bit depth and range, the generator's settings only
+// without provenance. Literal expectations; generator settings are given per
+// case (gen10 = 10-bit levels on, gen16 = 16-235 on).
+// ===========================================================================
+#include "../../libHCFR/ComparatorCodeGrid.h"
+
+namespace T67Grid
+{
+    static void CheckForReading()
+    {
+        struct { const char * what; bool prov; int bits, range; bool gen10, gen16; int expBits; bool expVideo; } rows[] = {
+            { "8-bit legal list on a 10-bit video output",   true,  8, 1, true,  true,  8,  true  },
+            { "8-bit legal list on a 10-bit PC output",      true,  8, 1, true,  false, 8,  true  },
+            { "10-bit legal list on an 8-bit video output",  true, 10, 1, false, true,  10, true  },
+            { "10-bit full list on an 8-bit video output",   true, 10, 0, false, true,  10, false },
+            { "8-bit extended list on a 10-bit PC output",   true,  8, 2, true,  false, 8,  true  },
+            { "headerless 8-bit list on a 10-bit PC output", true,  8, -1, true, false, 8,  false },
+            { "provenance with no bit depth, legal range",   true,  0, 1, true,  false, 10, true  },
+            { "built-in set (no provenance), 10-bit video",  false, 0, -1, true, true,  10, true  },
+            { "built-in set (no provenance), 8-bit PC",      false, 0, -1, false, false, 8, false },
+            { "no provenance ignores stray fields",          false, 8, 0, true,  true,  10, true  },
+        };
+        for (auto & r : rows)
+        {
+            ComparatorCodeGrid::Grid g = ComparatorCodeGrid::ForReading(r.prov, r.bits, r.range, r.gen10, r.gen16);
+            if (g.bits != r.expBits || g.video != r.expVideo)
+                Fail("T67 %s: ForReading(%d, %d, %d, %d, %d) = %d-bit %s, expected %d-bit %s",
+                     r.what, (int)r.prov, r.bits, r.range, (int)r.gen10, (int)r.gen16,
+                     g.bits, g.video ? "video" : "PC", r.expBits, r.expVideo ? "video" : "PC");
+        }
+    }
+}
+
+static void RunT67()
+{
+    printf("T67 comparator code grid...\n");
+    T67Grid::CheckForReading();
+}
+
 //////////////////////////////////////////////////////////////////////////
 // T68 - which graded patches enter a dE average (libHCFR/DEAverageRule.h).
 //   (a) IsBlackTarget: no light in the target luminance, NaN included.
@@ -14593,6 +14635,7 @@ int main(int argc, char* argv[])
     RunT63();
     RunT64();
     RunT66();
+    RunT67();
     RunT68();
     RunT65();
     RunT71();

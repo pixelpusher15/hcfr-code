@@ -54,6 +54,7 @@
 #include "../ScaleSizes.h"
 #include "BlackOverrideRule.h"
 #include "PatchSetPairing.h"
+#include "ComparatorCodeGrid.h"
 #include <math.h>
 #include <algorithm>
 #include <vector>
@@ -1498,6 +1499,16 @@ static CodeLevels CodeLevelsFor(int bits)
 	return L;
 }
 
+// The grid the comparator prints both its Measure and its Reference codes on:
+// the selected reading's own (ComparatorCodeGrid.h).
+static ComparatorCodeGrid::Grid SelectedReadingCodeGrid(const CColor & aReading)
+{
+	const bool hasProv = aReading.HasProvenance();
+	const CColorProvenance prov = hasProv ? aReading.GetProvenance() : CColorProvenance();
+	return ComparatorCodeGrid::ForReading ( hasProv, prov.srcBits, prov.srcRange,
+		GetConfig()->GetUse10bitLevels() != FALSE, GetConfig()->GetProfileInt("GDIGenerator","RGB_16_235",0) != 0 );
+}
+
 void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 {
 	int		i, aColorTemp;
@@ -1975,18 +1986,12 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 					// present, else the generator settings. Bit depth: provenance srcBits, else the 10-bit-levels
 					// setting, else 8-bit. Range: provenance srcRange (FULL -> PC/full; LEGAL/EXTENDED -> video, so
 					// extended super-white encodes on the legal slope and stays a valid code), else the 16-235 radio.
-					int measBits = ( m_SelectedColor.HasProvenance() && m_SelectedColor.GetProvenance().srcBits > 0 )
-					                 ? m_SelectedColor.GetProvenance().srcBits
-					                 : ( GetConfig()->GetUse10bitLevels() ? 10 : 8 );
-					CodeLevels ml = CodeLevelsFor(measBits);
+					const ComparatorCodeGrid::Grid mg = SelectedReadingCodeGrid ( m_SelectedColor );
+					CodeLevels ml = CodeLevelsFor(mg.bits);
 					double measSpan  = ml.span;
 					double measBlack = ml.black;
 					double measFull  = ml.full;
-					bool measVideo;
-					if ( m_SelectedColor.HasProvenance() && m_SelectedColor.GetProvenance().srcRange >= 0 )
-						measVideo = ( m_SelectedColor.GetProvenance().srcRange != 0 );   // 0=FULL->PC; 1/2=LEGAL/EXTENDED->video
-					else
-						measVideo = GetConfig()->GetProfileInt("GDIGenerator","RGB_16_235",0) != 0;
+					bool measVideo = mg.video;   // 0=FULL->PC; 1/2=LEGAL/EXTENDED->video
 					if (measVideo)
 					{
 						m_meas_rd = floor(m_meas_rd*measSpan + measBlack + 0.5); //round to video levels for label
@@ -2064,12 +2069,14 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 				}
 				else
 				{
-					int refBits = GetConfig()->GetUse10bitLevels() ? 10 : 8;   // reference is transient (no provenance): generator setting
-					CodeLevels rl = CodeLevelsFor(refBits);
+					// The reference is the same patch as the reading: its codes go on the
+					// reading's own grid, as the Measure half's do (#260).
+					const ComparatorCodeGrid::Grid rg = SelectedReadingCodeGrid ( m_SelectedColor );
+					CodeLevels rl = CodeLevelsFor(rg.bits);
 					double refSpan  = rl.span;
 					double refBlack = rl.black;
 					double refFull  = rl.full;
-					if (GetConfig()->GetProfileInt("GDIGenerator","RGB_16_235",0))
+					if (rg.video)
 						trip2.Format("%d,%d,%d\nReference",((int)floor((m_ref_rd)*refSpan+0.5)+(int)refBlack),(int)(floor((m_ref_gd)*refSpan+0.5)+(int)refBlack),(int)(floor((m_ref_bd)*refSpan+0.5)+(int)refBlack));
 					else
 						trip2.Format("%d,%d,%d\nReference",((int)floor((m_ref_rd)*refFull+0.5)),(int)(floor((m_ref_gd)*refFull+0.5)),(int)(floor((m_ref_bd)*refFull+0.5)));
