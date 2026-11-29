@@ -4595,6 +4595,9 @@ void CMainView::UpdateGrid()
         dCvector.clear();
         dHvector.clear();
 		isGS = FALSE;
+		// Free measures (mode 2): whether the SELECTED column is a white match,
+		// for the comparator (RefreshSelection), which reads isGS after this pass.
+		bool bSelFreeGS = false;
 		int nCol = last_minCol - 1, nCnt = 11;
 		switch (m_displayMode)
 		{
@@ -4863,6 +4866,13 @@ void CMainView::UpdateGrid()
 					 break;
 
 				case 2:
+					 // Each free measure is judged on its own: no white match, the
+					 // page's white (the gray scale's) and no tint carried over from
+					 // the columns before it, whatever order they were taken in.
+					 isGS = FALSE;
+					 YWhite = YWhiteGray;
+					 clrSpecial1 = RGB(128,128,128);
+					 clrSpecial2 = RGB(128,128,128);
 					 x = ArrayIndexToGrayLevel ( j, nCount, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235() );
 					 aColor = GetDocument()->GetMeasure()->GetMeasurement(j);					 
 					 bSpecialRef = TRUE;
@@ -4959,6 +4969,8 @@ void CMainView::UpdateGrid()
 						refDocColor = pDataRef->GetMeasure()->GetMeasurement(j);
 					 else
 						refDocColor = noDataColor;
+					 if ( j + 1 == minCol )
+						bSelFreeGS = isGS;
 					 break;
 
 				case 3:
@@ -5283,6 +5295,12 @@ void CMainView::UpdateGrid()
 				}
 			}
 		}
+
+		// The comparator (RefreshSelection) reads isGS after this pass: on the
+		// free-measures page, the selected column's own match, not the last
+		// column's.
+		if ( m_displayMode == 2 )
+			isGS = bSelFreeGS;
 		
 		// Mode 11 summary stats are re-aggregated from the per-column cache so a
 		// narrowed (incremental) pass yields the identical summary a full rebuild
