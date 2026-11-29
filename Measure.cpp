@@ -8901,6 +8901,18 @@ CColor CMeasure::GetCC24Sat(int i)
 	return m_cc24SatMeasureArray_master[i + (iCC<=RANDOM250?(iCC * 100):(iCC==RANDOM500?PATTERN_SIZE+250:PATTERN_SIZE+250+500))];  //index increments by 100 until slot 19 (then 250 & 500 & user MAX_USER_CC_PATCH_SIZE & 2020_50)
 } 
 
+// The write-side mirror of GetCC24Sat (Measure.h). CC24MasterBandBase is the
+// offset GetCC24Sat's master read adds. A slot past the set's band is not
+// written to the master: it would land in the next set's band.
+void CMeasure::SetCC24SatShown ( int i, const CColor & aColor )
+{
+	SetCC24Sat ( i, aColor );
+	int iCC = GetConfig()->m_CCMode;
+	int j = i + CC24MasterBandBase ( iCC );
+	if ( i >= 0 && i < CC24MasterBandSize ( iCC ) && j < m_cc24SatMeasureArray_master.GetSize() )
+		m_cc24SatMeasureArray_master[j] = aColor;
+}
+
 // An aborted color-checker sweep leaves its measured patches only in the live
 // array: SweepActiveGuard clears m_binMeasure on every early return, after
 // which GetCC24Sat reads the per-set master array -- whose band is copied from

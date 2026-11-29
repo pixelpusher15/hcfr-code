@@ -6487,7 +6487,7 @@ void CMainView::OnGrayScaleGridEndEdit(NMHDR *pNotifyStruct,LRESULT* pResult)
 				 break;
 
 			case 11:
-				 GetDocument()->GetMeasure()->SetCC24Sat(pItem->iColumn-1,aColorMeasure);
+				 GetDocument()->GetMeasure()->SetCC24SatShown(pItem->iColumn-1,aColorMeasure);
 				 lHint = UPD_CC24SAT;
 				 break;
 
@@ -8265,14 +8265,14 @@ void CMainView::OnDeleteGrayscale()
                 if ( isExtPat )
                 {
     				for(j=0;j<GetConfig()->GetCColorsSize() ;j++)
-	    				GetDocument()->GetMeasure()->SetCC24Sat(j,noDataColor);
+	    				GetDocument()->GetMeasure()->SetCC24SatShown(j,noDataColor);
 	 				GetConfig()->GetCColors();
 					UpdateGrid();
                }
                 else
                 {
                     for(j=0;j< (cPat == CCSG?96:(cPat == AXIS?71:(cPat == CMS||cPat == CPS?19:24))) ;j++)
-	    				GetDocument()->GetMeasure()->SetCC24Sat(j,noDataColor);
+	    				GetDocument()->GetMeasure()->SetCC24SatShown(j,noDataColor);
                 }
 				 lHint = UPD_CC24SAT;
 				 break;

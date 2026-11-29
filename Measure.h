@@ -485,6 +485,13 @@ public:
 	void SetMagentaSat(int i,const CColor & aColor) {m_magentaSatMeasureArray[i]=aColor; m_isModified=TRUE; } 
 	CColor GetCC24Sat(int i);
 	void SetCC24Sat(int i,const CColor & aColor) {m_cc24SatMeasureArray[i]=aColor; m_isModified=TRUE; } 
+	// Writes the reading the color checker page shows for slot i of the active
+	// set: the live array (what GetCC24Sat reads during a run and for a pre-3.3.0
+	// file) and the set's band of the master (what it reads otherwise; the USER
+	// band is harvested into the active patch set on a switch and on save). Both,
+	// as the single-slot re-measure does, so the write holds whichever GetCC24Sat
+	// reads. SetCC24Sat alone writes the live array only.
+	void SetCC24SatShown(int i,const CColor & aColor);
 	CColor GetCC24MasterSat(int i) const;
 	void SetCC24MasterSat(int i,const CColor & aColor) {m_cc24SatMeasureArray_master[i]=aColor; m_isModified=TRUE; }
 	CString GetCCStr() const;
