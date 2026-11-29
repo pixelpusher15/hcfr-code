@@ -112,6 +112,21 @@ struct GridDEFigure
 	GridDEFigure() : shown(false), dE(0.0), dL(0.0), dC(0.0), dH(0.0) {}
 };
 
+// What the color checker / patch-list page's dE takes from the document and
+// the configuration rather than from the point: the same for every column of
+// the page, so a view that walks a long list asks for it once
+// (CMeasure::GetColorCheckerPageDEContext) instead of once per point.
+struct GridColorPageContext
+{
+	ColorDENorm	norm;			// GetGridColorDENorm ( 11, .. ), the list point white in its place
+	bool		listNoWhite;	// the user list's points have no white
+	bool		figureShown;	// IsDEFigureShown ( DEITP_REF_CC, .. )
+	bool		whiteFree;		// IsDEWhiteFree ( DEITP_REF_CC, .. )
+	double		hdrRefScale;	// GetHDRRefScale ()
+
+	GridColorPageContext() : listNoWhite(false), figureShown(false), whiteFree(false), hdrRefScale(1.0) {}
+};
+
 #define	DUPLGRAYLEVEL		0
 #define	DUPLNEARBLACK		1
 #define	DUPLNEARWHITE		2
@@ -564,7 +579,10 @@ public:
 	GridDEFigure GetGrayPageDE(int i, double gammaOffset) const;
 	GridDEFigure GetPrimaryPageDE(int j) const;
 	GridDEFigure GetSatPageDE(int hue, int i) const;
-	GridDEFigure GetColorCheckerPageDE(int i);	// not const: GetCC24Sat is not
+	// The color checker page's column-independent part (GridColorPageContext)
+	// is asked for once per pass and handed to each point's call.
+	GridColorPageContext GetColorCheckerPageDEContext() const;
+	GridDEFigure GetColorCheckerPageDE(int i, const GridColorPageContext & ctx);	// not const: GetCC24Sat is not
 	// Live profile-capture state (not serialized): the profiling pane pauses/observes through these
 	volatile BOOL m_bProfilePause;
 	// The capture is in its reference prologue (grayscale + primaries/secondaries/

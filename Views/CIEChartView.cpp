@@ -2711,6 +2711,8 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 	{
 		CColor ccolor;
 		CString str;
+		// the color checker page's dE set-up, once for every point below
+		const GridColorPageContext ccCtx = pDoc->GetMeasure()->GetColorCheckerPageDEContext();
 		BOOL isExtPat =( GetConfig()->m_CCMode == USER || GetConfig()->m_CCMode == CM10SAT || GetConfig()->m_CCMode == CM10SAT75 || GetConfig()->m_CCMode == CM5SAT || GetConfig()->m_CCMode == CM5SAT75 || GetConfig()->m_CCMode == CM4SAT || GetConfig()->m_CCMode == CM4SAT75 || GetConfig()->m_CCMode == CM4LUM || GetConfig()->m_CCMode == CM5LUM || GetConfig()->m_CCMode == CM10LUM || GetConfig()->m_CCMode == RANDOM250 || GetConfig()->m_CCMode == RANDOM500 || GetConfig()->m_CCMode == CM6NB || GetConfig()->m_CCMode==MASCIOR50 || GetConfig()->m_CCMode == CMDNR);
 		isExtPat = (isExtPat || GetConfig()->m_CCMode > 19);
         if (GetConfig()->m_CCMode != CCSG && !isExtPat && GetConfig()->m_CCMode != CMS && GetConfig()->m_CCMode != CPS && GetConfig()->m_CCMode != AXIS)
@@ -2724,7 +2726,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint ccRefPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc1Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 0 ) );	// the color checker page's figure
+			cc1Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 0, ccCtx ) );	// the color checker page's figure
 			DrawAlphaBitmap(pDC,cc1Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_2a:(GetConfig()->m_CCMode == SKIN?IDS_CC_2b:IDS_CC_2) );
@@ -2736,7 +2738,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc2Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 1 ) );
+			cc2Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 1, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc2Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_3a:(GetConfig()->m_CCMode == SKIN?IDS_CC_3b:IDS_CC_3) );
@@ -2748,7 +2750,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc3Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 2 ) );
+			cc3Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 2, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc3Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_4a:(GetConfig()->m_CCMode == SKIN?IDS_CC_4b:IDS_CC_4) );
@@ -2760,7 +2762,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc4Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 3 ) );
+			cc4Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 3, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc4Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_5a:(GetConfig()->m_CCMode == SKIN?IDS_CC_5b:IDS_CC_5) );
@@ -2772,7 +2774,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc5Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 4 ) );
+			cc5Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 4, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc5Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_6a:(GetConfig()->m_CCMode == SKIN?IDS_CC_6b:IDS_CC_6) );
@@ -2784,7 +2786,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc6Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 5 ) );
+			cc6Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 5, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc6Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_7a:(GetConfig()->m_CCMode == SKIN?IDS_CC_7b:IDS_CC_7) );
@@ -2796,7 +2798,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc7Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 6 ) );
+			cc7Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 6, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc7Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_8a:(GetConfig()->m_CCMode == SKIN?IDS_CC_8b:IDS_CC_8) );
@@ -2808,7 +2810,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc8Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 7 ) );
+			cc8Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 7, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc8Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_9a:(GetConfig()->m_CCMode == SKIN?IDS_CC_9b:IDS_CC_9) );
@@ -2820,7 +2822,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc9Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 8 ) );
+			cc9Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 8, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc9Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_10a:(GetConfig()->m_CCMode == SKIN?IDS_CC_10b:IDS_CC_10) );
@@ -2832,7 +2834,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc10Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 9 ) );
+			cc10Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 9, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc10Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_11a:(GetConfig()->m_CCMode == SKIN?IDS_CC_11b:IDS_CC_11) );
@@ -2844,7 +2846,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc11Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 10 ) );
+			cc11Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 10, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc11Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_12a:(GetConfig()->m_CCMode == SKIN?IDS_CC_12b:IDS_CC_12) );
@@ -2856,7 +2858,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc12Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 11 ) );
+			cc12Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 11, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc12Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_13a:(GetConfig()->m_CCMode == SKIN?IDS_CC_13b:IDS_CC_13) );
@@ -2868,7 +2870,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc13Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 12 ) );
+			cc13Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 12, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc13Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_14a:(GetConfig()->m_CCMode == SKIN?IDS_CC_14b:IDS_CC_14) );
@@ -2880,7 +2882,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc14Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 13 ) );
+			cc14Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 13, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc14Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_15a:(GetConfig()->m_CCMode == SKIN?IDS_CC_15b:IDS_CC_15) );
@@ -2892,7 +2894,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc15Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 14 ) );
+			cc15Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 14, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc15Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_16a:(GetConfig()->m_CCMode == SKIN?IDS_CC_16b:IDS_CC_16) );
@@ -2904,7 +2906,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc16Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 15 ) );
+			cc16Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 15, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc16Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_17a:(GetConfig()->m_CCMode == SKIN?IDS_CC_17b:IDS_CC_17) );
@@ -2916,7 +2918,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc17Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 16 ) );
+			cc17Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 16, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc17Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_18a:(GetConfig()->m_CCMode == SKIN?IDS_CC_18b:IDS_CC_18) );
@@ -2928,7 +2930,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc18Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 17 ) );
+			cc18Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 17, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc18Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_19a:(GetConfig()->m_CCMode == SKIN?IDS_CC_19b:IDS_CC_19) );
@@ -2940,7 +2942,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc19Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 18 ) );
+			cc19Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 18, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc19Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_20a:(GetConfig()->m_CCMode == SKIN?IDS_CC_20b:IDS_CC_20) );
@@ -2952,7 +2954,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc20Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 19 ) );
+			cc20Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 19, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc20Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_21a:(GetConfig()->m_CCMode == SKIN?IDS_CC_21b:IDS_CC_21) );
@@ -2964,7 +2966,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc21Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 20 ) );
+			cc21Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 20, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc21Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_22a:(GetConfig()->m_CCMode == SKIN?IDS_CC_22b:IDS_CC_22) );
@@ -2976,7 +2978,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc22Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 21 ) );
+			cc22Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 21, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc22Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_23a:(GetConfig()->m_CCMode == SKIN?IDS_CC_23b:IDS_CC_23) );
@@ -2988,7 +2990,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc23Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 22 ) );
+			cc23Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 22, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc23Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_24a:(GetConfig()->m_CCMode == SKIN?IDS_CC_24b:IDS_CC_24) );
@@ -3000,7 +3002,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			ccRefPoint = CCIEGraphPoint(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			cc24Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 23 ) );
+			cc24Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( 23, ccCtx ) );
 			DrawAlphaBitmap(pDC,cc24Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&ccRefPoint, FALSE, dE10);
          }
          else
@@ -3019,7 +3021,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 		    	    CCIEGraphPoint cc24Point(pDoc->GetMeasure()->GetCC24Sat(i).GetXYZValue(),
 			    					  YWhite,
 				    				  str, m_bCIEuv, m_bCIEab );
-			        cc24Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( i ) );
+			        cc24Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( i, ccCtx ) );
 			        DrawAlphaBitmap(pDC,cc24Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,&cc24PointRef, FALSE, dE10);
                 }
              }
@@ -3063,7 +3065,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 				    				  str, m_bCIEuv, m_bCIEab );
 						// The patch-list page's figure (CMeasure::GetColorCheckerPageDE): with
 						// no white none, but where white-free dE ITP shows one, as the page does.
-	    		        cc24Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( i ) );
+	    		        cc24Point.SetDE ( pDoc->GetMeasure()->GetColorCheckerPageDE ( i, ccCtx ) );
 	    		        DrawAlphaBitmap(pDC,cc24Point,&m_grayPlotBitmap,rect,pTooltip,pWnd,bListLab ? &cc24PointRef : NULL, FALSE, dE10, FALSE, bListLab);
                     }
              }

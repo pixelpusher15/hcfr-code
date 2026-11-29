@@ -9895,32 +9895,41 @@ GridDEFigure CMeasure::GetSatPageDE(int hue, int i) const
 	return GridColorPageDE ( c, raw, GetGridColorDENorm ( displayMode, nCol ), IsDEWhiteFree ( kind, nCol, true ), GetHDRRefScale() );
 }
 
-GridDEFigure CMeasure::GetColorCheckerPageDE(int i)
+GridColorPageContext CMeasure::GetColorCheckerPageDEContext() const
 {
-	GridDEFigure f;
-	const int nCol = i + 1;
+	// Nothing here depends on the column: on the color checker page
+	// GetGridColorDENorm's column test (a saturation sweep's last step) and
+	// the dE ITP rule's (the primaries' white column) do not apply.
+	GridColorPageContext ctx;
 	const int kind = DEItpKindForDisplayMode ( 11, false );
-	const CColor c = GetCC24Sat ( i );
-	CColor raw;
-	GetRefCC24Sat ( i, raw );
 	// The patch-list page (the user set): the list point white in UpdateGrid's
 	// chain's place when the rule chooses one; with none, no dE but where dE
 	// ITP needs no white. Every other set: the chain.
 	double whiteY = 0.0;
-	bool bListNoWhite = false;
 	if ( GetConfig()->m_CCMode == USER )
 	{
 		CColor listWhite;
 		const ShownWhiteSource ws = GetListPointWhiteSource ( & listWhite );
 		if ( ShownWhiteIsChosen ( ws ) )
 			whiteY = listWhite [ 1 ];
-		bListNoWhite = ( ws == SHOWN_WHITE_NONE );
+		ctx.listNoWhite = ( ws == SHOWN_WHITE_NONE );
 	}
-	const bool bWhiteFree = IsDEWhiteFree ( kind, nCol, true );
-	if ( ! PatchListPointDEShown ( bListNoWhite, IsDEFigureShown ( kind, nCol, true ), bWhiteFree )
-		 || ! c.isValid() || ! raw.isValid() )
+	ctx.norm = GetGridColorDENorm ( 11, 0, whiteY );
+	ctx.figureShown = IsDEFigureShown ( kind, 0, true );
+	ctx.whiteFree = IsDEWhiteFree ( kind, 0, true );
+	ctx.hdrRefScale = GetHDRRefScale();
+	return ctx;
+}
+
+GridDEFigure CMeasure::GetColorCheckerPageDE(int i, const GridColorPageContext & ctx)
+{
+	GridDEFigure f;
+	const CColor c = GetCC24Sat ( i );
+	CColor raw;
+	GetRefCC24Sat ( i, raw );
+	if ( ! PatchListPointDEShown ( ctx.listNoWhite, ctx.figureShown, ctx.whiteFree ) || ! c.isValid() || ! raw.isValid() )
 		return f;
-	return GridColorPageDE ( c, raw, GetGridColorDENorm ( 11, nCol, whiteY ), bWhiteFree, GetHDRRefScale() );
+	return GridColorPageDE ( c, raw, ctx.norm, ctx.whiteFree, ctx.hdrRefScale );
 }
 
 CColor CMeasure::GetMeasurement(int i) const
