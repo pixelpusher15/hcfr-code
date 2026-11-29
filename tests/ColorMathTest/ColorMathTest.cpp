@@ -12124,6 +12124,140 @@ namespace T64Itp
         if (DE_FORM_ITP != 7)
             Fail("T64(r) DE_FORM_ITP = %d, expected 7 (the combo's last item in all five satellites)", DE_FORM_ITP);
     }
+
+    // ------------------------------------------------------------------
+    // No measured white under dE ITP in PQ HDR10 (DeltaEITP.h, stage 3).
+    // ------------------------------------------------------------------
+
+    // (s) Shown or not, by (form, PQ, white present), literal tables from an
+    // independent restatement (literals3.py). Per kind, 24 characters: forms
+    // 0,3,5,6,7,8 x PQ off/on x white absent/present. Formulas 0-6 (and an
+    // out-of-range 8) follow the site's white rule; dE ITP is shown without a
+    // white only in PQ, for an established reference that is not the gray scale.
+    static void CheckWhiteFreeTables()
+    {
+        static const int forms[6] = { 0, 3, 5, 6, 7, 8 };
+        struct Facts { bool man, mas, anc; const char * table[6]; };
+        static const Facts facts[2] = {
+            { false, false, true, {
+                "010101010101010101010101",   // GRAY
+                "010101010101010101110101",   // PRIMARY
+                "010101010101010101110101",   // SAT
+                "010101010101010101110101",   // CC
+                "010101010101010101110101",   // PROFILE
+                "010101010101010101000101" } },// FREE_MATCH
+            { true, true, false, {
+                "010101010101010101010101",   // GRAY
+                "010101010101010101000101",   // PRIMARY
+                "010101010101010101000101",   // SAT
+                "010101010101010101000101",   // CC
+                "010101010101010101110101",   // PROFILE
+                "010101010101010101000101" } },// FREE_MATCH
+        };
+        for (int f = 0; f < 2; ++f)
+            for (int kind = 0; kind < 6; ++kind)
+                for (int fi = 0; fi < 6; ++fi)
+                    for (int pq = 0; pq <= 1; ++pq)
+                        for (int white = 0; white <= 1; ++white)
+                        {
+                            const int idx = fi * 4 + pq * 2 + white;
+                            const bool want = facts[f].table[kind][idx] == '1';
+                            const bool got = DEFigureShownWithWhite(forms[fi], kind, pq != 0, facts[f].man, facts[f].mas, facts[f].anc, white != 0);
+                            if (got != want)
+                                Fail("T64(s) DEFigureShownWithWhite(form %d, kind %d, pq %d, manual %d, mascior %d, anchored %d, white %d) = %d, expected %d",
+                                     forms[fi], kind, pq, facts[f].man, facts[f].mas, facts[f].anc, white, got, want);
+                            // white-free = shown without a white under dE ITP, nothing else
+                            const bool wantFree = ( forms[fi] == 7 ) && ( white == 0 ) && want;
+                            if (white == 0 && DEItpWhiteFree(forms[fi], kind, pq != 0, facts[f].man, facts[f].mas, facts[f].anc) != wantFree)
+                                Fail("T64(s) DEItpWhiteFree(form %d, kind %d, pq %d, manual %d, mascior %d, anchored %d) = %d, expected %d",
+                                     forms[fi], kind, pq, facts[f].man, facts[f].mas, facts[f].anc, !wantFree, wantFree);
+                        }
+        // the dE rows of the grid
+        for (int c = 0; c <= 8; ++c)
+            for (int dr = 0; dr <= 1; ++dr)
+            {
+                const bool want = ( c == 3 ) || ( dr == 1 && c == 5 );
+                if (DEItpRowIsDE(c, dr != 0) != want)
+                    Fail("T64(s) DEItpRowIsDE(%d, dataRef %d) = %d, expected %d", c, dr, !want, want);
+            }
+    }
+
+    // (t) White independence through the real GetDeltaE. Each site family's
+    // whites as the site computes them in PQ HDR10 (tm = 94.37844, raw
+    // reference 1.0 = 10000 cd/m2, references carried at s = 10000/tm as every
+    // PQ site carries them) for a white of 203 cd/m2, the same white 7% high,
+    // and no white:
+    //   grid / levels / exports (markScale form): (W, W/tm); no white: the
+    //     chain's stand-in (1000, the target peak) -> (1000, 1000/tm)
+    //   ColorDENorm with whiteY <= 0 (viewer, SatLumShift): (0, 1.0), which
+    //     GetDeltaE turns into (120, 1.0)
+    //   GetPrimaryDENorm, diffuse-anchored: (W, W/tm); no white: (-1, -1/tm),
+    //     which GetDeltaE turns into (120, 1.0)
+    //   profile (ComputeProfileDEEx): (W, W/tm); no white: (0, 1.0)
+    // After DEItpSpendWhites(true, s) every state must give the SAME double,
+    // equal to the true-nits 2.2819322905434656 within 1e-9 (the reference lands
+    // on raw * 10000 to rounding: 1e-12 relative is asserted on it). Without the
+    // spend (the defect) the no-white state is off by more than 0.01.
+    // DEItpSpendWhites(false, ...) leaves the whites exactly as they were.
+    static void CheckWhiteIndependence()
+    {
+        const double tm = 94.37844, s = 10000.0 / tm, W = 203.0;
+        double ref[3], raw[3];
+        for (int k = 0; k < 3; ++k) { raw[k] = kRefXYZ[k] / 10000.0; ref[k] = raw[k] * s; }
+        struct State { double yw, ywr; };
+        // defect: the no-white spelling breaks the YWhite / YWhiteRef = tm ratio
+        // the white-present one keeps (the grid's stand-in keeps it, so the
+        // grid's number only moved by rounding; the others are off by far more).
+        struct Family { const char * name; State st[3]; bool defect; };
+        const Family fam[4] = {
+            { "grid markScale form",       { { W, W / tm }, { 1.07 * W, 1.07 * W / tm }, { 1000.0, 1000.0 / tm } }, false },
+            { "ColorDENorm, whiteY <= 0",  { { W, W / tm }, { 1.07 * W, 1.07 * W / tm }, { 0.0, 1.0 } },           true },
+            { "GetPrimaryDENorm anchored", { { W, W / tm }, { 1.07 * W, 1.07 * W / tm }, { -1.0, -1.0 / tm } },     true },
+            { "profile",                   { { W, W / tm }, { 1.07 * W, 1.07 * W / tm }, { 0.0, 1.0 } },           true },
+        };
+        static const char * stName[3] = { "white 203", "white 7% high", "no white" };
+        for (int f = 0; f < 4; ++f)
+        {
+            double v[3], raw7[3];
+            for (int i = 0; i < 3; ++i)
+            {
+                double yw = fam[f].st[i].yw, ywr = fam[f].st[i].ywr;
+                raw7[i] = Form7(yw, ref, ywr, UHDTV2, false, 0);
+                // the inline spelling the sites use must equal the in-place one
+                const double ywInline = DEItpSpendYWhite(true, s, yw), ywrInline = DEItpSpendYWhiteRef(true, s, ywr);
+                DEItpSpendWhites(true, s, yw, ywr);
+                if (ywInline != yw || ywrInline != ywr || yw != 10000.0 || ywr != s)
+                    Fail("T64(t) %s, %s: spent whites (%.17g, %.17g), inline (%.17g, %.17g), expected (10000, %.17g)",
+                         fam[f].name, stName[i], yw, ywr, ywInline, ywrInline, s);
+                v[i] = Form7(yw, ref, ywr, UHDTV2, false, 0);
+                double mN[3], rN[3];
+                DeltaEITPNitsFromDEArgs(kMeasXYZ, ref, yw, ywr, mN, rN);
+                for (int k = 0; k < 3; ++k)
+                    if (fabs(rN[k] - raw[k] * 10000.0) > 1e-12 * raw[k] * 10000.0)
+                        Fail("T64(t) %s, %s: reference[%d] = %.17g cd/m2, expected raw * 10000 = %.17g (1e-12 relative)",
+                             fam[f].name, stName[i], k, rN[k], raw[k] * 10000.0);
+                if (!Near(v[i], 2.2819322905434656, 1e-9))
+                    Fail("T64(t) %s, %s: form 7 = %.17g, expected the true-nits 2.2819322905434656 (tol 1e-9)", fam[f].name, stName[i], v[i]);
+            }
+            if (v[1] != v[0] || v[2] != v[0])
+                Fail("T64(t) %s: form 7 = %.17g / %.17g / %.17g for %s / %s / %s, expected bit-identical",
+                     fam[f].name, v[0], v[1], v[2], stName[0], stName[1], stName[2]);
+            if (fam[f].defect && !(fabs(raw7[2] - raw7[0]) > 0.01))
+                Fail("T64(t) %s: without the spend, no white %.17g vs white %.17g: expected the defect (> 0.01) to show",
+                     fam[f].name, raw7[2], raw7[0]);
+        }
+        // not white-free: untouched, bit for bit
+        double yw = 203.0, ywr = 203.0 / tm;
+        DEItpSpendWhites(false, s, yw, ywr);
+        if (yw != 203.0 || ywr != 203.0 / tm)
+            Fail("T64(t) DEItpSpendWhites(false) moved the whites to (%.17g, %.17g)", yw, ywr);
+        if (DEItpSpendYWhite(false, s, 203.0) != 203.0 || DEItpSpendYWhiteRef(false, s, 203.0 / tm) != 203.0 / tm)
+            Fail("T64(t) DEItpSpendYWhite/YWhiteRef(false) moved a white");
+        yw = 203.0; ywr = 1.0;
+        DEItpSpendWhites(true, 0.0, yw, ywr);
+        if (yw != 203.0 || ywr != 1.0)
+            Fail("T64(t) DEItpSpendWhites(true, refScale 0) moved the whites to (%.17g, %.17g)", yw, ywr);
+    }
 }
 
 static void RunT64()
@@ -12145,6 +12279,8 @@ static void RunT64()
     T64Itp::CheckForm7Components();
     T64Itp::CheckFormRange();
     T64Itp::CheckSiteFunctions();
+    T64Itp::CheckWhiteFreeTables();
+    T64Itp::CheckWhiteIndependence();
 }
 
 int main(int argc, char* argv[])

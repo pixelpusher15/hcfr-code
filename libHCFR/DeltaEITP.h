@@ -152,4 +152,47 @@ int DEItpKindForDisplayMode ( int displayMode, bool grayReference );
 // only when DEItpReferenceKnown says so.
 bool DEFigureShownFor ( int dE_form, int kind, bool pqHdr10, bool manualGenerator, bool masciorCC, bool primaryDiffuseAnchored );
 
+/////////////////////////////////////////////////////////////////////////////
+// No measured white under dE ITP in PQ HDR10.
+//
+// The formulas 0-6 divide by a white, so a site with no measured white shows
+// no dE (the patch-list rule of #284/#287, ListPointDEWhiteY). Under dE ITP in
+// PQ HDR10 the target is the absolute PQ value and no white enters: for a
+// reference whose cd/m2 is established (DEItpReferenceKnown) and that is not
+// entered relative to a white (the gray scale is: its target is handed as
+// target / gray white), the figure is shown with or without a white, and is
+// the same number either way. Everywhere else (SDR and the other non-PQ
+// modes, where dE ITP is anchored to the measured white; formulas 0-6) the
+// sites keep their rules exactly.
+/////////////////////////////////////////////////////////////////////////////
+
+// True when the figure needs no measured white: dE ITP, PQ HDR10, an
+// established reference, and a kind other than DEITP_REF_GRAY.
+bool DEItpWhiteFree ( int dE_form, int kind, bool pqHdr10, bool manualGenerator, bool masciorCC, bool primaryDiffuseAnchored );
+
+// Whether a site shows its dE figure, whitePresent telling whether the site
+// has the measured white it otherwise needs: DEFigureShownFor, and either a
+// white or DEItpWhiteFree.
+bool DEFigureShownWithWhite ( int dE_form, int kind, bool pqHdr10, bool manualGenerator, bool masciorCC, bool primaryDiffuseAnchored, bool whitePresent );
+
+// The whites a site hands GetDeltaE. whiteFree (DEItpWhiteFree): the site's
+// reference carries refScale over the raw 1.0 = 10000 cd/m2 convention
+// (CMeasure::GetHDRRefScale for the saturation, color checker and profile
+// references and the diffuse-white-relative primaries), and YWhite = 10000,
+// YWhiteRef = refScale make DeltaEITPNitsFromDEArgs give
+// reference * (10000 / refScale) = raw * 10000 (to rounding) from values no
+// measured white enters, so the result is bit-identical whatever white the
+// site had, or none. Not whiteFree, or refScale not positive: the whites are
+// left exactly as the site computed them.
+void DEItpSpendWhites ( bool whiteFree, double refScale, double & YWhite, double & YWhiteRef );
+// The same, one white at a time, for a call written inline:
+//   GetDeltaE ( DEItpSpendYWhite ( f, s, YWhite ), ref, DEItpSpendYWhiteRef ( f, s, YWhiteRef ), ... )
+double DEItpSpendYWhite ( bool whiteFree, double refScale, double YWhite );
+double DEItpSpendYWhiteRef ( bool whiteFree, double refScale, double YWhiteRef );
+
+// Whether a grid row (GetItemText's component) is a dE: the dE (3), and with
+// a data reference document the dE against it (5). The rows a missing white
+// blanks that are not a dE (luminance against the white, ...) stay blank.
+bool DEItpRowIsDE ( int component, bool hasDataRef );
+
 #endif // DELTAEITP_H_INCLUDED

@@ -174,3 +174,39 @@ bool DEFigureShownFor ( int dE_form, int kind, bool pqHdr10, bool manualGenerato
 		return true;
 	return DEItpReferenceKnown ( kind, pqHdr10, manualGenerator, masciorCC, primaryDiffuseAnchored );
 }
+
+bool DEItpWhiteFree ( int dE_form, int kind, bool pqHdr10, bool manualGenerator, bool masciorCC, bool primaryDiffuseAnchored )
+{
+	if ( dE_form != DE_FORM_ITP || !pqHdr10 || kind == DEITP_REF_GRAY )
+		return false;
+	return DEItpReferenceKnown ( kind, pqHdr10, manualGenerator, masciorCC, primaryDiffuseAnchored );
+}
+
+bool DEFigureShownWithWhite ( int dE_form, int kind, bool pqHdr10, bool manualGenerator, bool masciorCC, bool primaryDiffuseAnchored, bool whitePresent )
+{
+	if ( !DEFigureShownFor ( dE_form, kind, pqHdr10, manualGenerator, masciorCC, primaryDiffuseAnchored ) )
+		return false;
+	return whitePresent || DEItpWhiteFree ( dE_form, kind, pqHdr10, manualGenerator, masciorCC, primaryDiffuseAnchored );
+}
+
+double DEItpSpendYWhite ( bool whiteFree, double refScale, double YWhite )
+{
+	return ( whiteFree && refScale > 0.0 ) ? 10000.0 : YWhite;
+}
+
+double DEItpSpendYWhiteRef ( bool whiteFree, double refScale, double YWhiteRef )
+{
+	return ( whiteFree && refScale > 0.0 ) ? refScale : YWhiteRef;
+}
+
+void DEItpSpendWhites ( bool whiteFree, double refScale, double & YWhite, double & YWhiteRef )
+{
+	const double yw = DEItpSpendYWhite ( whiteFree, refScale, YWhite );
+	YWhiteRef = DEItpSpendYWhiteRef ( whiteFree, refScale, YWhiteRef );
+	YWhite = yw;
+}
+
+bool DEItpRowIsDE ( int component, bool hasDataRef )
+{
+	return component == 3 || ( hasDataRef && component == 5 );
+}

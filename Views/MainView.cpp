@@ -3730,9 +3730,14 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 
 					CColorReference  bRef = ((GetColorReference().m_standard == UHDTV3 || GetColorReference().m_standard == UHDTV4)?ContainerTransportReference(GetColorReference()):(GetColorReference().m_standard == HDTVa || GetColorReference().m_standard == HDTVb)?CColorReference(HDTV):GetColorReference());
 
-					str.Format("%.1f",aMeasure.GetDeltaE ( YWhite, aReference, RefWhite, bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight ) );
-					dE=aMeasure.GetDeltaE ( YWhite, aReference, RefWhite, bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight );
-					dL=aMeasure.GetDeltaLCH ( YWhite, aReference, RefWhite, bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight, dC, dH );
+					// dE ITP in PQ HDR10: no measured white enters the figure
+					// (CMeasure::IsDEWhiteFree, DEItpSpendYWhite); every other
+					// formula and mode: exactly the whites above.
+					const bool bItpWhiteFree = GetDocument()->GetMeasure()->IsDEWhiteFree ( DEItpKindForDisplayMode ( m_displayMode, false ), nCol, true );
+					const double sItp = GetDocument()->GetMeasure()->GetHDRRefScale();
+					str.Format("%.1f",aMeasure.GetDeltaE ( DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight ) );
+					dE=aMeasure.GetDeltaE ( DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight );
+					dL=aMeasure.GetDeltaLCH ( DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight, dC, dH );
                     dEvector.push_back(isNan(dE)?dEavg:dE);
                     dLvector.push_back(isNan(dL)?dLavg:dL);
                     dCvector.push_back(isNan(dC)?dCavg:dC);
@@ -5151,6 +5156,19 @@ void CMainView::UpdateGrid()
 					// The patch-list page with no white: the rows the white makes
 					// (PatchListRowUsesWhite; under HDR10 the luminance rows are
 					// absolute and stay), the same way.
+					// dE ITP in PQ HDR10 (CMeasure::IsDEWhiteFree): a dE row that is blank
+					// ONLY for want of a white (a primaries column read from a list with
+					// no white, a patch-list point with no list white) gets its figure
+					// back after the blank block below; the comparator keeps the no-white
+					// state that block gives it, and the white-relative rows stay empty.
+					const PrimaryPageColumnRead pageReadItp = ( m_displayMode == 1 )
+						? PrimaryPageColumnSource ( j, pageChoice[0], pageChoice[1], bPageChosenWhite, bPageNoWhite ) : PRIMARY_PAGE_DEDICATED;
+					const bool bNoWhiteBlankOnly = ( m_displayMode == 1 )
+						? ( pageReadItp == PRIMARY_PAGE_LIST_NO_WHITE && ! PrimaryPageCellShown ( pageReadItp, i, pDataRef != NULL ) )
+						: ( bListNoWhite && PatchListRowUsesWhite ( i, pDataRef != NULL, isHDR ) );
+					const bool bItpRefill = bNoWhiteBlankOnly && DEItpRowIsDE ( i, pDataRef != NULL )
+						&& GetDocument()->GetMeasure()->IsDEFigureShown ( DEItpKindForDisplayMode ( m_displayMode, false ), j+1, true )
+						&& GetDocument()->GetMeasure()->IsDEWhiteFree ( DEItpKindForDisplayMode ( m_displayMode, false ), j+1, true );
 					const bool bPageRowBlank = ( m_displayMode == 1 && ! PrimaryPageCellShown (
 						PrimaryPageColumnSource ( j, pageChoice[0], pageChoice[1], bPageChosenWhite, bPageNoWhite ), i, pDataRef != NULL ) )
 						|| ( bListNoWhite && PatchListRowUsesWhite ( i, pDataRef != NULL, isHDR ) )
@@ -5195,6 +5213,18 @@ void CMainView::UpdateGrid()
 									m_YWhite = YWhite;
 							}
 						}
+					}
+					if ( bItpRefill )
+					{
+						// the figure, its highlight and its share of the averages; the
+						// comparator state the blank block set is kept as it was
+						const CColor keepRef = m_RefColor;
+						const double keepRefWhite = m_RefWhite, keepYWhite = m_YWhite, keepDE = m_dE;
+						Item.strText = GetItemText ( aColor, YWhite, refColor, refDocColor, YWhiteRefDoc, i, j+1, Offset, isGS );
+						m_RefColor = keepRef;
+						m_RefWhite = keepRefWhite;
+						m_YWhite = keepYWhite;
+						m_dE = keepDE;
 					}
 				}
 				

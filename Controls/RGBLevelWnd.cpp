@@ -313,7 +313,9 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 				white = listWhite;
 			else if ( PatchListLevelsHidden ( listWhiteSource, GetConfig()->m_GammaOffsetType == 5 ) )
 				m_bHasReference = FALSE;
-			else if ( PatchListLevelsDEHidden ( listWhiteSource, GetConfig()->m_GammaOffsetType == 5 ) )
+			// dE ITP in PQ HDR10 needs no white (CMeasure::IsDEWhiteFree): the dE stays
+			else if ( PatchListLevelsDEHidden ( listWhiteSource, GetConfig()->m_GammaOffsetType == 5 )
+					  && ! m_pDocument->GetMeasure()->IsDEWhiteFree ( DEITP_REF_CC, minCol, true ) )
 				m_bNoDE = TRUE;
 		}
 		
@@ -611,8 +613,10 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 		// m_bLumaMode FALSE is the gray branch (gray scale or a white match).
 		if ( ! m_pDocument->GetMeasure()->IsDEFigureShown ( DEItpKindForDisplayMode ( m_displayMode, ! m_bLumaMode ), minCol, true ) )
 			m_bNoDE = TRUE;
+		// dE ITP in PQ HDR10: no measured white enters the figure (DEItpSpendYWhite)
+		const bool bItpWhiteFree = m_pDocument->GetMeasure()->IsDEWhiteFree ( DEItpKindForDisplayMode ( m_displayMode, ! m_bLumaMode ), minCol, true );
 		// the grid's gray-world weight: none in PQ
-		m_dEValue = dERef.isValid()?float(m_pRefColor->GetDeltaE(YWhite, dERef, RefWhite, cRef, GetConfig()->m_dE_form, !m_bLumaMode, GetConfig()->m_GammaOffsetType == 5 ? 3 : GetConfig()->gw_Weight )):0 ;
+		m_dEValue = dERef.isValid()?float(m_pRefColor->GetDeltaE(DEItpSpendYWhite ( bItpWhiteFree, m_pDocument->GetMeasure()->GetHDRRefScale(), YWhite ), dERef, DEItpSpendYWhiteRef ( bItpWhiteFree, m_pDocument->GetMeasure()->GetHDRRefScale(), RefWhite ), cRef, GetConfig()->m_dE_form, !m_bLumaMode, GetConfig()->m_GammaOffsetType == 5 ? 3 : GetConfig()->gw_Weight )):0 ;
     } //have valid m_prefcolor
 	else
 	{

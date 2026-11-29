@@ -297,6 +297,23 @@ void C3DColorView::ToModel(const ColorXYZ & xyz, double whiteY, CColorReference 
 
 // One measured colour -> one ScenePoint (model coordinate + display colours +
 // target/dE when a reference exists); silently drops no-data samples.
+// dE ITP in PQ HDR10 with no measured white entering (DEItpSpendWhites): the
+// dE of reading c against a raw (1.0 = 10000 cd/m2) reference, carried at
+// refScale (GetHDRRefScale) exactly as the measures grid carries it, so the
+// viewer and the grid give the same double. -1 (no override) without data.
+static double ViewerItpWhiteFreeDE ( const CColor & c, const CColor & rawRef, double refScale, const CColorReference & cref )
+{
+	if ( !c.isValid() || !rawRef.isValid() )
+		return -1.0;
+	CColor r = rawRef;
+	r.SetX( rawRef.GetX() * refScale );
+	r.SetY( rawRef.GetY() * refScale );
+	r.SetZ( rawRef.GetZ() * refScale );
+	double yw = 0.0, ywr = 1.0;
+	DEItpSpendWhites ( true, refScale, yw, ywr );
+	return c.GetDeltaE( yw, r, ywr, cref, GetConfig()->m_dE_form, false, 0 );
+}
+
 void C3DColorView::AppendMeasure(const CColor & c, double whiteY, CColorReference & ref,
 								 const CColor & dETarget, const CColor & markerTarget,
 								 bool isGS, double ywForDE, const wchar_t * label,
@@ -781,7 +798,10 @@ void C3DColorView::BuildScene()
 			continue;
 		}
 		const PrimaryDENorm pn = pMeasure->GetPrimaryDENorm( yWhite, nCol );
-		const double dE = c.GetDeltaE( pn.yWhite, refC, pn.refWhite, pageDERef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		// dE ITP in PQ HDR10: no measured white enters (DEItpSpendYWhite)
+		const bool bItpWhiteFree = pMeasure->IsDEWhiteFree( DEITP_REF_PRIMARY, nCol, true );
+		const double dE = c.GetDeltaE( DEItpSpendYWhite ( bItpWhiteFree, pMeasure->GetHDRRefScale(), pn.yWhite ), refC,
+									   DEItpSpendYWhiteRef ( bItpWhiteFree, pMeasure->GetHDRRefScale(), pn.refWhite ), pageDERef, GetConfig()->m_dE_form, false, pn.gwWeight );
 		// The same grading in the YWhiteRef = 1.0 form AppendMeasure plots by:
 		// the measurement over pn.yWhite against refDE = refC / refWhite. The
 		// marker is not free (see the saturation block below): an on-target patch
@@ -831,6 +851,10 @@ void C3DColorView::BuildScene()
 	const ColorDENorm satNorm = pMeasure->GetColorDENorm( 5 );	// any saturation mode
 	const double satDEWhite = ( satNorm.whiteY > 0.0 ) ? satNorm.whiteY : whiteY;
 	const double satDEScale = satNorm.deScale;
+	// dE ITP in PQ HDR10: the saturation dE needs no measured white and is
+	// computed on the reference at GetHDRRefScale (ViewerItpWhiteFreeDE).
+	const bool satItpFree = pMeasure->IsDEWhiteFree( DEITP_REF_SAT, 0, false );
+	const double itpRefScale = pMeasure->GetHDRRefScale();
 	// Marker geometry, DERIVED from the dE scale rather than taken beside it.
 	// AppendMeasure plots the marker at refMark * whiteY, while GetDeltaE grades
 	// refDE against c / satDEWhite; a patch measuring exactly on target draws no
@@ -885,7 +909,8 @@ void C3DColorView::BuildScene()
 				}
 				wchar_t lbl[64];
 				swprintf( lbl, 64, L"%s %d%% sat @ %d%% stim", hueName[h], (int)( satRatio * 100.0 + 0.5 ), stimPct );
-				AppendMeasure( set.sat[h][i], whiteY, ref, refDE, refMark, false, satDEWhite, lbl, SRC_SAT, i, h, L );
+				const double satItpDE = satItpFree ? ViewerItpWhiteFreeDE( set.sat[h][i], refC, itpRefScale, ref ) : -1.0;
+				AppendMeasure( set.sat[h][i], whiteY, ref, refDE, refMark, false, satDEWhite, lbl, SRC_SAT, i, h, L, satItpDE );
 			}
 		}
 	}
@@ -910,6 +935,11 @@ void C3DColorView::BuildScene()
 	// get GetColorDENorm( 11 ) exactly.
 	ColorDENorm ccNorm;
 	const bool ccHasWhite = pMeasure->GetListPointDENorm( &ccNorm );
+	// dE ITP in PQ HDR10: a list point's dE needs no white (IsDEWhiteFree), so
+	// it keeps its target with or without one, marked at GetHDRRefScale (the
+	// PQ marker scale) when there is no white to derive the marker from.
+	const bool ccItpFree = pMeasure->IsDEWhiteFree( DEITP_REF_CC, 0, false );
+	const double ccItpRefScale = pMeasure->GetHDRRefScale();
 	const double ccDEWhite   = ( ccNorm.whiteY > 0.0 ) ? ccNorm.whiteY : whiteY;
 	// Unconditional, like the saturation block: a bare 1.0 here would leave the
 	// dE reference unscaled while the marker still plots at * 100 for a Mascior
@@ -931,14 +961,15 @@ void C3DColorView::BuildScene()
 			continue;
 		CColor refC;
 		pMeasure->GetRefCC24Sat( i, refC );
-		if ( !ccHasWhite )
+		if ( !ccHasWhite && !ccItpFree )
 			refC = noDataColor;	// no white: AppendMeasure gives no target, no dE
 		CColor refMark = refC, refDE = refC;
 		if ( refC.isValid() )
 		{
-			refMark.SetX( refC.GetX() * ccMarkScale );
-			refMark.SetY( refC.GetY() * ccMarkScale );
-			refMark.SetZ( refC.GetZ() * ccMarkScale );
+			const double markS = ( !ccHasWhite && ccItpFree ) ? ccItpRefScale : ccMarkScale;
+			refMark.SetX( refC.GetX() * markS );
+			refMark.SetY( refC.GetY() * markS );
+			refMark.SetZ( refC.GetZ() * markS );
 			refDE.SetX( refC.GetX() * ccDEScale );
 			refDE.SetY( refC.GetY() * ccDEScale );
 			refDE.SetZ( refC.GetZ() * ccDEScale );
@@ -949,7 +980,8 @@ void C3DColorView::BuildScene()
 			swprintf( lbl, 48, L"%S", ccName.c_str() );
 		else
 			swprintf( lbl, 48, L"Color checker #%d", i + 1 );
-		AppendMeasure( c, whiteY, ref, refDE, refMark, false, ccDEWhite, lbl, SRC_CC24, i );
+		const double ccItpDE = ccItpFree ? ViewerItpWhiteFreeDE( c, refC, ccItpRefScale, ref ) : -1.0;
+		AppendMeasure( c, whiteY, ref, refDE, refMark, false, ccDEWhite, lbl, SRC_CC24, i, 0, 0, ccItpDE );
 	}
 
 	// Free measures. Shared with the incremental UPD_FREEMEASUREAPPENDED path.

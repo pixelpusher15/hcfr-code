@@ -514,6 +514,11 @@ public:
 	// pane, the exports, GetPrimaryDENorm); false for the unified ColorDENorm
 	// consumers (the 3D viewer's saturation and color checker points).
 	bool IsDEFigureShown(int kind, int nCol, bool manualConvention) const;
+	// dE ITP in PQ HDR10 with an established reference that is not entered
+	// relative to a white (DEItpWhiteFree, DeltaEITP.h): the figure needs no
+	// measured white, is shown without one, and spends the whites
+	// DEItpSpendWhites gives for GetHDRRefScale(). Same arguments as above.
+	bool IsDEWhiteFree(int kind, int nCol, bool manualConvention) const;
 	// Live profile-capture state (not serialized): the profiling pane pauses/observes through these
 	volatile BOOL m_bProfilePause;
 	// The capture is in its reference prologue (grayscale + primaries/secondaries/
