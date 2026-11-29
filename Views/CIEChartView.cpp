@@ -3157,6 +3157,7 @@ CCIEChartView::CCIEChartView()
 	m_chartMode = -1;
 	m_chartEdit = -1;
 	m_chartdE10 = 0.0;
+	m_chartGridPasses = 0;
 	m_chartSelValid = FALSE;
 	m_gestureStartDist = 0.0;
 	m_gestureStartZoom = 1000;
@@ -3383,6 +3384,13 @@ void CCIEChartView::OnDraw(CDC* pDC)
 	int curMode = pMainView -> m_displayMode;
 	int curEdit = pMainView -> m_editCheckButton.GetCheck();
 	double curdE10 = pMainView -> dE10min;
+	// The hover's dE, its dL / dC / dH, whether it has a dE line and the worst-
+	// dE markers are the grid's figures (CMeasure's grid-figure functions),
+	// fixed when the chart renders. Any grid pass since then can have moved
+	// them - a preferences change reaches the grid by a path that sends this
+	// view no update hint (ApplySettings' WM_SYSCOLORCHANGE) - so a pass makes
+	// the retained chart stale.
+	unsigned int curGridPasses = pMainView -> m_nGridPasses;
 	BOOL selValid = pDoc -> m_SelectedColor.isValid();
 	ColorXYZ selColor;
 	if ( selValid )
@@ -3390,7 +3398,7 @@ void CCIEChartView::OnDraw(CDC* pDC)
 
 	BOOL bSigMatch = refrect.Width() == m_chartW && refrect.Height() == m_chartH
 		&& GetUserInfo() == m_chartUserInfo
-		&& curMode == m_chartMode && curEdit == m_chartEdit && curdE10 == m_chartdE10
+		&& curMode == m_chartMode && curEdit == m_chartEdit && curdE10 == m_chartdE10 && curGridPasses == m_chartGridPasses
 		&& selValid == m_chartSelValid
 		&& ( !selValid || ( selColor[0] == m_chartSel[0] && selColor[1] == m_chartSel[1] && selColor[2] == m_chartSel[2] ) );
 
@@ -3439,6 +3447,7 @@ void CCIEChartView::OnDraw(CDC* pDC)
 		m_chartMode = curMode;
 		m_chartEdit = curEdit;
 		m_chartdE10 = curdE10;
+		m_chartGridPasses = curGridPasses;
 		m_chartSelValid = selValid;
 		m_chartSel = selColor;
 		m_chartSweepGen = pDoc->GetMeasure()->SweepShownGeneration();

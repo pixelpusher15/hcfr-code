@@ -241,6 +241,7 @@ protected:
 	int		m_chartMode;
 	int		m_chartEdit;
 	double	m_chartdE10;
+	unsigned int	m_chartGridPasses;	// CMainView::m_nGridPasses at the last full render
 	BOOL	m_chartSelValid;
 	ColorXYZ	m_chartSel;
 	// CMeasure::SweepShownGeneration at the last full DrawChart: a sweep that
