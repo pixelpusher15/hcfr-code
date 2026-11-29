@@ -40,6 +40,8 @@ class CDataSetDoc;
 
 #include "PrimarySet.h"	// ShownPrimaryState
 
+struct GridDEFigure;	// Measure.h
+
 class CCIEGraphPoint
 {
 // Operations
@@ -50,6 +52,11 @@ public:
 	CPoint GetGraphPoint(CRect rect) const;
     ColorXYZ GetNormalizedColor() const {return m_color;}
     ColorXYZ GetAbsoluteColor() const {return a_color;}
+	// The dE the measures grid prints for this reading (CMeasure's grid-figure
+	// functions: GetGrayPageDE, GetPrimaryPageDE, GetSatPageDE,
+	// GetColorCheckerPageDE), set where the point is built; the hover only
+	// prints it.
+	void SetDE(const GridDEFigure & f);
 
 // Attributes
 public:
@@ -61,6 +68,8 @@ public:
 	BOOL	bCIEab;
     ColorXYZ m_color;
     ColorXYZ a_color;
+	bool	bDE;			// SetDE: the grid shows a dE for the reading
+	double	dE, dL, dC, dH;	// that dE and its components
 };
 
 namespace Gdiplus { class Graphics; }
