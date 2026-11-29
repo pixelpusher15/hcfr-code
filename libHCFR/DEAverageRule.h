@@ -33,7 +33,7 @@
 //  - any other target: a luminance that is not above zero (a 0,0,0 patch in a
 //    color checker set or a patch list, in SDR).
 //
-// Pure C++, no MFC, header only. ColorMathTest T67 checks every branch.
+// Pure C++, no MFC, header only. ColorMathTest T68 checks every branch.
 
 #if !defined(DEAVERAGERULE_H_INCLUDED_)
 #define DEAVERAGERULE_H_INCLUDED_

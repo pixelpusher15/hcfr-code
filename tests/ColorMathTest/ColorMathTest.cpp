@@ -13847,7 +13847,7 @@ static void RunT64()
 }
 
 //////////////////////////////////////////////////////////////////////////
-// T67 - which graded patches enter a dE average (libHCFR/DEAverageRule.h).
+// T68 - which graded patches enter a dE average (libHCFR/DEAverageRule.h).
 //   (a) IsBlackTarget: no light in the target luminance, NaN included.
 //   (b) IsGraySeriesBlackSlot: the 0% slot of the gray scale and near black
 //       only (near white starts at a light gray; a free measure has no slot).
@@ -13858,7 +13858,7 @@ static void RunT64()
 //////////////////////////////////////////////////////////////////////////
 #include "../../libHCFR/DEAverageRule.h"
 
-namespace T67Avg
+namespace T68Avg
 {
     static void CheckBlackTarget()
     {
@@ -13876,7 +13876,7 @@ namespace T67Avg
         };
         for (auto & r : rows)
             if (DEAverageRule::IsBlackTarget(r.y) != r.expect)
-                Fail("T67(a) IsBlackTarget(%s) = %d, expected %d", r.what, !r.expect, r.expect);
+                Fail("T68(a) IsBlackTarget(%s) = %d, expected %d", r.what, !r.expect, r.expect);
     }
 
     static void CheckGrayBlackSlot()
@@ -13891,7 +13891,7 @@ namespace T67Avg
         };
         for (auto & r : rows)
             if (DEAverageRule::IsGraySeriesBlackSlot(r.startsAtBlack, r.slot) != r.expect)
-                Fail("T67(b) IsGraySeriesBlackSlot(%s) = %d, expected %d", r.what, !r.expect, r.expect);
+                Fail("T68(b) IsGraySeriesBlackSlot(%s) = %d, expected %d", r.what, !r.expect, r.expect);
     }
 
     static void CheckCounts()
@@ -13904,7 +13904,7 @@ namespace T67Avg
         };
         for (auto & r : trows)
             if (DEAverageRule::TargetCounts(r.targetValid, r.blackTarget) != r.expect)
-                Fail("T67(c) TargetCounts(valid=%d, black=%d) = %d, expected %d",
+                Fail("T68(c) TargetCounts(valid=%d, black=%d) = %d, expected %d",
                      r.targetValid, r.blackTarget, !r.expect, r.expect);
 
         const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -13920,7 +13920,7 @@ namespace T67Avg
         };
         for (auto & r : rows)
             if (DEAverageRule::Counts(r.targetValid, r.dE, r.blackTarget) != r.expect)
-                Fail("T67(d) Counts(%s) = %d, expected %d", r.what, !r.expect, r.expect);
+                Fail("T68(d) Counts(%s) = %d, expected %d", r.what, !r.expect, r.expect);
     }
 
     static void CheckPatchListExample()
@@ -13942,22 +13942,22 @@ namespace T67Avg
             n++;
         }
         if (n != 9)
-            Fail("T67(e) rows counted = %d, expected 9", n);
+            Fail("T68(e) rows counted = %d, expected 9", n);
         // 0.2 + 13.5 + 2.5 + 3.6 + 2.6 + 2.0 + 1.7 + 3.3 + 1.7 = 31.1
         if (n > 0 && fabs(sum / n - 31.1 / 9.0) > 1e-12)
-            Fail("T67(e) average = %.12f, expected %.12f (31.1 / 9)", sum / n, 31.1 / 9.0);
+            Fail("T68(e) average = %.12f, expected %.12f (31.1 / 9)", sum / n, 31.1 / 9.0);
         if (maxv != 13.5)
-            Fail("T67(e) maximum = %.3f, expected 13.5", maxv);
+            Fail("T68(e) maximum = %.3f, expected 13.5", maxv);
     }
 }
 
-static void RunT67()
+static void RunT68()
 {
-    printf("T67 dE average: which patches count...\n");
-    T67Avg::CheckBlackTarget();
-    T67Avg::CheckGrayBlackSlot();
-    T67Avg::CheckCounts();
-    T67Avg::CheckPatchListExample();
+    printf("T68 dE average: which patches count...\n");
+    T68Avg::CheckBlackTarget();
+    T68Avg::CheckGrayBlackSlot();
+    T68Avg::CheckCounts();
+    T68Avg::CheckPatchListExample();
 }
 
 #include "../../libHCFR/SweepShownRule.h"
@@ -14204,7 +14204,7 @@ int main(int argc, char* argv[])
     RunT62();
     RunT63();
     RunT64();
-    RunT67();
+    RunT68();
     RunT71();
 
     if (g_failures)
