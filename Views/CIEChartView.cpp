@@ -615,8 +615,13 @@ void CCIEChartGrapher::DrawAlphaBitmap(CDC *pDC, const CCIEGraphPoint& aGraphPoi
 				RefWhite = 1.0 * YWhite / tmWhite;
 			}
 
-			double dE  = inColor.GetDeltaE(YWhite, aColor2.GetXYZValue(), RefWhite, bRef, GetConfig()->m_dE_form, false, GetConfig()->gw_Weight );
-            double dL  = inColor.GetDeltaLCH(YWhite, aColor2.GetXYZValue(), RefWhite, bRef, GetConfig()->m_dE_form, false, GetConfig()->gw_Weight, dC, dH );
+			// dE ITP (formula 7) is not computed in this tooltip: its points carry
+			// white-normalized colors whose reference in cd/m2 is not established
+			// here, and dE ITP is never shown against an unestablished target.
+			const bool bItpTip = ( GetConfig()->m_dE_form == DE_FORM_ITP );
+			dC = dH = 0.0;
+			double dE  = bItpTip ? 0.0 : inColor.GetDeltaE(YWhite, aColor2.GetXYZValue(), RefWhite, bRef, GetConfig()->m_dE_form, false, GetConfig()->gw_Weight );
+            double dL  = bItpTip ? 0.0 : inColor.GetDeltaLCH(YWhite, aColor2.GetXYZValue(), RefWhite, bRef, GetConfig()->m_dE_form, false, GetConfig()->gw_Weight, dC, dH );
 
 //			if (GetConfig()->m_GammaOffsetType == 5) //check for primaries/secondaries page
 //				RefWhite = RefWhite * (tmWhite) / 94.37844 ;					
@@ -650,6 +655,10 @@ void CCIEChartGrapher::DrawAlphaBitmap(CDC *pDC, const CCIEGraphPoint& aGraphPoi
 					break;
 				case 6:
 					str2.Format ( "\n<font face=\"Symbol\">D</font>E [<font face=\"Symbol\">D</font>L,<font face=\"Symbol\">D</font>M,<font face=\"Symbol\">D</font>S]: %.1f [%.1f,%.1f,%.1f]\n",dE,dL,dC,dH );
+					break;
+				case 7:
+					// dE ITP: no figure here (see bItpTip); the xy distance follows.
+					str2 = "\n";
 					break;
 			}
 				str3.LoadString (IDS_DISTANCEINCIEXY);

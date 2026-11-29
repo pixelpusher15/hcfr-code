@@ -30,6 +30,7 @@
 #endif // _MSC_VER > 1000
 
 #include "Color.h"
+#include "libHCFR\DeltaEITP.h"	// dE ITP (formula 7)
 #include "UserPatchSetStream.h"	// CUserPatchSet
 #include "GrayRamp.h"			// GrayRamp
 #include "PrimarySet.h"			// ListPrimarySet
@@ -501,6 +502,23 @@ public:
 	// list point white, GetListPointDENorm); otherwise exactly as before.
 	ColorDENorm GetColorDENorm(int displayMode, double whiteYOverride = 0.0) const;	// the whole sat/CC dE normalisation, shared by every consumer
 	PrimaryDENorm GetPrimaryDENorm(double yPrimeWhite, int nCol) const;	// the primaries page's dE normalisation; nCol 1..8, 7 = white
+	// GetPrimaryDENorm's test: the primaries of this standard (or the white
+	// column, nCol 7) are judged against the diffuse white in PQ.
+	bool IsPrimaryDiffuseAnchored(int nCol) const;
+	// Whether a dE site shows its figure: always for formulas 0-6; for dE ITP
+	// (formula 7) only when the site's reference is an established target in
+	// cd/m2 (DEItpReferenceKnown, DeltaEITP.h). kind is a DEItpRefKind; nCol
+	// the primaries page column (1..8, 7 = white) for DEITP_REF_PRIMARY.
+	// manualConvention: the site spends a manual-generator (DVD) normalisation
+	// when the generator is the manual one (the measures grid, the RGB levels
+	// pane, the exports, GetPrimaryDENorm); false for the unified ColorDENorm
+	// consumers (the 3D viewer's saturation and color checker points).
+	bool IsDEFigureShown(int kind, int nCol, bool manualConvention) const;
+	// dE ITP in PQ HDR10 with an established reference that is not entered
+	// relative to a white (DEItpWhiteFree, DeltaEITP.h): the figure needs no
+	// measured white, is shown without one, and spends the whites
+	// DEItpSpendWhites gives for GetHDRRefScale(). Same arguments as above.
+	bool IsDEWhiteFree(int kind, int nCol, bool manualConvention) const;
 	// Live profile-capture state (not serialized): the profiling pane pauses/observes through these
 	volatile BOOL m_bProfilePause;
 	// The capture is in its reference prologue (grayscale + primaries/secondaries/

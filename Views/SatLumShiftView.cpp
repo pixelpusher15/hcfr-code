@@ -308,6 +308,7 @@ struct SatShiftStepCtx
 	const CColorReference *	pRef;
 	int						dE_form;
 	int						gw;
+	bool					itpWhiteFree;	// dE ITP in PQ HDR10: no white enters (IsDEWhiteFree)
 };
 
 static void EvalSatShiftStep ( const CColor & c, const CColor & ref, const SatShiftStepCtx & k, double & q, double & deltaE )
@@ -338,7 +339,8 @@ static void EvalSatShiftStep ( const CColor & c, const CColor & ref, const SatSh
 		q = ( xpoint - t[0] ) / k.dx * 100.0;
 	}
 
-	deltaE = c.GetDeltaE ( k.norm.whiteY, rScaled, k.norm.refWhite, *k.pRef, k.dE_form, false, k.gw );
+	deltaE = c.GetDeltaE ( DEItpSpendYWhite ( k.itpWhiteFree, k.norm.markScale, k.norm.whiteY ), rScaled,
+						  DEItpSpendYWhiteRef ( k.itpWhiteFree, k.norm.markScale, k.norm.refWhite ), *k.pRef, k.dE_form, false, k.gw );
 }
 
 // Plot one hue's saturation sweep from pSrc (the document, or the comparison
@@ -413,6 +415,7 @@ void CSatLumShiftGrapher::PlotHue ( CDataSetDoc * pSrc, int hue, int size, long 
 	k.pRef = & bRef;
 	k.dE_form = cfg->m_dE_form;
 	k.gw = gw;
+	k.itpWhiteFree = pMeasure->IsDEWhiteFree ( DEITP_REF_SAT, 0, false );
 
 	SatTrackAnchor anc;
 	if ( anchor > 0 && size > 1 )

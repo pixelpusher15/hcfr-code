@@ -1686,7 +1686,10 @@ double CMeasure::ComputeProfileDEEx(const CColor & c, int i, ProfileDEParts * pP
 	}
 
 	// (near-)black has no defined chromaticity; a chroma dE against it is bogus
-	if ( ( xyz[0] + xyz[1] + xyz[2] ) < 1e-6 || ywForDE <= 0.0 )
+	// dE ITP in PQ HDR10 needs no white (IsDEWhiteFree): only the near-black
+	// guard applies to it.
+	const bool bItpWhiteFree = IsDEWhiteFree ( DEITP_REF_PROFILE, 0, false );
+	if ( ( xyz[0] + xyz[1] + xyz[2] ) < 1e-6 || ( ywForDE <= 0.0 && ! bItpWhiteFree ) )
 		return -1.0;
 
 	CColor refC;
@@ -1702,6 +1705,7 @@ double CMeasure::ComputeProfileDEEx(const CColor & c, int i, ProfileDEParts * pP
 	int gw = ( mode == 5 ) ? 3 : GetConfig()->gw_Weight;
 
 	double YWhite = ywForDE, RefWhite = 1.0;
+	double itpRefScale = 0.0;	// the reference's scale over raw, for dE ITP
 	if ( mode == 5 )	// PQ HDR: match the grid's absolute-nits bridge
 	{
 		// Same chain as the grid's CC24 dE (GetItemText): reference rescaled
@@ -1720,8 +1724,11 @@ double CMeasure::ComputeProfileDEEx(const CColor & c, int i, ProfileDEParts * pP
 			refC.SetY( refC.GetY() * s );
 			refC.SetZ( refC.GetZ() * s );
 			RefWhite = YWhite / tmWhite;
+			itpRefScale = s;
 		}
 	}
+	// dE ITP in PQ HDR10: no measured white enters (DEItpSpendWhites).
+	DEItpSpendWhites ( bItpWhiteFree, itpRefScale, YWhite, RefWhite );
 
 	double dE = c.GetDeltaE( YWhite, refC, RefWhite, bRef, GetConfig()->m_dE_form, false, gw );
 	if ( !( dE == dE ) || dE < 0.0 || dE > 1.0e6 )	// NaN / negative / absurd
@@ -9584,9 +9591,7 @@ PrimaryDENorm CMeasure::GetPrimaryDENorm(double yPrimeWhite, int nCol) const
 
 	CColor White = GetGrayScaleWhite();
 	CColor Black = GetGrayScaleBlack();
-	ColorStandard standard = GetColorReference().m_standard;
-	bool bDiffuseAnchored = ( standard == UHDTV2 || standard == HDTV || standard == UHDTV
-							  || standard == UHDTV3 || standard == UHDTV4 || nCol == 7 );
+	bool bDiffuseAnchored = IsPrimaryDiffuseAnchored ( nCol );
 	double tmWhite;
 	if ( cfg->GetGeneratorType() == CColorHCFRConfig::enumManual )
 	{
@@ -9613,6 +9618,31 @@ PrimaryDENorm CMeasure::GetPrimaryDENorm(double yPrimeWhite, int nCol) const
 	n.refWhite = yPrimeWhite / tmWhite;
 	n.yWhite   = yPrimeWhite * 94.37844 / tmWhite;
 	return n;
+}
+
+bool CMeasure::IsPrimaryDiffuseAnchored(int nCol) const
+{
+	ColorStandard standard = GetColorReference().m_standard;
+	return ( standard == UHDTV2 || standard == HDTV || standard == UHDTV
+			 || standard == UHDTV3 || standard == UHDTV4 || nCol == 7 );
+}
+
+// The facts DEItpReferenceKnown needs, from the configuration. The rule, and
+// why each reference is or is not established in cd/m2, is in DeltaEITP.h.
+bool CMeasure::IsDEFigureShown(int kind, int nCol, bool manualConvention) const
+{
+	CColorHCFRConfig * cfg = GetConfig();
+	return DEFigureShownFor ( cfg->m_dE_form, kind, cfg->m_GammaOffsetType == 5,
+							  manualConvention && cfg->GetGeneratorType() == CColorHCFRConfig::enumManual,
+							  IsMasciorCC ( cfg->m_CCMode ), IsPrimaryDiffuseAnchored ( nCol ) );
+}
+
+bool CMeasure::IsDEWhiteFree(int kind, int nCol, bool manualConvention) const
+{
+	CColorHCFRConfig * cfg = GetConfig();
+	return DEItpWhiteFree ( cfg->m_dE_form, kind, cfg->m_GammaOffsetType == 5,
+						   manualConvention && cfg->GetGeneratorType() == CColorHCFRConfig::enumManual,
+						   IsMasciorCC ( cfg->m_CCMode ), IsPrimaryDiffuseAnchored ( nCol ) );
 }
 
 CColor CMeasure::GetMeasurement(int i) const
