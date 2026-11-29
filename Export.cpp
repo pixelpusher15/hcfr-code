@@ -437,6 +437,24 @@ bool CExport::Save()
 		return SaveSheets();
 }
 
+// The report's dE figures are the members the view's page pass in SavePDF
+// leaves behind. The caption code stores a page's figure only when that page
+// has a dE to show (dEcnt > 0), so without this a series that has none now -
+// a deleted gray scale, an empty saturation or color checker series - printed
+// whatever an earlier state of the document left there. Cleared before each
+// pass, such a series prints "No data". Only the report reads these members.
+static void ResetReportDE ( CMainView * pMainView )
+{
+	pMainView->dEavg_gs = 0.0; pMainView->dEmax_gs = 0.0;
+	pMainView->dEavg_cc = 0.0; pMainView->dEmax_cc = 0.0;
+	pMainView->dEavg_sr = 0.0; pMainView->dEmax_sr = 0.0;
+	pMainView->dEavg_sg = 0.0; pMainView->dEmax_sg = 0.0;
+	pMainView->dEavg_sb = 0.0; pMainView->dEmax_sb = 0.0;
+	pMainView->dEavg_sy = 0.0; pMainView->dEmax_sy = 0.0;
+	pMainView->dEavg_sc = 0.0; pMainView->dEmax_sc = 0.0;
+	pMainView->dEavg_sm = 0.0; pMainView->dEmax_sm = 0.0;
+}
+
 bool CExport::SavePDF()
 {
     HPDF_Doc  pdf;
@@ -478,6 +496,7 @@ bool CExport::SavePDF()
 		int saved;
 		~DisplayModeRestore () { pMainView->m_displayMode = saved; pMainView->UpdateAllGrids (); }
 	} displayModeRestore = { (CMainView*)pView, current_mode };
+	ResetReportDE ( (CMainView*)pView );
 	((CMainView*)pView)->m_displayMode = 11;
 	((CMainView*)pView)->UpdateAllGrids();
 	((CMainView*)pView)->m_displayMode = 10;
@@ -1112,40 +1131,52 @@ bool CExport::SavePDF()
 	{
 		pos = pDataRef -> GetFirstViewPosition ();
 		pView = pDataRef -> GetNextView ( pos );
-		current_mode = ((CMainView*)pView)->m_displayMode;
-		((CMainView*)pView)->m_displayMode = 11;
-		((CMainView*)pView)->UpdateAllGrids();
-		((CMainView*)pView)->m_displayMode = 10;
-		((CMainView*)pView)->UpdateAllGrids();
-		((CMainView*)pView)->m_displayMode = 9;
-		((CMainView*)pView)->UpdateAllGrids();
-		((CMainView*)pView)->m_displayMode = 8;
-		((CMainView*)pView)->UpdateAllGrids();
-		((CMainView*)pView)->m_displayMode = 7;
-		((CMainView*)pView)->UpdateAllGrids();
-		((CMainView*)pView)->m_displayMode = 6;
-		((CMainView*)pView)->UpdateAllGrids();
-		((CMainView*)pView)->m_displayMode = 5;
-		((CMainView*)pView)->UpdateAllGrids();
-		((CMainView*)pView)->m_displayMode=current_mode;
-		((CMainView*)pView)->UpdateAllGrids();
+		// The same page pass as page 1, ending on the primaries and gray-scale
+		// pages as it does: without them the gray-scale figure was whatever this
+		// view last computed on a gray page (a near-black or near-white page's
+		// average when the view was on one, or one from earlier settings or data).
+		// The figures are read before the view goes back to its page - the guard
+		// page 1 uses, here ending with this block - since that page's pass
+		// rewrites the gray-scale members when it is near black or near white.
+		{
+			DisplayModeRestore refModeRestore = { (CMainView*)pView, ((CMainView*)pView)->m_displayMode };
+			ResetReportDE ( (CMainView*)pView );
+			((CMainView*)pView)->m_displayMode = 11;
+			((CMainView*)pView)->UpdateAllGrids();
+			((CMainView*)pView)->m_displayMode = 10;
+			((CMainView*)pView)->UpdateAllGrids();
+			((CMainView*)pView)->m_displayMode = 9;
+			((CMainView*)pView)->UpdateAllGrids();
+			((CMainView*)pView)->m_displayMode = 8;
+			((CMainView*)pView)->UpdateAllGrids();
+			((CMainView*)pView)->m_displayMode = 7;
+			((CMainView*)pView)->UpdateAllGrids();
+			((CMainView*)pView)->m_displayMode = 6;
+			((CMainView*)pView)->UpdateAllGrids();
+			((CMainView*)pView)->m_displayMode = 5;
+			((CMainView*)pView)->UpdateAllGrids();
+			((CMainView*)pView)->m_displayMode = 1;
+			((CMainView*)pView)->UpdateAllGrids();
+			((CMainView*)pView)->m_displayMode = 0;
+			((CMainView*)pView)->UpdateAllGrids();
 
-		dEavg_cc = ((CMainView*)pView)->dEavg_cc;
-		dEavg_gs = ((CMainView*)pView)->dEavg_gs;
-		dEmax_cc = ((CMainView*)pView)->dEmax_cc;
-		dEmax_gs = ((CMainView*)pView)->dEmax_gs;
-		dEavg_sr = ((CMainView*)pView)->dEavg_sr;
-		dEmax_sr = ((CMainView*)pView)->dEmax_sr;
-		dEavg_sg = ((CMainView*)pView)->dEavg_sg;
-		dEmax_sg = ((CMainView*)pView)->dEmax_sg;
-		dEavg_sb = ((CMainView*)pView)->dEavg_sb;
-		dEmax_sb = ((CMainView*)pView)->dEmax_sb;
-		dEavg_sy = ((CMainView*)pView)->dEavg_sy;
-		dEmax_sy = ((CMainView*)pView)->dEmax_sy;
-		dEavg_sc = ((CMainView*)pView)->dEavg_sc;
-		dEmax_sc = ((CMainView*)pView)->dEmax_sc;
-		dEavg_sm = ((CMainView*)pView)->dEavg_sm;
-		dEmax_sm = ((CMainView*)pView)->dEmax_sm;
+			dEavg_cc = ((CMainView*)pView)->dEavg_cc;
+			dEavg_gs = ((CMainView*)pView)->dEavg_gs;
+			dEmax_cc = ((CMainView*)pView)->dEmax_cc;
+			dEmax_gs = ((CMainView*)pView)->dEmax_gs;
+			dEavg_sr = ((CMainView*)pView)->dEavg_sr;
+			dEmax_sr = ((CMainView*)pView)->dEmax_sr;
+			dEavg_sg = ((CMainView*)pView)->dEavg_sg;
+			dEmax_sg = ((CMainView*)pView)->dEmax_sg;
+			dEavg_sb = ((CMainView*)pView)->dEavg_sb;
+			dEmax_sb = ((CMainView*)pView)->dEmax_sb;
+			dEavg_sy = ((CMainView*)pView)->dEavg_sy;
+			dEmax_sy = ((CMainView*)pView)->dEmax_sy;
+			dEavg_sc = ((CMainView*)pView)->dEavg_sc;
+			dEmax_sc = ((CMainView*)pView)->dEmax_sc;
+			dEavg_sm = ((CMainView*)pView)->dEavg_sm;
+			dEmax_sm = ((CMainView*)pView)->dEmax_sm;
+		}
 		White = pDataRef->GetMeasure()->GetOnOffWhite().GetY();
 		Black = pDataRef->GetMeasure()->GetOnOffBlack().GetY();
 		if (Black > 0)
