@@ -157,10 +157,15 @@ void CAdvancedPropPage::OnSelchangedECombo()
 		m_dEgrayEdit.EnableWindow(TRUE);
 		m_gwWeightEdit.EnableWindow(TRUE);
 	}
-	// dE ITP (formula 7) has no reference white to weight: the box is
-	// disabled. The stored choice is kept for the other formulas.
+	// dE ITP (formula 7) has no reference white to weight: the box shows
+	// "Default" and is disabled, as for formula 5, so it cannot look as if
+	// a weighting were in force.
 	if (m_dEform.GetCurSel() == DE_FORM_ITP)
+	{
+		gw_Weight = 0;
 		m_gwWeightEdit.EnableWindow(FALSE);
+		((CComboBox&)m_gwWeightEdit).SetCurSel(gw_Weight);
+	}
 
 	m_isModified=TRUE;
 	m_bSave = TRUE;
@@ -184,8 +189,12 @@ BOOL CAdvancedPropPage::OnApply()
         gw_Weight = 0;
         m_gwWeightEdit.EnableWindow(FALSE);
     }
-    if (m_dE_form == DE_FORM_ITP)	// no reference white to weight
+    if (m_dE_form == DE_FORM_ITP)	// no reference white to weight: "Default", disabled
+    {
+        gw_Weight = 0;
         m_gwWeightEdit.EnableWindow(FALSE);
+        ((CComboBox&)m_gwWeightEdit).SetCurSel(gw_Weight);
+    }
 
 //	m_isModified=TRUE;
 //	GetConfig()->ApplySettings(FALSE);
@@ -279,8 +288,12 @@ BOOL CAdvancedPropPage::OnSetActive()
         gw_Weight = 0;
         m_gwWeightEdit.EnableWindow(FALSE);
     }
-    if (m_dE_form == DE_FORM_ITP)	// no reference white to weight
+    if (m_dE_form == DE_FORM_ITP)	// no reference white to weight: "Default", disabled
+    {
+        gw_Weight = 0;
         m_gwWeightEdit.EnableWindow(FALSE);
+        ((CComboBox&)m_gwWeightEdit).SetCurSel(gw_Weight);
+    }
 	m_bSave = GetConfig()->m_bSave2;
 	m_dE_formold = m_dE_form;
 	m_dE_grayold = m_dE_gray;
