@@ -13970,6 +13970,62 @@ static void RunT64()
     T64Itp::CheckFormulaLabels();
 }
 
+// ---------------------------------------------------------------------------
+// T70 - the measures grid's luminance rows as pure arithmetic (PrimarySet.h:
+// FormatGridDeltaL, GridColorTargetY, GrayTargetYFromCurve), which the 3D
+// viewer's inspect panel prints for a reading. Literal expectations restated
+// from CMainView::GetItemText's luminance block: "delta L" is "=" within 0.1%
+// of the reference luminance, else the signed percentage to one decimal;
+// "Y target" is white x reference luminance; the gray "Y target" is x 100 for
+// PQ (mode 5), x the gray white for the other EOTFs (mode >= 4, sRGB 99), and
+// yblack + curve * (white - yblack) for the power laws. Pure, no golden file.
+// ---------------------------------------------------------------------------
+static void RunT70()
+{
+    printf("T70 grid luminance rows...\n");
+    struct DCase { double meas, white, ref; int n; const char * want; };
+    static const DCase dcases[] = {
+        { 50.0,    100.0, 0.5,    24, "="       },  // exactly the reference
+        { 50.04,   100.0, 0.5,    24, "="       },  // 0.08% off: inside 0.1%
+        { 50.06,   100.0, 0.5,    24, "+0.1 %"  },  // 0.12% above
+        { 48.85,   100.0, 0.5,    24, "-2.3 %"  },  // 2.3% below
+        { 23.386,  100.0, 0.2126, 24, "+10.0 %" },  // 10% above a 709 red
+        { 9.0,     200.0, 0.05,   24, "-10.0 %" },  // d = 0.045 against 0.05
+        { 23.386,  100.0, 0.2126, 3,  "+1"      },  // truncated to the buffer
+    };
+    for (int k = 0; k < (int)(sizeof(dcases) / sizeof(dcases[0])); ++k)
+    {
+        char buf[24];
+        memset(buf, 'x', sizeof(buf));
+        FormatGridDeltaL(dcases[k].meas, dcases[k].white, dcases[k].ref, buf, dcases[k].n);
+        if (strcmp(buf, dcases[k].want) != 0)
+            Fail("T70 FormatGridDeltaL(%.17g, %.17g, %.17g, n %d) = \"%s\", expected \"%s\"",
+                 dcases[k].meas, dcases[k].white, dcases[k].ref, dcases[k].n, buf, dcases[k].want);
+    }
+    // "Y target" of a color reading (tolerance 1e-12 absolute)
+    if (fabs(GridColorTargetY(120.0, 0.2126) - 25.512) > 1e-12)
+        Fail("T70 GridColorTargetY(120, 0.2126) = %.17g, expected 25.512", GridColorTargetY(120.0, 0.2126));
+    if (fabs(GridColorTargetY(94.37844, 1.0) - 94.37844) > 1e-12)
+        Fail("T70 GridColorTargetY(94.37844, 1) = %.17g, expected 94.37844", GridColorTargetY(94.37844, 1.0));
+    struct GCase { int mode; double curve, white, yblack, want; };
+    static const GCase gcases[] = {
+        { 5,  1.0,  700.0,  0.05, 100.0 },   // PQ: absolute, x 100, white and black ignored
+        { 5,  0.92, 120.0,  0.0,  92.0  },
+        { 7,  0.5,  1000.0, 0.0,  500.0 },   // HLG: x the gray white
+        { 4,  0.2,  100.0,  0.1,  20.0  },   // BT.1886: x the gray white, yblack not added
+        { 99, 0.25, 120.0,  0.0,  30.0  },   // sRGB
+        { 0,  0.5,  100.0,  0.0,  50.0  },   // power law
+        { 1,  0.5,  100.0,  0.1,  50.05 },   // black compensation: laid between black and white
+    };
+    for (int k = 0; k < (int)(sizeof(gcases) / sizeof(gcases[0])); ++k)
+    {
+        const double got = GrayTargetYFromCurve(gcases[k].mode, gcases[k].curve, gcases[k].white, gcases[k].yblack);
+        if (fabs(got - gcases[k].want) > 1e-9)
+            Fail("T70 GrayTargetYFromCurve(mode %d, %.17g, white %.17g, black %.17g) = %.17g, expected %.17g (tol 1e-9)",
+                 gcases[k].mode, gcases[k].curve, gcases[k].white, gcases[k].yblack, got, gcases[k].want);
+    }
+}
+
 // ===========================================================================
 // T66: data-reference pairing on the patch-list page (PatchSetPairing.h,
 // issue #260 item 2). Which reading of the reference document each reading of
@@ -14756,6 +14812,7 @@ int main(int argc, char* argv[])
     RunT62();
     RunT63();
     RunT64();
+    RunT70();
     RunT66();
     RunT67();
     RunT69();

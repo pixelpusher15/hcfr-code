@@ -127,6 +127,35 @@ struct GridColorPageContext
 	GridColorPageContext() : listNoWhite(false), figureShown(false), whiteFree(false), hdrRefScale(1.0) {}
 };
 
+// The measures grid's luminance rows for one reading (GetItemText), for a view
+// that shows the same reading (the 3D viewer's inspect panel). shown false:
+// the grid's rows are empty for it. Color readings carry "Y target" and, with
+// a reading, "delta L"; the gray pages carry "Y target" only.
+struct GridLumaRows
+{
+	bool	shown;
+	double	targetY;		// "Y target": cd/m2, or lux when targetLux
+	bool	targetLux;		// the page white's value was its luxmeter reading
+	bool	hasDelta;		// "delta L" in deltaL
+	char	deltaL[24];
+
+	GridLumaRows() : shown(false), targetY(0.0), targetLux(false), hasDelta(false) { deltaL[0] = 0; }
+};
+
+// The page's part of GridLumaRows (CMeasure::GetGridLumaPage): the white the
+// page divides by (after its HDR10 substitution), the scale of its reference
+// luminance, and whether the page blanks the rows. On the color checker page
+// none of it depends on the column, so a view walking a long list asks once.
+struct GridLumaPage
+{
+	bool	valid;		// a color page whose rows are not blanked; false: no rows
+	bool	isHDR;		// GetItemText's isHDR (PQ, a color page)
+	double	refScale;	// the reference luminance's HDR10 scale (1.0 outside)
+	CColor	white;		// the page's white, after its HDR10 substitution
+
+	GridLumaPage() : valid(false), isHDR(false), refScale(1.0), white(noDataColor) {}
+};
+
 #define	DUPLGRAYLEVEL		0
 #define	DUPLNEARBLACK		1
 #define	DUPLNEARWHITE		2
@@ -596,6 +625,20 @@ public:
 	// is asked for once per pass and handed to each point's call.
 	GridColorPageContext GetColorCheckerPageDEContext() const;
 	GridDEFigure GetColorCheckerPageDE(int i, const GridColorPageContext & ctx);	// not const: GetCC24Sat is not
+	// The grid's luminance rows (GridLumaRows) for a reading of a color page:
+	// displayMode 1 (nCol 1..7, 7 = the white column), 5..10, 11; refLuma the
+	// reference's luminance as the page reads it before its HDR10 scale
+	// (GetRefPrimary / GetRefSecondary, 1.0 for the white column; GetRefSat;
+	// GetRefCC24Sat). The page's white, its HDR10 substitution, the list point
+	// white and the rows the page blanks are the grid's.
+	GridLumaRows GetGridColorLumaRows(int displayMode, int nCol, const CColor & reading, double refLuma) const;
+	// The same from the page's part asked for once (GetGridLumaPage).
+	GridLumaPage GetGridLumaPage(int displayMode, int nCol) const;
+	GridLumaRows GetGridColorLumaRows(const GridLumaPage & page, int displayMode, int nCol, const CColor & reading, double refLuma) const;
+	// The gray pages' "Y target" row: displayMode 0, 3 (near black), 4 (near
+	// white), column nCol; gammaOffset the offset UpdateGrid's
+	// ComputeGammaAndOffset ( .., 1, 1, gray size, false ) gives.
+	GridLumaRows GetGridGrayLumaRow(int displayMode, int nCol, double gammaOffset) const;
 	// Live profile-capture state (not serialized): the profiling pane pauses/observes through these
 	volatile BOOL m_bProfilePause;
 	// The capture is in its reference prologue (grayscale + primaries/secondaries/

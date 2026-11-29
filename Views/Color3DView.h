@@ -42,6 +42,7 @@ class CDataSetDoc;
 class CColor;
 class CColorReference;
 class ColorXYZ;
+struct GridLumaRows;	// Measure.h
 
 class C3DColorView : public CSavingView
 {
@@ -103,6 +104,15 @@ protected:
 		short srcA;           // index within the source array
 		short srcB;           // SRC_SAT: hue 0-5 (R,G,B,Y,C,M)
 		short srcC;           // SRC_SAT: stimulus-level index into the multi-level store
+		// The measures grid's luminance figures for the reading (gray scale, near
+		// black / white, primaries, saturation, color checker and patch-list
+		// points; SetGridLuma): when gridLuma, the inspect panel prints these in
+		// place of the scene-white Y ratios above. An empty string: the grid
+		// shows no such figure for the reading.
+		bool  gridLuma;
+		std::wstring lumMeasured;   // the reading's Y, as the grid's Y row
+		std::wstring lumTarget;     // the "Y target" row
+		std::wstring lumDelta;      // the "delta L" row (color readings)
 	};
 	std::vector<ScenePoint> m_points;
 	bool m_sceneDirty;
@@ -122,6 +132,10 @@ protected:
 					   bool isGS, double ywForDE, const wchar_t * label,
 					   int srcType, int srcA, int srcB = 0, int srcC = 0,
 					   double dEOverride = -1.0, bool blackTarget = false);
+	// Carries the grid's luminance figures (CMeasure::GetGridColorLumaRows /
+	// GetGridGrayLumaRow) on the point AppendMeasure just added, if it added
+	// one (nBefore: m_points.size() before the call).
+	void SetGridLuma(size_t nBefore, const CColor & c, const GridLumaRows & rows, bool grayRow);
 	void PushSelectionToMainView(const ScenePoint & S);
 	void ToModel(const ColorXYZ & xyz, double whiteY, CColorReference & ref,
 				 double & mx, double & my, double & mz) const;

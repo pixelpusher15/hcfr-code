@@ -482,4 +482,27 @@ bool PrimaryPageDEShown ( PrimaryPageColumnRead read, bool figureShown, bool whi
 // rule for the dE row.
 bool PatchListPointDEShown ( bool listNoWhite, bool figureShown, bool whiteFree );
 
+// The measures grid's luminance rows (CMainView::GetItemText), as pure
+// arithmetic, for the views that show the grid's figure for a reading (the 3D
+// viewer's inspect panel).
+//
+// A color reading (the primaries, saturation and color checker pages), its
+// "delta L" row: d = measValue / whiteValue (each the reading's and the page
+// white's GetPreferedLuxValue) against the reference luminance refLuma; "="
+// when |(refLuma - d) / refLuma| < 0.001, else the signed percentage to one
+// decimal: "-2.3 %" below the reference, "+1.0 %" above it. buf receives the
+// text, NUL-terminated, at most n bytes.
+void FormatGridDeltaL ( double measValue, double whiteValue, double refLuma, char * buf, int n );
+
+// A color reading's "Y target" row: the page white's value times refLuma
+// (printed "%.1f").
+double GridColorTargetY ( double whiteValue, double refLuma );
+
+// The gray pages' "Y target" row (printed "%.3f") from the curve value: for
+// mode >= 4 (the EOTFs, sRGB's 99 included) getL_EOTF's value, which is
+// absolute for PQ (mode 5, cd/m2 / 100: x 100) and white-relative for the
+// others (x whiteY); for the power laws (mode < 4) the gamma curve, laid
+// between yblack and whiteY.
+double GrayTargetYFromCurve ( int mode, double curve, double whiteY, double yblack );
+
 #endif // PRIMARYSET_H_INCLUDED_

@@ -9964,6 +9964,178 @@ GridDEFigure CMeasure::GetColorCheckerPageDE(int i, const GridColorPageContext &
 	return GridColorPageDE ( c, raw, ctx.norm, ctx.whiteFree, ctx.hdrRefScale );
 }
 
+// The measures grid's luminance rows for one reading: GetItemText's luminance
+// block (components 5/6, 7/8 with a data reference document) and the rows
+// UpdateGrid blanks, for a view that shows the grid's figure (the 3D viewer).
+GridLumaPage CMeasure::GetGridLumaPage(int displayMode, int nCol) const
+{
+	GridLumaPage page;
+	CColorHCFRConfig * cfg = GetConfig();
+	const bool pq = ( cfg->m_GammaOffsetType == 5 );
+	const bool DVD = ( cfg->GetGeneratorType() == CColorHCFRConfig::enumManual );
+	const bool isHDR = pq && ( displayMode == 1 || ( displayMode >= 5 && displayMode <= 11 ) );
+	if ( ! ( displayMode == 1 || ( displayMode >= 5 && displayMode <= 11 ) ) )
+		return page;
+
+	// UpdateGrid's blanks: the primaries page's rows its column cannot fill
+	// (PrimaryPageCellShown; the luminance rows are components 5 and 6 without
+	// a data reference document, 7 and 8 with one, the same rule), the
+	// patch-list page's white-relative rows with no list white (outside HDR10).
+	CColor listWhite = noDataColor;
+	bool bListChosen = false;
+	if ( displayMode == 1 )
+	{
+		CColor pageWhite;
+		const ShownWhiteSource ws = GetShownPrimaryWhiteSource ( & pageWhite );
+		const PrimaryPageColumnRead read = PrimaryPageColumnSource ( nCol - 1, GetShownPrimaryChoice ( false, NULL ), GetShownPrimaryChoice ( true, NULL ),
+																	 ShownWhiteIsChosen ( ws ), ws == SHOWN_WHITE_NONE );
+		if ( ! PrimaryPageCellShown ( read, 5, false ) || ! PrimaryPageCellShown ( read, 6, false ) )
+			return page;
+	}
+	if ( displayMode == 11 && cfg->m_CCMode == USER )
+	{
+		const ShownWhiteSource ws = GetListPointWhiteSource ( & listWhite );
+		bListChosen = ShownWhiteIsChosen ( ws );
+		if ( ws == SHOWN_WHITE_NONE && PatchListRowUsesWhite ( 5, false, pq ) )
+			return page;
+	}
+
+	// The reference luminance as the page carries it (UpdateGrid's HDR10
+	// scale of the color checker reference; GetItemText's of the saturation one).
+	if ( pq && displayMode >= 5 && displayMode <= 10 )
+		page.refScale = DVD ? 105.95640 : GetHDRRefScale();
+	else if ( pq && displayMode == 11 )
+		page.refScale = IsMasciorCC ( cfg->m_CCMode ) ? 100. : ( DVD ? 105.95640 : GetHDRRefScale() );
+
+	// The page's white (GetItemText): the prime white (the shown white on the
+	// primaries page), a gray when it is missing in HDR10, else the gray
+	// scale's white; the on/off white for the special standards and for a
+	// primaries run below 90% on the SDR color checker; the list point white.
+	const CColor White = GetGrayScaleWhite();
+	const CColor Black = GetGrayScaleBlack();
+	CColor white = GetPrimeWhite();
+	if ( displayMode == 1 )
+		white = GetShownPrimaryWhite ( white );
+	if ( ! white.isValid() && isHDR && GetGrayScaleSize() > 0 )
+		white = GetGray ( ( GetGrayScaleSize() - 1 ) / 2 );
+	if ( ! white.isValid() )
+		white = GetGrayScaleWhite();
+	if ( displayMode > 4 && ( cfg->m_colorStandard == HDTVa || cfg->m_colorStandard == HDTVb ) )
+		white = GetOnOffWhite();
+	if ( IsOnOffWhiteMeasured() && GetOnOffWhite().isValid() )
+		if ( ( GetPrimeWhite()[1] / GetOnOffWhite()[1] < 0.9 ) && displayMode == 11 && ! pq )
+			white = GetOnOffWhite();
+	if ( displayMode == 11 && cfg->m_CCMode == USER && bListChosen && listWhite.isValid() && ! isHDR )
+		white = listWhite;
+	if ( isHDR )
+	{
+		const ColorStandard cstd = GetColorReference().m_standard;
+		const bool shiftDiffuse = ( abs ( cfg->m_DiffuseL - 94.0 ) > 0.5 );	// GetItemText's own spelling
+		double tmWhite = TmDiffuseWhiteNits ( White, Black );
+		if ( DVD )
+		{
+			tmWhite = getL_EOTF ( 0.50, White, Black, cfg->m_GammaRel, cfg->m_Split, 5, cfg->m_DiffuseL, cfg->m_MasterMinL, cfg->m_MasterMaxL,
+								  cfg->m_TargetMinL, cfg->m_TargetMaxL, cfg->m_useToneMap, FALSE, cfg->m_TargetSysGamma,
+								  cfg->m_BT2390_BS, cfg->m_BT2390_WS, cfg->m_BT2390_WS1 ) * 100.0;
+			if ( displayMode == 1 )
+			{
+				if ( cstd == UHDTV || cstd == UHDTV2 || cstd == HDTV || cstd == UHDTV3 || cstd == UHDTV4 || nCol == 7 )
+					white.SetY ( ! shiftDiffuse ? 92.254965 : tmWhite );
+				else
+					white.SetY ( 94.37844 );
+			}
+			else
+			{
+				if ( ( ( cstd == UHDTV2 && nCol == GetSaturationSize() ) || cstd == HDTV || cstd == UHDTV ) && displayMode != 11 )
+					white.SetY ( 92.25496 );
+				else
+					white.SetY ( 94.37844 );
+			}
+		}
+		else
+		{
+			if ( displayMode == 1 )
+			{
+				if ( cstd == UHDTV2 || cstd == HDTV || cstd == UHDTV || cstd == UHDTV3 || cstd == UHDTV4 || nCol == 7 )
+					white.SetY ( tmWhite );
+				else
+					white.SetY ( 94.37844 );
+			}
+			else if ( IsMasciorCC ( cfg->m_CCMode ) && displayMode == 11 )
+				white.SetY ( GetGrayScaleWhite().GetY() );
+			else
+				white.SetY ( tmWhite );
+		}
+	}
+
+	page.white = white;
+	page.isHDR = isHDR;
+	page.valid = true;
+	return page;
+}
+
+GridLumaRows CMeasure::GetGridColorLumaRows(int displayMode, int nCol, const CColor & reading, double refLuma) const
+{
+	return GetGridColorLumaRows ( GetGridLumaPage ( displayMode, nCol ), displayMode, nCol, reading, refLuma );
+}
+
+GridLumaRows CMeasure::GetGridColorLumaRows(const GridLumaPage & page, int displayMode, int nCol, const CColor & reading, double refLuma) const
+{
+	GridLumaRows f;
+	if ( ! page.valid )
+		return f;
+	const CColor & white = page.white;
+	refLuma = refLuma * page.refScale;
+	const bool prefer = ( GetConfig()->m_bPreferLuxmeter != FALSE );
+	const int limit = ( displayMode > 11 || displayMode < 5 ) ? 7 : ( MAX_USER_CC_PATCH_SIZE + 1 );
+	if ( ! ( ( nCol < limit || ( nCol == 7 && page.isHDR ) ) && white.isValid() && white.GetPreferedLuxValue ( prefer ) > 0.0001 ) )
+		return f;
+	// Both rows need a reading (GetItemText's outer test for them).
+	if ( ! reading.isValid() )
+		return f;
+	f.shown = true;
+	f.targetY = GridColorTargetY ( white.GetPreferedLuxValue ( prefer ), refLuma );
+	f.targetLux = ( prefer && white.HasLuxValue() );
+	f.hasDelta = true;
+	FormatGridDeltaL ( reading.GetPreferedLuxValue ( prefer ), white.GetPreferedLuxValue ( prefer ), refLuma, f.deltaL, (int) sizeof ( f.deltaL ) );
+	return f;
+}
+
+GridLumaRows CMeasure::GetGridGrayLumaRow(int displayMode, int nCol, double gammaOffset) const
+{
+	GridLumaRows f;
+	CColorHCFRConfig * cfg = GetConfig();
+	if ( displayMode != 0 && displayMode != 3 && displayMode != 4 )
+		return f;
+	const int size = ( displayMode == 0 ) ? GetGrayScaleSize() : ( displayMode == 3 ? GetNearBlackScaleSize() : GetNearWhiteScaleSize() );
+	if ( nCol < 1 || nCol > size )
+		return f;
+	const CColor White = GetGrayScaleWhite();
+	const CColor Black = ( displayMode != 3 ) ? GetGrayScaleBlack() : GetNearBlack ( 0 );
+	if ( ! White.isValid() || ! Black.isValid() )
+		return f;
+	const double yblack = ( cfg->m_GammaOffsetType == 1 ) ? Black.GetY() : 0.0;
+	const GraySeries series = ( displayMode == 0 ) ? GRAY_SERIES_GRAYSCALE : ( displayMode == 3 ? GRAY_SERIES_NEAR_BLACK : GRAY_SERIES_NEAR_WHITE );
+	double valx = GetGrayReadingProp ( series, nCol - 1 );
+	int mode = cfg->m_GammaOffsetType;
+	if ( cfg->m_colorStandard == sRGB )
+		mode = 99;
+	double curve;
+	if ( mode >= 4 )
+		curve = getL_EOTF ( valx, White, Black, cfg->m_GammaRel, cfg->m_Split, mode, cfg->m_DiffuseL, cfg->m_MasterMinL, cfg->m_MasterMaxL,
+							cfg->m_TargetMinL, cfg->m_TargetMaxL, cfg->m_useToneMap, FALSE, cfg->m_TargetSysGamma,
+							cfg->m_BT2390_BS, cfg->m_BT2390_WS, cfg->m_BT2390_WS1 );
+	else
+	{
+		if ( displayMode == 0 )
+			valx = ( valx + gammaOffset ) / ( 1.0 + gammaOffset );
+		curve = pow ( valx, cfg->m_useMeasuredGamma ? ( cfg->m_GammaAvg ) : ( cfg->m_GammaRef ) );
+	}
+	f.shown = true;
+	f.targetY = GrayTargetYFromCurve ( mode, curve, White.GetY(), yblack );
+	return f;
+}
+
 CColor CMeasure::GetMeasurement(int i) const
 {
 	return m_measurementsArray[i]; 
