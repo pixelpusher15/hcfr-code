@@ -2138,8 +2138,11 @@ ShownWhiteSource CMeasure::GetShownPrimaryWhiteSource(CColor * pWhite) const
 
 ShownWhiteSource CMeasure::GetListPointWhiteSource(CColor * pWhite) const
 {
-	// A measured prime white is the dedicated run's: every view keeps it.
-	if ( m_bPrimeWhiteMeasured )
+	// A measured prime white is the dedicated run's: every view keeps it -
+	// except under HDTVa / HDTVb, whose list points are judged against a 100%
+	// white, which their 75% prime white is not (ChooseListPointWhite).
+	const ColorStandard standard = GetColorReference().m_standard;
+	if ( m_bPrimeWhiteMeasured && standard != HDTVa && standard != HDTVb )
 		return SHOWN_WHITE_CALLER;
 	return ResolveShownWhite ( true, false, pWhite );
 }
@@ -2181,7 +2184,11 @@ ShownWhiteSource CMeasure::ResolveShownWhite(bool bListPoints, bool anyGroupFrom
 		const CColor * live = NULL;
 		int nLive = 0;
 		const bool runLive = UserListRunReadings ( & live, & nLive );
-		listHasWhite = BuildListPointWhite ( rows, nRows, live, nLive, readings, nReadings, runLive, PrimeWhiteIRELevel ( NULL ), & w ) != LIST_WHITE_BAND_NONE;
+		// The white level: the prime white's - except for the list's own points
+		// under HDTVa / HDTVb, judged against a 100% white (ChooseListPointWhite).
+		const ColorStandard whiteStandard = GetColorReference().m_standard;
+		const double whiteLevel = ( bListPoints && ( whiteStandard == HDTVa || whiteStandard == HDTVb ) ) ? 100.0 : PrimeWhiteIRELevel ( NULL );
+		listHasWhite = BuildListPointWhite ( rows, nRows, live, nLive, readings, nReadings, runLive, whiteLevel, & w ) != LIST_WHITE_BAND_NONE;
 	}
 	// A white the document measured, for a run whose white is its 100% white:
 	// the gray scale's top slot unless it is the constructor's placeholder, and

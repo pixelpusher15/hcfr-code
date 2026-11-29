@@ -11755,12 +11755,15 @@ namespace T62Prim
     }
 
     // 19. The white a user list's own points are judged against
-    // (ChooseListPointWhite): not a user list, or a special 75% standard, keeps
-    // the caller's white; else exactly the shown primaries' rule with a group
-    // from the list - a measured prime white keeps the caller's, then the
-    // list's own white, then (white level 100% only) the gray scale's measured
-    // 100%, then a measured on/off white, else none. All 128 cases, the
-    // expectation spelled out independently of ChooseShownPrimaryWhite.
+    // (ChooseListPointWhite): not a user list keeps the caller's white; a user
+    // list under a special 75% standard takes its own 100% white, else a
+    // measured on/off white, else none (a measured prime white, the gray scale
+    // and the white level do not enter); else exactly the shown primaries'
+    // rule with a group from the list - a measured prime white keeps the
+    // caller's, then the list's own white, then (white level 100% only) the
+    // gray scale's measured 100%, then a measured on/off white, else none. All
+    // 128 cases, the expectation spelled out independently of
+    // ChooseShownPrimaryWhite.
     static void CheckListPointWhite()
     {
         for (int k = 0; k < 128; k++)
@@ -11768,7 +11771,11 @@ namespace T62Prim
             const bool user = (k & 1) != 0, special = (k & 2) != 0, pm = (k & 4) != 0, has = (k & 8) != 0;
             const bool full = (k & 16) != 0, gray = (k & 32) != 0, onoff = (k & 64) != 0;
             ShownWhiteSource expected;
-            if (!user || special || pm)
+            if (!user)
+                expected = SHOWN_WHITE_CALLER;
+            else if (special)
+                expected = has ? SHOWN_WHITE_LIST : (onoff ? SHOWN_WHITE_ON_OFF : SHOWN_WHITE_NONE);
+            else if (pm)
                 expected = SHOWN_WHITE_CALLER;
             else if (has)
                 expected = SHOWN_WHITE_LIST;
@@ -11799,6 +11806,37 @@ namespace T62Prim
         // A built-in color checker set keeps the caller's white even with a list white.
         if (ChooseListPointWhite(false, false, false, true, true, true, true) != SHOWN_WHITE_CALLER)
             Fail("T62 list point white: a built-in set does not keep the caller's white");
+
+        // A user list under HDTVa / HDTVb, literally: list 100% white x
+        // measured on/off white x measured (75%) prime white, with the gray
+        // scale measured and the white level 75% (HDTVa) - neither enters.
+        struct { bool has, onoff, pm; ShownWhiteSource expect; const char* what; } sp[] = {
+            { false, false, false, SHOWN_WHITE_NONE,   "no list white, no on/off, no prime white" },
+            { false, false, true,  SHOWN_WHITE_NONE,   "no list white, no on/off, a measured 75% prime white" },
+            { false, true,  false, SHOWN_WHITE_ON_OFF, "no list white, a measured on/off white" },
+            { false, true,  true,  SHOWN_WHITE_ON_OFF, "no list white, a measured on/off white and prime white" },
+            { true,  false, false, SHOWN_WHITE_LIST,   "the list's 100% white, nothing else" },
+            { true,  false, true,  SHOWN_WHITE_LIST,   "the list's 100% white and a measured prime white" },
+            { true,  true,  false, SHOWN_WHITE_LIST,   "the list's 100% white and a measured on/off white" },
+            { true,  true,  true,  SHOWN_WHITE_LIST,   "the list's 100% white, on/off and prime white" },
+        };
+        for (auto& r : sp)
+            for (int full = 0; full < 2; full++)
+            {
+                const ShownWhiteSource got = ChooseListPointWhite(true, true, r.pm, r.has, full != 0, true, r.onoff);
+                if (got != r.expect)
+                    Fail("T62 list point white, special standard (white level 100%% %d): %s gives %d, expected %d",
+                         full, r.what, (int)got, (int)r.expect);
+            }
+        // The field case: list I (black and six colors, no white or gray) under
+        // Rec.709 (75%) in a new SDR document: no white at all, so no dE.
+        if (ChooseListPointWhite(true, true, false, false, false, false, false) != SHOWN_WHITE_NONE)
+            Fail("T62 list point white: a 75%% list with no white of its own and nothing measured gets a white");
+        // A built-in color checker set under HDTVa / HDTVb keeps the caller's
+        // white (the on/off chain), whatever else holds.
+        if (ChooseListPointWhite(false, true, true, true, false, true, true) != SHOWN_WHITE_CALLER
+            || ChooseListPointWhite(false, true, false, false, false, false, false) != SHOWN_WHITE_CALLER)
+            Fail("T62 list point white: a built-in set under a special standard does not keep the caller's white");
     }
 
     // 20. The rows of the patch-list page the list point's white makes
@@ -12082,18 +12120,35 @@ namespace T62Prim
             if (ListPointDEWhiteY(SHOWN_WHITE_NONE, listWhite, callers[c], &y) || y != kUntouched)
                 Fail("T62 list point dE white: no white (caller %.17g) gives a white %.17g", callers[c], y);
         }
-        // Built-in sets and HDTVa/HDTVb (not a user list, or special), and a
-        // measured prime white: the caller's white, for every other fact.
+        // Built-in sets (under any standard, HDTVa/HDTVb included) and a
+        // measured prime white under a plain standard: the caller's white, for
+        // every other fact.
         for (int f = 0; f < 64; f++)
         {
             const bool has = (f & 1) != 0, full = (f & 2) != 0, gray = (f & 4) != 0, onoff = (f & 8) != 0;
-            const bool fixedCases[3][3] = { { false, false, (f & 16) != 0 }, { true, true, (f & 16) != 0 }, { true, (f & 32) != 0, true } };
+            const bool fixedCases[3][3] = { { false, false, (f & 16) != 0 }, { false, true, (f & 16) != 0 }, { true, false, true } };
             for (int k = 0; k < 3; k++)
             {
                 const ShownWhiteSource ws = ChooseListPointWhite(fixedCases[k][0], fixedCases[k][1], fixedCases[k][2], has, full, gray, onoff);
                 double y = kUntouched;
                 if (!ListPointDEWhiteY(ws, listWhite, 101.3, &y) || y != 101.3)
                     Fail("T62 list point dE white: case %d facts %d gives %.17g, expected the caller's 101.3", k, f, y);
+            }
+            // A user list under HDTVa/HDTVb, a measured prime white or not: never
+            // the caller's white. The chosen white's Y (the list's 100% white or
+            // the on/off white) when there is one, else no white at all.
+            for (int pm = 0; pm < 2; pm++)
+            {
+                const ShownWhiteSource ws = ChooseListPointWhite(true, true, pm != 0, has, full, gray, onoff);
+                double y = kUntouched;
+                const bool ok = ListPointDEWhiteY(ws, listWhite, 101.3, &y);
+                if (has || onoff)
+                {
+                    if (!ok || y != 87.5)
+                        Fail("T62 list point dE white: special standard, prime %d, facts %d gives %.17g, expected the chosen 87.5", pm, f, y);
+                }
+                else if (ok || y != kUntouched)
+                    Fail("T62 list point dE white: special standard, prime %d, facts %d gives a white %.17g, expected none", pm, f, y);
             }
         }
     }
