@@ -14103,7 +14103,74 @@ static void RunT67()
     T67Grid::CheckForReading();
 }
 
-//////////////////////////////////////////////////////////////////////////
+// ===========================================================================
+// T69: the row identity a committed color checker / patch-list reading
+// receives (CCStampProvenance.h, issue #260 item 4). On a user list it comes
+// from the committing document's own active set, never from the target cache,
+// which may hold another document's list. Literal expectations.
+// ===========================================================================
+#include "../../libHCFR/CCStampProvenance.h"
+
+namespace T69Stamp
+{
+    static CsvPatchRow Row(int patch, int r, int g, int b, const char * name)
+    {
+        CsvPatchRow row;
+        row.patch = patch;
+        row.r = r; row.g = g; row.b = b;
+        row.name = name;
+        return row;
+    }
+
+    static void Expect(const char * what, const CColorProvenance & p, int patch, int seq, int bits, int range,
+                       const char * name, int kind, int color)
+    {
+        if (p.patchNumber != patch || p.sequenceIndex != seq || p.srcBits != bits || p.srcRange != range
+            || p.name != name || p.label.kind != kind || p.label.color != color)
+            Fail("T69 %s: patch %d seq %d bits %d range %d name \"%s\" kind %d color %d, "
+                 "expected patch %d seq %d bits %d range %d name \"%s\" kind %d color %d",
+                 what, p.patchNumber, p.sequenceIndex, p.srcBits, p.srcRange, p.name.c_str(), p.label.kind, p.label.color,
+                 patch, seq, bits, range, name, kind, color);
+    }
+
+    static void CheckForSlot()
+    {
+        using namespace CCStampProvenance;
+        // Document A: a 10-bit legal list. Document B (in front, so in the cache): another list.
+        CUserPatchSet a;
+        a.bits = 10;
+        a.range = CSV_RANGE_LEGAL;
+        a.rows = { Row(1, 940,940,940, "A white"), Row(7, 940,64,64, "A red"), Row(9, 64,64,940, "A blue") };
+
+        CColorProvenance cacheB;        // what the cache gives for slot 1 while B is in front
+        cacheB.patchNumber = 42;
+        cacheB.srcBits = 8;
+        cacheB.srcRange = CSV_RANGE_FULL;
+        cacheB.name = "B cyan";
+        cacheB.label = ClassifyPatch(0, 255, 255, 8, CSV_RANGE_FULL);
+
+        Expect("(a) user list: A's own row 1, not the cache's (B's)",
+               ForSlot(true, &a, 1, cacheB), 7, 1, 10, CSV_RANGE_LEGAL, "A red", PATCH_KIND_PRIMARY, PATCH_COLOR_RED);
+        Expect("(a') user list: A's own row 2",
+               ForSlot(true, &a, 2, cacheB), 9, 2, 10, CSV_RANGE_LEGAL, "A blue", PATCH_KIND_PRIMARY, PATCH_COLOR_BLUE);
+        Expect("(b) user mode, A has no set active: unknown, not the cache's",
+               ForSlot(true, NULL, 1, cacheB), -1, 1, 0, -1, "", PATCH_KIND_UNLABELED, PATCH_COLOR_NONE);
+        Expect("(c) user list, slot past A's last row: unknown",
+               ForSlot(true, &a, 3, cacheB), -1, 3, 0, -1, "", PATCH_KIND_UNLABELED, PATCH_COLOR_NONE);
+        Expect("(c') user list, negative slot: unknown",
+               ForSlot(true, &a, -1, cacheB), -1, -1, 0, -1, "", PATCH_KIND_UNLABELED, PATCH_COLOR_NONE);
+        // A built-in CSV set is one file for every document: the cache's row.
+        Expect("(d) built-in set: the cache's row",
+               ForSlot(false, &a, 1, cacheB), 42, 1, 8, CSV_RANGE_FULL, "B cyan", PATCH_KIND_SECONDARY, PATCH_COLOR_CYAN);
+    }
+}
+
+static void RunT69()
+{
+    printf("T69 color checker stamp provenance...\n");
+    T69Stamp::CheckForSlot();
+}
+
 // T68 - which graded patches enter a dE average (libHCFR/DEAverageRule.h).
 //   (a) IsBlackTarget: no light in the target luminance, NaN included.
 //   (b) IsGraySeriesBlackSlot: the 0% slot of the gray scale and near black
@@ -14636,6 +14703,7 @@ int main(int argc, char* argv[])
     RunT64();
     RunT66();
     RunT67();
+    RunT69();
     RunT68();
     RunT65();
     RunT71();

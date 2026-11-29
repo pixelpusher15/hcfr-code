@@ -36,6 +36,7 @@
 #include "FailedReadingRule.h"
 #include "SweepConfirmRule.h"
 #include "SummarySources.h"
+#include "CCStampProvenance.h"
 
 #include <math.h>
 #include <sstream>
@@ -4863,15 +4864,18 @@ const CColor & CMeasure::CC24MasterSlotReading ( int slot ) const
 // sweep, all-saturations sweep, background validate, single-slot re-measure).
 // Rides alongside the stimulus/raw-XYZ the sensor already captured; label
 // provenance only exists for file-backed sets, so inline modes no-op here.
+// A user list's row comes from THIS document's active set, not the target
+// cache: the cache follows the document in front, and continuous measures
+// commit readings for their own document while another is active (#260).
 void CMeasure::StampCCProvenance ( CColor & c, int slotIndex )
 {
 	BOOL isExtPat =( GetConfig()->m_CCMode == USER || GetConfig()->m_CCMode == CM10SAT || GetConfig()->m_CCMode == CM10SAT75 || GetConfig()->m_CCMode == CM5SAT || GetConfig()->m_CCMode == CM5SAT75 || GetConfig()->m_CCMode == CM4SAT || GetConfig()->m_CCMode == CM4SAT75 || GetConfig()->m_CCMode == CM4LUM || GetConfig()->m_CCMode == CM5LUM || GetConfig()->m_CCMode == CM10LUM || GetConfig()->m_CCMode == RANDOM250 || GetConfig()->m_CCMode == RANDOM500 || GetConfig()->m_CCMode == CM6NB || GetConfig()->m_CCMode == CMDNR || GetConfig()->m_CCMode == MASCIOR50);
 	isExtPat = (isExtPat || GetConfig()->m_CCMode > 19);
 	if ( !isExtPat )
 		return;
-	CColorProvenance prov = GetConfig()->GetCColorsProvenance(slotIndex);
-	prov.sequenceIndex = slotIndex;
-	c.SetProvenance(prov);
+	const bool bUser = ( GetConfig()->m_CCMode == USER );
+	c.SetProvenance ( CCStampProvenance::ForSlot ( bUser, bUser ? GetActiveUserPatchSet () : NULL, slotIndex,
+		bUser ? CColorProvenance () : GetConfig()->GetCColorsProvenance(slotIndex) ) );
 }
 
 BOOL CMeasure::MeasureCC24SatScale(CSensor *pSensor, CGenerator *pGenerator, CDataSetDoc *pDoc)
