@@ -303,6 +303,7 @@ static const WCHAR * DeltaEFormulaName()
 		case 4: return L"CMC";
 		case 5: return L"CIE2000/76uv";
 		case 6: return L"dICtCp";
+		case 7: return L"dE ITP";
 	}
 	return L"";
 }

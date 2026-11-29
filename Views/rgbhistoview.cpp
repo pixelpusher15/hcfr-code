@@ -502,7 +502,7 @@ void CRGBGrapher::UpdateGraph ( CDataSetDoc * pDoc )
 				// not to black.
 				if (bMainDocHasColors && aColor.isValid() && aColor2.isValid()
 					&& ( i > 0 || ( YWhitePatch > 0.0 && YWhiteRefPatch > 0.0 && HasMeasuredLight ( aColor2[2] ) ) ))
-						m_graphCtrl2.AddPoint(m_deltaEBetweenGraphID, x, pDoc->GetMeasure()->GetGray(i).GetDeltaE(YWhitePatch,pDataRef->GetMeasure()->GetGray(i),YWhiteRefPatch, GetColorReference(), GetConfig()->m_dE_form, true, GetConfig()->gw_Weight)); //Ki
+						m_graphCtrl2.AddPoint(m_deltaEBetweenGraphID, x, pDoc->GetMeasure()->GetGray(i).GetDeltaE(DEItpPairWhite(GetConfig()->m_dE_form,YWhitePatch),pDataRef->GetMeasure()->GetGray(i),DEItpPairWhite(GetConfig()->m_dE_form,YWhiteRefPatch), GetColorReference(), GetConfig()->m_dE_form, true, GetConfig()->gw_Weight)); //Ki
 			}
 		}
 	}

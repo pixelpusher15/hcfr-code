@@ -107,3 +107,70 @@ double DeltaEITP ( const double measuredXYZNits[3], const double referenceXYZNit
 	XYZNitsToITP ( referenceXYZNits[0], referenceXYZNits[1], referenceXYZNits[2], r[0], r[1], r[2] );
 	return DeltaEITPFromITP ( m, r );
 }
+
+void DeltaEITPNitsFromDEArgs ( const double measured[3], const double reference[3],
+							   double YWhite, double YWhiteRef,
+							   double measuredNits[3], double referenceNits[3] )
+{
+	const double scale = YWhite / YWhiteRef;
+	for ( int k = 0; k < 3; ++k )
+	{
+		measuredNits[k]  = measured[k];
+		referenceNits[k] = reference[k] * scale;
+	}
+}
+
+double DEItpPairWhite ( int dE_form, double white )
+{
+	return ( dE_form == DE_FORM_ITP ) ? 1.0 : white;
+}
+
+int DEItpKindForDisplayMode ( int displayMode, bool grayReference )
+{
+	if ( grayReference )
+		return DEITP_REF_GRAY;
+	switch ( displayMode )
+	{
+		case 0:
+		case 3:
+		case 4:
+			return DEITP_REF_GRAY;
+		case 1:
+			return DEITP_REF_PRIMARY;
+		case 5: case 6: case 7: case 8: case 9: case 10:
+			return DEITP_REF_SAT;
+		case 11:
+			return DEITP_REF_CC;
+		case 13:
+			return DEITP_REF_PROFILE;
+		default:
+			return DEITP_REF_FREE_MATCH;
+	}
+}
+
+bool DEItpReferenceKnown ( int kind, bool pqHdr10, bool manualGenerator, bool masciorCC, bool primaryDiffuseAnchored )
+{
+	if ( !pqHdr10 )
+		return true;
+	switch ( kind )
+	{
+		case DEITP_REF_GRAY:
+		case DEITP_REF_PROFILE:
+			return true;
+		case DEITP_REF_SAT:
+			return !manualGenerator;
+		case DEITP_REF_CC:
+			return !manualGenerator && !masciorCC;
+		case DEITP_REF_PRIMARY:
+			return !manualGenerator && primaryDiffuseAnchored;
+		default:	// DEITP_REF_FREE_MATCH, or an unknown kind
+			return false;
+	}
+}
+
+bool DEFigureShownFor ( int dE_form, int kind, bool pqHdr10, bool manualGenerator, bool masciorCC, bool primaryDiffuseAnchored )
+{
+	if ( dE_form != DE_FORM_ITP )
+		return true;
+	return DEItpReferenceKnown ( kind, pqHdr10, manualGenerator, masciorCC, primaryDiffuseAnchored );
+}

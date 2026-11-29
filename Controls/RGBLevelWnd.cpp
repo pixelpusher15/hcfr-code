@@ -606,6 +606,11 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 		CColor dERef = aReference;
 		if ( bBlackCol && aReference.isValid() )
 			dERef = BlackTargetReference ( *m_pRefColor, YWhite, aReference, GetColorReference().GetWhite() );
+		// dE ITP (formula 7): no figure against a reference not established in
+		// cd/m2 (CMeasure::IsDEFigureShown, as the grid); the dE well stays empty.
+		// m_bLumaMode FALSE is the gray branch (gray scale or a white match).
+		if ( ! m_pDocument->GetMeasure()->IsDEFigureShown ( DEItpKindForDisplayMode ( m_displayMode, ! m_bLumaMode ), minCol, true ) )
+			m_bNoDE = TRUE;
 		// the grid's gray-world weight: none in PQ
 		m_dEValue = dERef.isValid()?float(m_pRefColor->GetDeltaE(YWhite, dERef, RefWhite, cRef, GetConfig()->m_dE_form, !m_bLumaMode, GetConfig()->m_GammaOffsetType == 5 ? 3 : GetConfig()->gw_Weight )):0 ;
     } //have valid m_prefcolor

@@ -368,6 +368,28 @@ void C3DColorView::AppendMeasure(const CColor & c, double whiteY, CColorReferenc
 			dERef = ContainerTransportReference( dERef );
 		p.dE = ( dEOverride >= 0.0 ) ? (float)dEOverride
 									 : (float)c.GetDeltaE( ywForDE, dETarget, 1.0, dERef, GetConfig()->m_dE_form, isGS, gw );
+		// dE ITP (formula 7): no dE against a reference not established in cd/m2
+		// (CMeasure::IsDEFigureShown, as the grid): the point plots untargeted,
+		// as one with no usable dE. The primaries spend GetPrimaryDENorm (manual-
+		// generator branch); saturation and color checker the unified ColorDENorm.
+		if ( GetConfig()->m_dE_form == DE_FORM_ITP && GetDocument() && GetDocument()->GetMeasure() )
+		{
+			int kind = DEITP_REF_GRAY, nCol = 0;
+			bool manualConv = false;
+			switch ( srcType )
+			{
+				case SRC_PRIMARY:    kind = DEITP_REF_PRIMARY; nCol = srcA + 1; manualConv = true; break;
+				case SRC_SECONDARY:  kind = DEITP_REF_PRIMARY; nCol = srcA + 4; manualConv = true; break;
+				case SRC_PRIMEWHITE: kind = DEITP_REF_PRIMARY; nCol = 7; manualConv = true; break;
+				case SRC_SAT:        kind = DEITP_REF_SAT; break;
+				case SRC_CC24:       kind = DEITP_REF_CC; break;
+				case SRC_PROFILE:    kind = DEITP_REF_PROFILE; break;
+				case SRC_FREE:       kind = isGS ? DEITP_REF_GRAY : DEITP_REF_FREE_MATCH; break;
+				default:             kind = DEITP_REF_GRAY; break;
+			}
+			if ( ! GetDocument()->GetMeasure()->IsDEFigureShown ( kind, nCol, manualConv ) )
+				p.dE = -1.0f;
+		}
 		if ( !( p.dE == p.dE ) || p.dE < 0.0f )   // NaN / negative: no usable dE
 		{
 			m_points.push_back( p );

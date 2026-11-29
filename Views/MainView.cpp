@@ -3809,7 +3809,7 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 //						m_RefWhite = YWhiteRefDoc;
 //						m_YWhite = YWhite;
 //					}
-					str.Format("%.1f",aMeasure.GetDeltaE ( YWhite, aRefDocColor, YWhiteRefDoc, bRef, GetConfig()->m_dE_form, m_displayMode == 0 || m_displayMode == 3 || m_displayMode == 4, GetConfig()->gw_Weight ) );
+					str.Format("%.1f",aMeasure.GetDeltaE ( DEItpPairWhite ( GetConfig()->m_dE_form, YWhite ), aRefDocColor, DEItpPairWhite ( GetConfig()->m_dE_form, YWhiteRefDoc ), bRef, GetConfig()->m_dE_form, m_displayMode == 0 || m_displayMode == 3 || m_displayMode == 4, GetConfig()->gw_Weight ) );
 			}
 			else
 				str.Empty ();
@@ -5153,7 +5153,12 @@ void CMainView::UpdateGrid()
 					// absolute and stay), the same way.
 					const bool bPageRowBlank = ( m_displayMode == 1 && ! PrimaryPageCellShown (
 						PrimaryPageColumnSource ( j, pageChoice[0], pageChoice[1], bPageChosenWhite, bPageNoWhite ), i, pDataRef != NULL ) )
-						|| ( bListNoWhite && PatchListRowUsesWhite ( i, pDataRef != NULL, isHDR ) );
+						|| ( bListNoWhite && PatchListRowUsesWhite ( i, pDataRef != NULL, isHDR ) )
+						// dE ITP (formula 7): the dE row is blank, like a column with no
+						// reference, when the reference is not established in cd/m2
+						// (CMeasure::IsDEFigureShown; always shown for formulas 0-6).
+						|| ( i == 3 && ! GetDocument()->GetMeasure()->IsDEFigureShown (
+							   DEItpKindForDisplayMode ( m_displayMode, m_displayMode == 2 && ! bSpecialRef ), j+1, true ) );
 					Item.strText = GetItemText ( aColor, YWhite, bPageRowBlank ? pageNoRef : refColor, refDocColor, YWhiteRefDoc, i, j+1, Offset, isGS );
 					if ( bPageRowBlank )
 					{
@@ -5371,6 +5376,11 @@ void CMainView::UpdateGrid()
 						dEform = " [dICtCp] )";
 						break;
 						}
+					case 7:
+						{
+						dEform = " [dE ITP] )";
+						break;
+						}
 					}
 					Msg += dEform;
 					dEform = GetConfig()->m_dE_gray==0?" [Relative Y]":(GetConfig ()->m_dE_gray == 1?" [Absolute Y w/gamma]":" [Absolute Y w/o gamma]");
@@ -5432,6 +5442,11 @@ void CMainView::UpdateGrid()
 					case 6:
 						{
 						dEform = " [dICtCp] )";
+						break;
+						}
+					case 7:
+						{
+						dEform = " [dE ITP] )";
 						break;
 						}
 					}
@@ -5535,6 +5550,11 @@ void CMainView::UpdateGrid()
 					case 6:
 						{
 						dEform = " [dICtCp] )";
+						break;
+						}
+					case 7:
+						{
+						dEform = " [dE ITP] )";
 						break;
 						}
 					}
@@ -5646,6 +5666,11 @@ void CMainView::UpdateGrid()
 					case 6:
 						{
 						dEform = " [dICtCp] )";
+						break;
+						}
+					case 7:
+						{
+						dEform = " [dE ITP] )";
 						break;
 						}
 					}
@@ -8422,11 +8447,16 @@ void CMainView::UpdateMeasurementsAfterBkgndMeasure ()
 		if ( pDataRef )
 			refDocColor = pDataRef->GetMeasure()->GetMeasurement(n-1);
 
+		// dE ITP (formula 7): no dE against a reference not established in cd/m2,
+		// as UpdateGrid (CMeasure::IsDEFigureShown; always shown for 0-6).
+		const bool bItpNoDE = ! GetDocument()->GetMeasure()->IsDEFigureShown (
+			DEItpKindForDisplayMode ( m_displayMode, m_displayMode == 2 && ! bSpecialRef ), n, true );
+		CColor itpNoRef = noDataColor;
 		for( int i = 0 ; i < ( pDataRef ? 7 : 5 ) ; i ++ )
 		{
 			Item.row = i+1;
 			Item.col = n;
-			Item.strText = GetItemText ( MeasuredColor, YWhite, refColor, refDocColor, YWhiteRefDoc, i, n, 0.0, isGS );
+			Item.strText = GetItemText ( MeasuredColor, YWhite, ( i == 3 && bItpNoDE ) ? itpNoRef : refColor, refDocColor, YWhiteRefDoc, i, n, 0.0, isGS );
 			
 			m_pGrayScaleGrid->SetItem(&Item);
 			UpdateGrid();

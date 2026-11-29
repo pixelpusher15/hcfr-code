@@ -9584,9 +9584,7 @@ PrimaryDENorm CMeasure::GetPrimaryDENorm(double yPrimeWhite, int nCol) const
 
 	CColor White = GetGrayScaleWhite();
 	CColor Black = GetGrayScaleBlack();
-	ColorStandard standard = GetColorReference().m_standard;
-	bool bDiffuseAnchored = ( standard == UHDTV2 || standard == HDTV || standard == UHDTV
-							  || standard == UHDTV3 || standard == UHDTV4 || nCol == 7 );
+	bool bDiffuseAnchored = IsPrimaryDiffuseAnchored ( nCol );
 	double tmWhite;
 	if ( cfg->GetGeneratorType() == CColorHCFRConfig::enumManual )
 	{
@@ -9613,6 +9611,23 @@ PrimaryDENorm CMeasure::GetPrimaryDENorm(double yPrimeWhite, int nCol) const
 	n.refWhite = yPrimeWhite / tmWhite;
 	n.yWhite   = yPrimeWhite * 94.37844 / tmWhite;
 	return n;
+}
+
+bool CMeasure::IsPrimaryDiffuseAnchored(int nCol) const
+{
+	ColorStandard standard = GetColorReference().m_standard;
+	return ( standard == UHDTV2 || standard == HDTV || standard == UHDTV
+			 || standard == UHDTV3 || standard == UHDTV4 || nCol == 7 );
+}
+
+// The facts DEItpReferenceKnown needs, from the configuration. The rule, and
+// why each reference is or is not established in cd/m2, is in DeltaEITP.h.
+bool CMeasure::IsDEFigureShown(int kind, int nCol, bool manualConvention) const
+{
+	CColorHCFRConfig * cfg = GetConfig();
+	return DEFigureShownFor ( cfg->m_dE_form, kind, cfg->m_GammaOffsetType == 5,
+							  manualConvention && cfg->GetGeneratorType() == CColorHCFRConfig::enumManual,
+							  IsMasciorCC ( cfg->m_CCMode ), IsPrimaryDiffuseAnchored ( nCol ) );
 }
 
 CColor CMeasure::GetMeasurement(int i) const
