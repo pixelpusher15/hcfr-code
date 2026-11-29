@@ -205,8 +205,6 @@ CCIEChartGrapher::CCIEChartGrapher()
 	m_bgWhitex = m_bgWhitey = 0.0;
 }
 
-std::vector <COLORREF> stRGB,eRGB;
-
 void CCIEChartGrapher::MakeBgBitmap(CRect rect, BOOL bWhiteBkgnd)	// Create background bitmap
 {
 	// The source chart bitmaps are built by a startup thread: wait for them
@@ -701,8 +699,8 @@ void CCIEChartGrapher::DrawAlphaBitmap(CDC *pDC, const CCIEGraphPoint& aGraphPoi
 				double g2=min(max(refCol[1],0),1);
 				double b2=min(max(refCol[2],0),1);
 				
-				stRGB.push_back(RGB(floor(pow(r1,1.0/2.2)*255.+0.5),floor(pow(g1,1.0/2.2)*255.+0.5),floor(pow(b1,1.0/2.2)*255.+0.5)));
-				eRGB.push_back(RGB(floor(pow(r2,1.0/2.2)*255.+0.5),floor(pow(g2,1.0/2.2)*255.+0.5),floor(pow(b2,1.0/2.2)*255.+0.5)));
+				m_tipBegin.push_back(RGB(floor(pow(r1,1.0/2.2)*255.+0.5),floor(pow(g1,1.0/2.2)*255.+0.5),floor(pow(b1,1.0/2.2)*255.+0.5)));
+				m_tipEnd.push_back(RGB(floor(pow(r2,1.0/2.2)*255.+0.5),floor(pow(g2,1.0/2.2)*255.+0.5),floor(pow(b2,1.0/2.2)*255.+0.5)));
 
 				if (dark)
 					pTooltip -> AddTool(pWnd, "<b><font color=\"#EFEFEF\">"+CString(aGraphPoint.name) +"</font></b> \n\n\n" +str+str2,&rect_tip, m_ttID);
@@ -725,8 +723,8 @@ void CCIEChartGrapher::DrawAlphaBitmap(CDC *pDC, const CCIEGraphPoint& aGraphPoi
 			double g1=min(max(measCol[1],0),1);
 			double b1=min(max(measCol[2],0),1);
 			
-			stRGB.push_back(RGB(floor(pow(r1,1.0/2.2)*255.+0.5),floor(pow(g1,1.0/2.2)*255.+0.5),floor(pow(b1,1.0/2.2)*255.+0.5)));
-			eRGB.push_back(RGB(floor(pow(r1,1.0/2.2)*255.+0.5),floor(pow(g1,1.0/2.2)*255.+0.5),floor(pow(b1,1.0/2.2)*255.+0.5)));
+			m_tipBegin.push_back(RGB(floor(pow(r1,1.0/2.2)*255.+0.5),floor(pow(g1,1.0/2.2)*255.+0.5),floor(pow(b1,1.0/2.2)*255.+0.5)));
+			m_tipEnd.push_back(RGB(floor(pow(r1,1.0/2.2)*255.+0.5),floor(pow(g1,1.0/2.2)*255.+0.5),floor(pow(b1,1.0/2.2)*255.+0.5)));
 
 			if (dark)
 				pTooltip -> AddTool(pWnd, "<b><font color=\"#EFEFEF\">"+CString(aGraphPoint.name) +"</font></b> \n" +str+str2,&rect_tip, m_ttID);
@@ -1097,8 +1095,8 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 	if (pTooltip)
 	{
 		m_ttID = 0;
-		stRGB.clear();
-		eRGB.clear();
+		m_tipBegin.clear();
+		m_tipEnd.clear();
 		pTooltip->RemoveAllTools();
 	}
 
@@ -3172,6 +3170,7 @@ BEGIN_MESSAGE_MAP(CCIEChartView, CSavingView)
 	//{{AFX_MSG_MAP(CCIEChartView)
 	ON_WM_ERASEBKGND()
 	ON_WM_SIZE()
+	ON_WM_SHOWWINDOW()
 	ON_WM_TIMER()
 	ON_WM_CONTEXTMENU()
 	ON_UPDATE_COMMAND_UI(IDM_CIE_SHOWBACKGROUND, OnUpdateCieShowbackground)
@@ -3565,6 +3564,22 @@ BOOL CCIEChartView::OnEraseBkgnd(CDC* pDC)
 // so running it per WM_SIZE makes drag-resize choppy. Defer to a settle-timer;
 // rebuild once after the drag stops.
 #define IDT_CIE_RESIZE_SETTLE 4201
+
+void CCIEChartView::HideTooltip()
+{
+	if ( ::IsWindow ( m_tooltip.GetSafeHwnd () ) )
+		m_tooltip.HideTooltip ();
+}
+
+// Hidden (another tab of the frame chosen, the pane closed): no tooltip of
+// this chart may stay on screen over what replaces it. The tooltip only hides
+// by itself on a mouse move inside this view or at its auto-pop.
+void CCIEChartView::OnShowWindow(BOOL bShow, UINT nStatus)
+{
+	CSavingView::OnShowWindow ( bShow, nStatus );
+	if ( ! bShow )
+		HideTooltip ();
+}
 
 void CCIEChartView::OnSize(UINT nType, int cx, int cy) 
 {
@@ -4198,6 +4213,10 @@ void CCIEChartView::NotifyDisplayTooltip(NMHDR * pNMHDR, LRESULT * result)
 	pNotify->ti->nEffect = CPPDrawManager::EFFECT_SOLID;
 	pNotify->ti->nGranularity = 0;
 	pNotify->ti->nTransparency = 0;
-	pNotify->ti->crBegin=stRGB[nID];
-	pNotify->ti->crEnd=eRGB[nID];
+	// this chart's own swatches (CCIEChartGrapher::m_tipBegin / m_tipEnd)
+	if ( nID >= 0 && nID < (int) m_Grapher.m_tipBegin.size() && nID < (int) m_Grapher.m_tipEnd.size() )
+	{
+		pNotify->ti->crBegin = m_Grapher.m_tipBegin[nID];
+		pNotify->ti->crEnd = m_Grapher.m_tipEnd[nID];
+	}
 }
