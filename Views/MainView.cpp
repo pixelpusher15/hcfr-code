@@ -48,6 +48,7 @@
 #include "../Measure.h"
 #include "../libHCFR/DeltaEFormulaLabel.h"
 #include "SummarySources.h"
+#include "DEAverageRule.h"
 
 #include "DocEnumerator.h"	//Ki
 #include "../ScaleSizes.h"
@@ -3621,10 +3622,19 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 						str.Format("%.1f",aMeasure. GetDeltaE( YWhite, aReference, 1.0, GetColorReference(), GetConfig()->m_dE_form, true, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight ) );
        					dE=aMeasure.GetDeltaE ( YWhite, aReference, 1.0, GetColorReference(), GetConfig()->m_dE_form, true, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight );
        					dL=aMeasure.GetDeltaLCH ( YWhite, aReference, 1.0, GetColorReference(), GetConfig()->m_dE_form, true, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight, dC, dH );
+						// DEAverageRule: a black target never enters the average or the
+						// max. Here that is the 0% slot of the gray scale and near black,
+						// which the guard above already sends to the black branch below,
+						// so this page's figures are the ones it always printed.
+						const bool bInAverage = DEAverageRule::TargetCounts ( true,
+							DEAverageRule::IsGraySeriesBlackSlot ( m_displayMode == 0 || m_displayMode == 3, nCol - 1 ) );
+						if ( bInAverage )
+						{
 						dEavg+=(isNan(dE)?dEavg:dE);
 						dLavg+=(isNan(dL)?dLavg:dL);
 						dCavg+=(isNan(dC)?dCavg:dC);
 						dHavg+=(isNan(dH)?dHavg:dH);
+						}
 
 						if (nCol == minCol)
 						{
@@ -3634,7 +3644,7 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 							m_dE = dE;
 						}
 
-						if (dE > dEmax)
+						if (bInAverage && dE > dEmax)
                             dEmax = dE;
 						clr = GetConfig()->GetDEColor(dE, GetConfig()->m_darkTheme);
 						// nCol is -1 for a free measure (see the else below), and the
@@ -3648,7 +3658,8 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 								{ m_pGrayScaleGrid->SetItemBkColour(4, nCol, clr); m_pGrayScaleGrid->SetItemFgColour(4, nCol, RGB(0,0,0)); }
 							m_pGrayScaleGrid -> SetItemFont ( 4, nCol, m_pGrayScaleGrid->GetItemFont(0,0) ); // Set the font to bold
 						}
-						dEcnt++;
+						if ( bInAverage )
+							dEcnt++;
 					}
 					else
 					{//black or free measure nCol = -1
@@ -3748,6 +3759,13 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 					str.Format("%.1f",aMeasure.GetDeltaE ( DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight ) );
 					dE=aMeasure.GetDeltaE ( DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight );
 					dL=aMeasure.GetDeltaLCH ( DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight, dC, dH );
+					// DEAverageRule: a black target (a 0,0,0 patch of a color checker
+					// set or a patch list) is graded and shown, but never enters the
+					// average, the max or the worst-10% figure. No primary, secondary
+					// or saturation target is black, so those pages do not change.
+					const bool bInAverage = DEAverageRule::TargetCounts ( true, DEAverageRule::IsBlackTarget ( aReference.GetY() ) );
+					if ( bInAverage )
+					{
                     dEvector.push_back(isNan(dE)?dEavg:dE);
                     dLvector.push_back(isNan(dL)?dLavg:dL);
                     dCvector.push_back(isNan(dC)?dCavg:dC);
@@ -3756,12 +3774,15 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 					dLavg+=(isNan(dL)?dLavg:dL);
 					dCavg+=(isNan(dC)?dCavg:dC);
 					dHavg+=(isNan(dH)?dHavg:dH);
+					}
 
 					// Per-column cache backing the incremental sweep path's summary
 					// re-aggregation (UpdateGrid). Valid dE only: a NaN dE (broken
 					// reading) stays at the -1 sentinel and is excluded there, where
 					// the classic accumulation above pushed a garbage running sum.
-					if ( m_displayMode == 11 && nCol >= 1 && nCol <= (int)m_ccDECache.size() && !isNan(dE) )
+					// A black target stays at the sentinel too: the cache holds
+					// exactly the columns DEAverageRule::Counts admits.
+					if ( m_displayMode == 11 && nCol >= 1 && nCol <= (int)m_ccDECache.size() && DEAverageRule::Counts ( true, dE, ! bInAverage ) )
 					{
 						m_ccDECache[nCol-1] = dE;
 						// a NaN component with a finite dE (degenerate XYZ under some
@@ -3780,7 +3801,7 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 						m_dE = dE;
 					}
 
-					if (dE > dEmax)
+					if (bInAverage && dE > dEmax)
                         dEmax = dE;
 					clr = GetConfig()->GetDEColor(dE, GetConfig()->m_darkTheme);
 					// Same out-of-range guard as the grayscale branch above.
@@ -3790,7 +3811,8 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 							{ m_pGrayScaleGrid->SetItemBkColour(4, nCol, clr); m_pGrayScaleGrid->SetItemFgColour(4, nCol, RGB(0,0,0)); }
 						m_pGrayScaleGrid -> SetItemFont ( 4, nCol, m_pGrayScaleGrid->GetItemFont(0,0) ); // Set the font to bold
 					}
-					dEcnt++;
+					if ( bInAverage )
+						dEcnt++;
 				}
 			}
 			else
@@ -5626,6 +5648,24 @@ void CMainView::UpdateGrid()
                     max = max_element( dEvector.begin(), dEvector.end() );
                     double maxv = *max ;
                     int pos = distance(dEvector.begin(), max);
+					// dEvector holds the counted columns only, in column order (the
+					// m_ccDECache re-aggregation above), so a black target or an
+					// unmeasured patch before the worst one would shift the name:
+					// take the column of the pos-th counted entry instead.
+					{
+						int k = 0;
+						for ( int j = 0 ; j < (int)m_ccDECache.size () ; j ++ )
+						{
+							if ( m_ccDECache[j] < 0.0 )
+								continue;
+							if ( k == pos )
+							{
+								pos = j;
+								break;
+							}
+							k ++;
+						}
+					}
                     std::sort ( dEvector.begin(), dEvector.end() );
                     for ( unsigned i = (int) (dEvector.size() - (dEvector.size() / 10 + 1)); i < dEvector.size(); i++ ) dE10+=(float)dEvector[i];
 					if (m_displayMode == 11)

@@ -13846,6 +13846,120 @@ static void RunT64()
     T64Itp::CheckFormulaLabels();
 }
 
+//////////////////////////////////////////////////////////////////////////
+// T67 - which graded patches enter a dE average (libHCFR/DEAverageRule.h).
+//   (a) IsBlackTarget: no light in the target luminance, NaN included.
+//   (b) IsGraySeriesBlackSlot: the 0% slot of the gray scale and near black
+//       only (near white starts at a light gray; a free measure has no slot).
+//   (c) TargetCounts and (d) Counts, every combination, exact.
+//   (e) The 10-row patch list of the report (white, black, five grays, red,
+//       cyan, blue) with its per-column dE as the grid prints them: the black
+//       row is left out, so 9 rows count, average 31.1 / 9, maximum 13.5.
+//////////////////////////////////////////////////////////////////////////
+#include "../../libHCFR/DEAverageRule.h"
+
+namespace T67Avg
+{
+    static void CheckBlackTarget()
+    {
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        struct { const char * what; double y; bool expect; } rows[] = {
+            { "zero",               0.0,    true },
+            { "negative zero",      -0.0,   true },
+            { "negative",           -1e-9,  true },
+            { "not a number",       nan,    true },
+            { "tiny light",         1e-12,  false },
+            { "half white",         0.5,    false },
+            { "white",              1.0,    false },
+            { "infinite",           inf,    false },
+        };
+        for (auto & r : rows)
+            if (DEAverageRule::IsBlackTarget(r.y) != r.expect)
+                Fail("T67(a) IsBlackTarget(%s) = %d, expected %d", r.what, !r.expect, r.expect);
+    }
+
+    static void CheckGrayBlackSlot()
+    {
+        struct { const char * what; bool startsAtBlack; int slot; bool expect; } rows[] = {
+            { "gray scale 0%",              true,  0,  true },
+            { "gray scale second slot",     true,  1,  false },
+            { "gray scale 100% of 11",      true,  10, false },
+            { "near white first slot",      false, 0,  false },
+            { "near white later slot",      false, 5,  false },
+            { "free measure (no slot)",     true,  -2, false },
+        };
+        for (auto & r : rows)
+            if (DEAverageRule::IsGraySeriesBlackSlot(r.startsAtBlack, r.slot) != r.expect)
+                Fail("T67(b) IsGraySeriesBlackSlot(%s) = %d, expected %d", r.what, !r.expect, r.expect);
+    }
+
+    static void CheckCounts()
+    {
+        struct { bool targetValid, blackTarget, expect; } trows[] = {
+            { true,  false, true },
+            { true,  true,  false },
+            { false, false, false },
+            { false, true,  false },
+        };
+        for (auto & r : trows)
+            if (DEAverageRule::TargetCounts(r.targetValid, r.blackTarget) != r.expect)
+                Fail("T67(c) TargetCounts(valid=%d, black=%d) = %d, expected %d",
+                     r.targetValid, r.blackTarget, !r.expect, r.expect);
+
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        struct { const char * what; bool targetValid; double dE; bool blackTarget; bool expect; } rows[] = {
+            { "graded patch",              true,  3.3, false, true },
+            { "perfect patch (dE 0)",      true,  0.0, false, true },
+            { "dE not a number",           true,  nan, false, false },
+            { "dE infinite",               true,  inf, false, false },
+            { "black target",              true,  3.3, true,  false },
+            { "black target, dE 0",        true,  0.0, true,  false },
+            { "no target",                 false, 3.3, false, false },
+        };
+        for (auto & r : rows)
+            if (DEAverageRule::Counts(r.targetValid, r.dE, r.blackTarget) != r.expect)
+                Fail("T67(d) Counts(%s) = %d, expected %d", r.what, !r.expect, r.expect);
+    }
+
+    static void CheckPatchListExample()
+    {
+        // target luminance: white 1, black 0, the five grays, red, cyan, blue
+        struct { double dE, targetY; } rows[] = {
+            { 0.2, 1.0 }, { 0.0, 0.0 }, { 13.5, 0.05 }, { 2.5, 0.2 }, { 3.6, 0.4 },
+            { 2.6, 0.6 }, { 2.0, 0.8 }, { 1.7, 0.2126 }, { 3.3, 0.7874 }, { 1.7, 0.0722 },
+        };
+        double sum = 0.0, maxv = 0.0;
+        int n = 0;
+        for (auto & r : rows)
+        {
+            if (!DEAverageRule::Counts(true, r.dE, DEAverageRule::IsBlackTarget(r.targetY)))
+                continue;
+            sum += r.dE;
+            if (r.dE > maxv)
+                maxv = r.dE;
+            n++;
+        }
+        if (n != 9)
+            Fail("T67(e) rows counted = %d, expected 9", n);
+        // 0.2 + 13.5 + 2.5 + 3.6 + 2.6 + 2.0 + 1.7 + 3.3 + 1.7 = 31.1
+        if (n > 0 && fabs(sum / n - 31.1 / 9.0) > 1e-12)
+            Fail("T67(e) average = %.12f, expected %.12f (31.1 / 9)", sum / n, 31.1 / 9.0);
+        if (maxv != 13.5)
+            Fail("T67(e) maximum = %.3f, expected 13.5", maxv);
+    }
+}
+
+static void RunT67()
+{
+    printf("T67 dE average: which patches count...\n");
+    T67Avg::CheckBlackTarget();
+    T67Avg::CheckGrayBlackSlot();
+    T67Avg::CheckCounts();
+    T67Avg::CheckPatchListExample();
+}
+
 #include "../../libHCFR/SweepShownRule.h"
 
 //////////////////////////////////////////////////////////////////////////
@@ -14090,6 +14204,7 @@ int main(int argc, char* argv[])
     RunT62();
     RunT63();
     RunT64();
+    RunT67();
     RunT71();
 
     if (g_failures)

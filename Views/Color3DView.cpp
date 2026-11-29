@@ -30,6 +30,7 @@
 #include "GamutName.h"		// the chips label their gamut like the CIE chart does
 #include "GamutVolume.h"
 #include "GdiPlusAA.h"
+#include "DEAverageRule.h"
 #include "math.h"
 #include <stdio.h>
 #include <algorithm>
@@ -318,7 +319,7 @@ void C3DColorView::AppendMeasure(const CColor & c, double whiteY, CColorReferenc
 								 const CColor & dETarget, const CColor & markerTarget,
 								 bool isGS, double ywForDE, const wchar_t * label,
 								 int srcType, int srcA, int srcB, int srcC,
-								 double dEOverride)
+								 double dEOverride, bool blackTarget)
 {
 	if ( !c.isValid() )
 		return;
@@ -345,6 +346,7 @@ void C3DColorView::AppendMeasure(const CColor & c, double whiteY, CColorReferenc
 	p.tx = p.ty = p.tz = 0.0f;
 	p.dE = 0.0f;
 	p.hasTarget = false;
+	p.blackTarget = blackTarget;
 	p.label = label ? label : L"";
 	p.srcType = (BYTE)srcType;
 	p.srcA = (short)srcA;
@@ -639,7 +641,8 @@ void C3DColorView::BuildScene()
 		wchar_t lbl[48];
 		std::wstring grayFmt = LoadResWide( IDS_3D_GRAYPCT );
 		swprintf( lbl, 48, grayFmt.c_str(), (int)( pMeasure->GetGrayReadingLevel( GRAY_SERIES_GRAYSCALE, i ) + 0.5 ) );
-		AppendMeasure( c, whiteY, ref, dET, markT, true, ywForDE, lbl, SRC_GRAY, i );
+		AppendMeasure( c, whiteY, ref, dET, markT, true, ywForDE, lbl, SRC_GRAY, i, 0, 0, -1.0,
+					   DEAverageRule::IsGraySeriesBlackSlot( true, i ) );
 	}
 
 	// Near-black / near-white. These follow the SAME m_dE_gray convention as the
@@ -683,7 +686,8 @@ void C3DColorView::BuildScene()
 			markT.SetxyYValue( wChroma[0], wChroma[1], markRatio );
 			wchar_t lbl[48];
 			swprintf( lbl, 48, nb ? L"Near white #%d" : L"Near black #%d", i + 1 );
-			AppendMeasure( c, whiteY, ref, dET, markT, true, ywForDE, lbl, nb ? SRC_NEARWHITE : SRC_NEARBLACK, i );
+			AppendMeasure( c, whiteY, ref, dET, markT, true, ywForDE, lbl, nb ? SRC_NEARWHITE : SRC_NEARBLACK, i, 0, 0, -1.0,
+						   DEAverageRule::IsGraySeriesBlackSlot( nb == 0, i ) );
 		}
 	}
 
@@ -819,7 +823,8 @@ void C3DColorView::BuildScene()
 		refMark.SetX( refC.GetX() * markScale );
 		refMark.SetY( refC.GetY() * markScale );
 		refMark.SetZ( refC.GetZ() * markScale );
-		AppendMeasure( c, primWhiteY, ref, refDE, refMark, false, deWhite, lbl, src, srcA, 0, 0, dE );
+		AppendMeasure( c, primWhiteY, ref, refDE, refMark, false, deWhite, lbl, src, srcA, 0, 0, dE,
+					   DEAverageRule::IsBlackTarget( refDE.GetY() ) );
 	}
 
 	// Saturation sweeps: plot EVERY measured stimulus level from the store, not
@@ -910,7 +915,8 @@ void C3DColorView::BuildScene()
 				wchar_t lbl[64];
 				swprintf( lbl, 64, L"%s %d%% sat @ %d%% stim", hueName[h], (int)( satRatio * 100.0 + 0.5 ), stimPct );
 				const double satItpDE = satItpFree ? ViewerItpWhiteFreeDE( set.sat[h][i], refC, itpRefScale, ref ) : -1.0;
-				AppendMeasure( set.sat[h][i], whiteY, ref, refDE, refMark, false, satDEWhite, lbl, SRC_SAT, i, h, L, satItpDE );
+				AppendMeasure( set.sat[h][i], whiteY, ref, refDE, refMark, false, satDEWhite, lbl, SRC_SAT, i, h, L, satItpDE,
+							   refDE.isValid() && DEAverageRule::IsBlackTarget( refDE.GetY() ) );
 			}
 		}
 	}
@@ -981,7 +987,8 @@ void C3DColorView::BuildScene()
 		else
 			swprintf( lbl, 48, L"Color checker #%d", i + 1 );
 		const double ccItpDE = ccItpFree ? ViewerItpWhiteFreeDE( c, refC, ccItpRefScale, ref ) : -1.0;
-		AppendMeasure( c, whiteY, ref, refDE, refMark, false, ccDEWhite, lbl, SRC_CC24, i, 0, 0, ccItpDE );
+		AppendMeasure( c, whiteY, ref, refDE, refMark, false, ccDEWhite, lbl, SRC_CC24, i, 0, 0, ccItpDE,
+					   refDE.isValid() && DEAverageRule::IsBlackTarget( refDE.GetY() ) );
 	}
 
 	// Free measures. Shared with the incremental UPD_FREEMEASUREAPPENDED path.
@@ -1919,7 +1926,9 @@ void C3DColorView::Render(const CRect& rc)
 			if ( !m_showProfilePts && m_points[k].srcType == SRC_PROFILE )
 				continue;   // hidden layer: excluded from count and dE stats
 			nVisible++;
-			if ( m_points[k].hasTarget )
+			// DEAverageRule, as the grid page captions: a black target is graded
+			// (its dE shows on inspection) but never enters the average or max.
+			if ( DEAverageRule::Counts( m_points[k].hasTarget, m_points[k].dE, m_points[k].blackTarget ) )
 			{
 				sumDE += m_points[k].dE;
 				if ( m_points[k].dE > maxDE ) maxDE = m_points[k].dE;
@@ -1929,7 +1938,12 @@ void C3DColorView::Render(const CRect& rc)
 			}
 		}
 		wchar_t buf[160];
-		if ( nDE > 0 )
+		if ( nDE > 0 && nDE != nVisible )
+			// The points the figures are over, when not all of them: "10 points,
+			// 9 graded" for a list whose black has no color to grade.
+			swprintf( buf, 160, L"%s   \x2022   %d points   \x2022   %d graded   \x2022   avg \x0394" L"E %.1f   max %.1f",
+					  spaceName, nVisible, nDE, sumDE / nDE, maxDE );
+		else if ( nDE > 0 )
 			// NB: "\x0394" and "E" must be separate literals -- \x greedily
 			// consumes the E as a hex digit otherwise (0x394E = a CJK glyph).
 			swprintf( buf, 160, L"%s   \x2022   %d points   \x2022   avg \x0394" L"E %.1f   max %.1f",

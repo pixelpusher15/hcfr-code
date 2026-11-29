@@ -145,6 +145,7 @@
     <ClInclude Include="..\DeltaEITP.h" />
     <ClInclude Include="..\DeltaEFormulaLabel.h" />
     <ClInclude Include="..\SummarySources.h" />
+    <ClInclude Include="..\DEAverageRule.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\ReadMe.txt" />

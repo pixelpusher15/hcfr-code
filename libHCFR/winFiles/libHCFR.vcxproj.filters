@@ -167,6 +167,9 @@
     <ClInclude Include="..\SummarySources.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="..\DEAverageRule.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <None Include="..\ReadMe.txt" />
