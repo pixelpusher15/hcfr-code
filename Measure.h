@@ -251,7 +251,13 @@ protected:
 	int m_profileGenCacheKey;						// cubeSize*2+grayExtras the cache was built for
 	int m_profileGeneration;						// bumped on every write to m_profileMeasureArray (not serialized)
 	CString m_infoStr;
-	CString m_CCStr;
+	// The sweeps-active text (GetCCStr). A write that can change which sets hold
+	// a reading and does not rebuild it (SetCC24SatShown, the single-slot
+	// re-measure) raises m_bCCStrStale instead; GetGeneratedInfoString, its only
+	// reader, rebuilds it then: a Delete costs one rebuild, not one per slot
+	// cleared; a paste one per pasted cell, whose edit refreshes the Summary pane.
+	mutable CString m_CCStr;
+	mutable volatile BOOL m_bCCStrStale;
 public:
 	BOOL	m_bIREScaleMode;
 	BOOL	m_binMeasure;

@@ -599,6 +599,7 @@ CMeasure::CMeasure()
 	m_OnOffBlack.SetXYZValue(PlaceholderOnOffBlack());	// a placeholder too (IsRawlessPlaceholder)
 	m_AnsiBlack=m_AnsiWhite=noDataColor;
 	m_CCStr = (CString)"";
+	m_bCCStrStale = FALSE;
 	SetInfoString((CString)"Calibration by: \r\nDisplay: \r\nNote: \r\n");
 	m_currentIndex = 0;
 	m_bIREScaleMode = GetConfig()->GetProfileInt("References","IRELevels",FALSE);
@@ -2214,6 +2215,12 @@ CString CMeasure::GetInfoString() const
 
 CString CMeasure::GetGeneratedInfoString() const
 {
+	if ( m_bCCStrStale )
+	{
+		// cleared before the rebuild, so a write landing during it raises it again
+		m_bCCStrStale = FALSE;
+		m_CCStr = GetCCStr ();
+	}
 	return m_CCStr + GetGrayGraphAnchorStr ();
 }
 
@@ -8282,6 +8289,7 @@ void CMeasure::FreeMeasurementAppended(int isPrimary, int last_minCol)
 				i = PATTERN_SIZE + 250 + 500 + last_minCol - 1;
 						m_cc24SatMeasureArray_master[i] = m_cc24SatMeasureArray[last_minCol - 1];
 			}
+			m_bCCStrStale = TRUE;	// the set may have gained its first reading
 			break;
 		}
 		m_isModified=TRUE;
@@ -8911,6 +8919,7 @@ void CMeasure::SetCC24SatShown ( int i, const CColor & aColor )
 	int j = i + CC24MasterBandBase ( iCC );
 	if ( i >= 0 && i < CC24MasterBandSize ( iCC ) && j < m_cc24SatMeasureArray_master.GetSize() )
 		m_cc24SatMeasureArray_master[j] = aColor;
+	m_bCCStrStale = TRUE;	// the set may have gained its first reading or lost its last
 }
 
 // An aborted color-checker sweep leaves its measured patches only in the live
