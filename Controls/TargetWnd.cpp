@@ -35,6 +35,7 @@
 #include <gdiplus.h>
 #pragma comment(lib, "gdiplus.lib")
 #include "GdiPlusAA.h"
+#include "..\libHCFR\DeltaEFormulaLabel.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -295,18 +296,11 @@ END_MESSAGE_MAP()
 // CIE76uv for grayscale, so it is shown as the pair.
 static const WCHAR * DeltaEFormulaName()
 {
-	switch ( GetConfig()->m_dE_form )
-	{
-		case 0: return L"CIE76uv";
-		case 1: return L"CIE76ab";
-		case 2: return L"CIE94";
-		case 3: return L"CIE2000";
-		case 4: return L"CMC";
-		case 5: return L"CIE2000/76uv";
-		case 6: return L"dICtCp";
-		case 7: return L"dE ITP";
-	}
-	return L"";
+	// one name per formula (DeltaEFormulaLabel); the ring note stands for both
+	// the gray and the color patches, so "Recommended" reads as the pair
+	static CStringW name;
+	name = CStringW ( DeltaEFormulaLabel ( GetConfig()->m_dE_form, DE_LABEL_BOTH ) );
+	return name;
 }
 
 // Pill stat chips are drawn with the shared DrawStatChip helper (GdiPlusAA.h).

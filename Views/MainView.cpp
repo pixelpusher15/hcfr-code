@@ -46,6 +46,7 @@
 #include "SpectrumDlg.h"
 #include "../ColorHCFRConfig.h"
 #include "../Measure.h"
+#include "../libHCFR/DeltaEFormulaLabel.h"
 #include "SummarySources.h"
 
 #include "DocEnumerator.h"	//Ki
@@ -5378,49 +5379,43 @@ void CMainView::UpdateGrid()
 					{
 					case 0:
 						{
-						dEform = " [CIE76(uv)] )";
 						a=3.0;
 						b=5;
 						break;
 						}
 					case 1:
 						{
-						dEform = " [CIE76(ab)] )";
 						break;
 						}
 					case 2:
 						{
-						dEform = " [CIE94] )";
 						break;
 						}
 					case 3:
 						{
-						dEform = " [CIE2000] )";
 						break;
 						}
 					case 4:
 						{
-						dEform = " [CMC(1:1)] )";
 						break;
 						}
 					case 5:
 						{
-						dEform = " [dCIE76(uv)] )";
 						a=3.0;
 						b=5;
 						break;
 						}
 					case 6:
 						{
-						dEform = " [dICtCp] )";
 						break;
 						}
 					case 7:
 						{
-						dEform = " [dE ITP] )";
 						break;
 						}
 					}
+					// one name per formula (DeltaEFormulaLabel): what grades this page's patches
+					dEform = CString ( " [" ) + DeltaEFormulaLabel ( GetConfig()->m_dE_form, DE_LABEL_GRAY ) + "] )";
 					Msg += dEform;
 					dEform = GetConfig()->m_dE_gray==0?" [Relative Y]":(GetConfig ()->m_dE_gray == 1?" [Absolute Y w/gamma]":" [Absolute Y w/o gamma]");
 					Msg += dEform;
@@ -5448,47 +5443,41 @@ void CMainView::UpdateGrid()
 					{
 					case 0:
 						{
-						dEform = " [CIE76(uv)] )";
 						a=3.0;
 						b=5;
 						break;
 						}
 					case 1:
 						{
-						dEform = " [CIE76(ab)] )";
 						break;
 						}
 					case 2:
 						{
-						dEform = " [CIE94] )";
 						break;
 						}
 					case 3:
 						{
-						dEform = " [CIE2000] )";
 						break;
 						}
 					case 4:
 						{
-						dEform = " [CMC(1:1)] )";
 						break;
 						}
 					case 5:
 						{
-						dEform = " [CIE2000] )";
 						break;
 						}
 					case 6:
 						{
-						dEform = " [dICtCp] )";
 						break;
 						}
 					case 7:
 						{
-						dEform = " [dE ITP] )";
 						break;
 						}
 					}
+					// one name per formula (DeltaEFormulaLabel): what grades this page's patches
+					dEform = CString ( " [" ) + DeltaEFormulaLabel ( GetConfig()->m_dE_form, DE_LABEL_COLOR ) + "] )";
 					Msg += dEform;
                     if (GetConfig()->doHighlight)
                         m_grayScaleGroup.SetBorderColor (fxUseCustomColor ? FxGetSysColor(COLOR_BTNFACE) : FxGetSysColor(COLOR_3DSHADOW));
@@ -5556,47 +5545,41 @@ void CMainView::UpdateGrid()
 					{
 					case 0:
 						{
-						dEform = " [CIE76(uv)] )";
 						a=3.0;
 						b=5;
 						break;
 						}
 					case 1:
 						{
-						dEform = " [CIE76(ab)] )";
 						break;
 						}
 					case 2:
 						{
-						dEform = " [CIE94] )";
 						break;
 						}
 					case 3:
 						{
-						dEform = " [CIE2000] )";
 						break;
 						}
 					case 4:
 						{
-						dEform = " [CMC(1:1)] )";
 						break;
 						}
 					case 5:
 						{
-						dEform = " [CIE2000] )";
 						break;
 						}
 					case 6:
 						{
-						dEform = " [dICtCp] )";
 						break;
 						}
 					case 7:
 						{
-						dEform = " [dE ITP] )";
 						break;
 						}
 					}
+					// one name per formula (DeltaEFormulaLabel): what grades this page's patches
+					dEform = CString ( " [" ) + DeltaEFormulaLabel ( GetConfig()->m_dE_form, DE_LABEL_COLOR ) + "] )";
 					Msg += dEform;
                     if (GetConfig()->doHighlight) 
 					    m_grayScaleGroup.SetBorderColor (fxUseCustomColor ? FxGetSysColor(COLOR_BTNFACE) : FxGetSysColor(COLOR_3DSHADOW));
@@ -5672,47 +5655,41 @@ void CMainView::UpdateGrid()
 					{
 					case 0:
 						{
-						dEform = " [CIE76(uv)] )";
 						a=3.0;
 						b=5;
 						break;
 						}
 					case 1:
 						{
-						dEform = " [CIE76(ab)] )";
 						break;
 						}
 					case 2:
 						{
-						dEform = " [CIE94] )";
 						break;
 						}
 					case 3:
 						{
-						dEform = " [CIE2000] )";
 						break;
 						}
 					case 4:
 						{
-						dEform = " [CMC(1:1)] )";
 						break;
 						}
 					case 5:
 						{
-						dEform = " [CIE2000] )";
 						break;
 						}
 					case 6:
 						{
-						dEform = " [dICtCp] )";
 						break;
 						}
 					case 7:
 						{
-						dEform = " [dE ITP] )";
 						break;
 						}
 					}
+					// one name per formula (DeltaEFormulaLabel): what grades this page's patches
+					dEform = CString ( " [" ) + DeltaEFormulaLabel ( GetConfig()->m_dE_form, DE_LABEL_COLOR ) + "] )";
 					Msg += dEform;
                     if (GetConfig()->doHighlight)
 					    m_grayScaleGroup.SetBorderColor (fxUseCustomColor ? FxGetSysColor(COLOR_BTNFACE) : FxGetSysColor(COLOR_3DSHADOW));

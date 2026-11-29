@@ -25,6 +25,7 @@
 #include "AdvancedPropPage.h"
 #include "RadioExchange.h"
 #include "libHCFR\DeltaEITP.h"	// DE_FORM_ITP
+#include "libHCFR\DeltaEFormulaLabel.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -234,6 +235,36 @@ BOOL CAdvancedPropPage::OnInitDialog()
 	if ( m_dE_preset < 0 || m_dE_preset >= CColorHCFRConfig::DE_PRESET_COUNT )
 		m_dE_preset = 1;
 	m_dEtolCombo.SetCurSel(m_dE_preset);
+
+	// The dE formula list, refilled from DeltaEFormulaListEntry in index order
+	// (DDX_CBIndex stores the POSITION 0..7, so order and count are fixed): one
+	// name per formula, as the captions, the PDF and the target widget show it,
+	// with "Recommended" from the string table. The template's DLGINIT items stay
+	// as its fallback. The drop-down is widened to the longest entry; the field
+	// keeps its template width.
+	{
+		CString rec;
+		rec.LoadString ( IDS_DE_RECOMMENDED );
+		m_dEform.ResetContent();
+		CClientDC dc ( &m_dEform );
+		CFont * pOldFont = dc.SelectObject ( m_dEform.GetFont() );
+		int widest = 0;
+		for ( int i = 0; i < DE_FORMULA_COUNT; i++ )
+		{
+			CString item ( DeltaEFormulaListEntry ( i, rec ).c_str() );
+			m_dEform.AddString ( item );
+			CSize ext = dc.GetTextExtent ( item );
+			if ( ext.cx > widest )
+				widest = ext.cx;
+		}
+		dc.SelectObject ( pOldFont );
+		CRect rc;
+		m_dEform.GetWindowRect ( &rc );
+		const int dropped = widest + 2 * ::GetSystemMetrics ( SM_CXEDGE ) + ::GetSystemMetrics ( SM_CXVSCROLL ) + 8;
+		if ( dropped > rc.Width() )
+			m_dEform.SetDroppedWidth ( dropped );
+		m_dEform.SetCurSel ( m_dE_form );
+	}
 
 	// A single dropdown replaces what used to be three calibration-method radios,
 	// so a fourth method fits without editing the localized dialog templates. Place

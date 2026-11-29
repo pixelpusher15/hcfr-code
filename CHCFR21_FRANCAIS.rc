@@ -3403,6 +3403,7 @@ BEGIN
     IDS_GRAYGRAPH_SRC_SWEEP_BLACK "mesure de l'échelle de gris, 0%"
     IDS_GRAYGRAPH_SRC_LIST_BLACK "liste de patchs, gris à 0%"
     IDS_GRAYGRAPH_SRC_LIST_WHITE_PREV "liste de patchs, gris à 100%, de la mesure précédente"
+    IDS_DE_RECOMMENDED      "Recommandé"
     IDS_CCSTR_PATCHLIST        "Liste de patchs : %s"
     IDS_CCSTR_PATCHLIST_UNNAMED "Liste de patchs (sans nom)"
     IDS_PRIMPAGE_LIST_PRIMARIES "primaires issues de la liste de patchs"

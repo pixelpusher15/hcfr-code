@@ -3182,6 +3182,7 @@ BEGIN
     IDS_GRAYGRAPH_SRC_SWEEP_BLACK "Grautreppen-Messung, 0%"
     IDS_GRAYGRAPH_SRC_LIST_BLACK "Patch-Liste, Grau 0%"
     IDS_GRAYGRAPH_SRC_LIST_WHITE_PREV "Patch-Liste, Grau 100%, aus der vorherigen Messung"
+    IDS_DE_RECOMMENDED      "Empfohlen"
     IDS_CCSTR_PATCHLIST        "Patch-Liste: %s"
     IDS_CCSTR_PATCHLIST_UNNAMED "Patch-Liste (ohne Namen)"
     IDS_PRIMPAGE_LIST_PRIMARIES "Primärfarben aus der Patch-Liste"

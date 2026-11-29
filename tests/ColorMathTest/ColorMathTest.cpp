@@ -33,6 +33,7 @@
 #include "../../libHCFR/SaturationTracking.h"
 #include "../../libHCFR/Ti3Export.h"
 #include "../../libHCFR/DeltaEITP.h"
+#include "../../libHCFR/DeltaEFormulaLabel.h"
 #include "../../Tools/spectro/cgats.h"
 
 #include <cstdio>
@@ -13761,6 +13762,59 @@ namespace T64Itp
                              forms[fi], fig, values[v], got, wantSrc);
                 }
     }
+
+    // (x) One name per dE formula (libHCFR/DeltaEFormulaLabel.h): the full
+    // 8 x 3 table of DeltaEFormulaLabel (color, gray, both) as literals, the
+    // out-of-range fallback (CIE2000, GetDeltaE's clamp), the Preferences list
+    // entries with an English and a French "Recommended", and balanced
+    // parentheses in every name (the stats bar splits captions on them).
+    static void CheckFormulaLabels()
+    {
+        static const char * want[DE_FORMULA_COUNT][3] = {
+            { "CIE76(uv)", "CIE76(uv)", "CIE76(uv)" },
+            { "CIE76(ab)", "CIE76(ab)", "CIE76(ab)" },
+            { "CIE94",     "CIE94",     "CIE94" },
+            { "CIE2000",   "CIE2000",   "CIE2000" },
+            { "CMC(1:1)",  "CMC(1:1)",  "CMC(1:1)" },
+            { "CIE2000",   "CIE76(uv)", "CIE2000 / CIE76(uv) gray" },
+            { "dICtCp",    "dICtCp",    "dICtCp" },
+            { "dE ITP",    "dE ITP",    "dE ITP" } };
+        static const int ctx[3] = { DE_LABEL_COLOR, DE_LABEL_GRAY, DE_LABEL_BOTH };
+        if (DE_FORMULA_COUNT != 8)
+            Fail("T64(x) DE_FORMULA_COUNT = %d, expected 8 (the Preferences list's 0..7)", DE_FORMULA_COUNT);
+        for (int f = 0; f < DE_FORMULA_COUNT; ++f)
+            for (int c = 0; c < 3; ++c)
+            {
+                const char * got = DeltaEFormulaLabel(f, ctx[c]);
+                if (strcmp(got, want[f][c]) != 0)
+                    Fail("T64(x) DeltaEFormulaLabel(%d, context %d) = \"%s\", expected \"%s\"", f, c, got, want[f][c]);
+                int depth = 0, minDepth = 0;
+                for (const char * p = got; *p; ++p)
+                {
+                    depth += ( *p == '(' ) - ( *p == ')' );
+                    if (depth < minDepth) minDepth = depth;
+                }
+                if (depth != 0 || minDepth < 0 || strchr(got, '[') || strchr(got, ']'))
+                    Fail("T64(x) DeltaEFormulaLabel(%d, context %d) = \"%s\": unbalanced parentheses or a bracket", f, c, got);
+            }
+        static const int bad[3] = { -1, 8, 99 };
+        for (int b = 0; b < 3; ++b)
+            for (int c = 0; c < 3; ++c)
+                if (strcmp(DeltaEFormulaLabel(bad[b], ctx[c]), "CIE2000") != 0)
+                    Fail("T64(x) DeltaEFormulaLabel(%d, context %d) = \"%s\", expected the CIE2000 fallback", bad[b], c, DeltaEFormulaLabel(bad[b], ctx[c]));
+        static const char * wantList[DE_FORMULA_COUNT] = {
+            "CIE76(uv)", "CIE76(ab)", "CIE94", "CIE2000", "CMC(1:1)",
+            "Recommended (CIE2000 / CIE76(uv) gray)", "dICtCp", "dE ITP" };
+        for (int f = 0; f < DE_FORMULA_COUNT; ++f)
+        {
+            const std::string e = DeltaEFormulaListEntry(f, "Recommended");
+            if (e != wantList[f])
+                Fail("T64(x) DeltaEFormulaListEntry(%d, \"Recommended\") = \"%s\", expected \"%s\"", f, e.c_str(), wantList[f]);
+        }
+        const std::string fr = DeltaEFormulaListEntry(5, "Recommand\xE9");
+        if (fr != "Recommand\xE9 (CIE2000 / CIE76(uv) gray)")
+            Fail("T64(x) DeltaEFormulaListEntry(5, French) = \"%s\"", fr.c_str());
+    }
 }
 
 static void RunT64()
@@ -13787,6 +13841,7 @@ static void RunT64()
     T64Itp::CheckPrimaryTargetTable();
     T64Itp::CheckPrimaryPQTarget();
     T64Itp::CheckTargetWidgetSource();
+    T64Itp::CheckFormulaLabels();
 }
 
 #include "../../libHCFR/SweepShownRule.h"

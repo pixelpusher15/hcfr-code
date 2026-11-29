@@ -53,6 +53,7 @@
 #include "libHCFR\Color.h"
 #include "libHCFR\Ti3Export.h"
 #include "libHCFR\PdfErrorRule.h"
+#include "libHCFR\DeltaEFormulaLabel.h"
 jmp_buf env;
 
 // What error_handler needs to know about the export in progress
@@ -637,35 +638,11 @@ bool CExport::SavePDF()
 	HPDF_Page_SetFontAndSize (page, font2, 9);
 	HPDF_Page_TextRect(page,311,215,601,160,str,HPDF_TALIGN_CENTER,NULL);
 	HPDF_Page_SetTextLeading (page, 14);
-	switch (GetConfig()->m_dE_form)
-	{
-		case 0:
-		dEform = " [CIE76(uv)]";
-		break;
-		case 1:
-		dEform = " [CIE76(ab)]";
-		break;
-		case 2:
-		dEform = " [CIE94]";
-		break;
-		case 3:
-		dEform = " [CIE2000]";
-		break;
-		case 4:
-		dEform = " [CMC(1:1)]";
-		break;
-		case 5:
-		dEform = " [CIE76(uv)]";
-		break;
-		case 6:
-		dEform = " [dICtCp]";
-		break;
-		case 7:
-		dEform = " [dE ITP]";
-		break;
-	}
+	// one name per formula (DeltaEFormulaLabel): the gray line names what grades
+	// a gray, the formula line what grades a color
+	dEform = CString ( " [" ) + DeltaEFormulaLabel ( GetConfig()->m_dE_form, DE_LABEL_GRAY ) + "]";
 
-	CString dEform2 = GetConfig()->m_dE_form==5?" [CIE2000]":dEform;
+	CString dEform2 = CString ( " [" ) + DeltaEFormulaLabel ( GetConfig()->m_dE_form, DE_LABEL_COLOR ) + "]";
 	dEform += GetConfig()->m_dE_gray==0?" [Relative Y]":(GetConfig ()->m_dE_gray == 1?" [Absolute Y w/gamma]":" [Absolute Y w/o gamma]");
 
 	double nCount = m_pDoc -> GetMeasure () -> GetGrayScaleSize ();
@@ -1252,35 +1229,11 @@ bool CExport::SavePDF()
 		HPDF_Page_SetFontAndSize (page2, font2, 9);
 		HPDF_Page_TextRect(page2,311,215,601,160,str,HPDF_TALIGN_CENTER,NULL);
 		HPDF_Page_SetTextLeading (page2, 14);
-		switch (GetConfig()->m_dE_form)
-		{
-			case 0:
-			dEform = " [CIE76(uv)]";
-			break;
-			case 1:
-			dEform = " [CIE76(ab)]";
-			break;
-			case 2:
-			dEform = " [CIE94]";
-			break;
-			case 3:
-			dEform = " [CIE2000]";
-			break;
-			case 4:
-			dEform = " [CMC(1:1)]";
-			break;
-			case 5:
-			dEform = " [CIE76(uv)]";
-			break;
-			case 6:
-			dEform = " [dICtCp]";
-			break;
-			case 7:
-			dEform = " [dE ITP]";
-			break;
-		}
+		// one name per formula (DeltaEFormulaLabel): the gray line names what grades
+		// a gray, the formula line what grades a color
+		dEform = CString ( " [" ) + DeltaEFormulaLabel ( GetConfig()->m_dE_form, DE_LABEL_GRAY ) + "]";
 
-		CString dEform2 = GetConfig()->m_dE_form==5?" [CIE2000]":dEform;
+		CString dEform2 = CString ( " [" ) + DeltaEFormulaLabel ( GetConfig()->m_dE_form, DE_LABEL_COLOR ) + "]";
 		dEform += GetConfig()->m_dE_gray==0?" [Relative Y]":(GetConfig ()->m_dE_gray == 1?" [Absolute Y w/gamma]":" [Absolute Y w/o gamma]");
 
 		double nCount = pDataRef -> GetMeasure () -> GetGrayScaleSize ();
