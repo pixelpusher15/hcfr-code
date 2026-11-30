@@ -7645,10 +7645,10 @@ static void RunT53()
                 Fail("T53 (f) Dolby Vision readout for map mode %d is \"%s\", expected \"%s\"", readout[i].mode, buf, readout[i].text);
         }
         // a short buffer is cut, never overrun
-        char small[8]; memset(small, 'x', sizeof(small));
-        DolbyVisionReadout(2, small, 6);
-        if (strcmp(small, "DV: C") != 0 || small[6] != 'x')
-            Fail("T53 (f) Dolby Vision readout in a 6-char buffer is \"%s\" or wrote past it", small);
+        char cut8[8]; memset(cut8, 'x', sizeof(cut8));
+        DolbyVisionReadout(2, cut8, 6);
+        if (strcmp(cut8, "DV: C") != 0 || cut8[6] != 'x')
+            Fail("T53 (f) Dolby Vision readout in a 6-char buffer is \"%s\" or wrote past it", cut8);
     }
 }
 
