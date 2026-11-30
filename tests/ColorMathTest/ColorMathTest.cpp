@@ -7634,21 +7634,18 @@ static void RunT53()
                 Fail("T53 (f) map mode name for combo entry %d is \"%s\", expected \"%s\"", sel, DoviModeName(ComboIndexToDoviMode(sel)), comboText[sel]);
         if (DoviModeName(-1)[0] != 0 || DoviModeName(3)[0] != 0 || DoviModeName(99)[0] != 0)
             Fail("T53 (f) an unreported or unknown map mode has a name (the readout would state a mode nobody reported)");
-        static const struct { int mode; const char* text; } readout[] = {
-            { 1, "DV: Verify / Absolute" }, { 2, "DV: Calibrate / Relative" }, { 0, "DV: Perceptual" },
-            { -1, "Dolby Vision" }, { 7, "Dolby Vision" } };
-        for (size_t i = 0; i < sizeof(readout) / sizeof(readout[0]); i++)
+        // The readout's DoVi mode row: none outside Dolby Vision; the mode's name;
+        // "-" in Dolby Vision when the generator reports no mode HCFR knows.
+        if (DoviReadoutRow(false, 1) != NULL || DoviReadoutRow(false, 2) != NULL || DoviReadoutRow(false, -1) != NULL)
+            Fail("T53 (f) the readout has a DoVi mode row outside Dolby Vision");
+        static const struct { int mode; const char* text; } row[] = {
+            { 1, "Verify / Absolute" }, { 2, "Calibrate / Relative" }, { 0, "Perceptual" }, { -1, "-" }, { 7, "-" } };
+        for (size_t i = 0; i < sizeof(row) / sizeof(row[0]); i++)
         {
-            char buf[48]; memset(buf, 'x', sizeof(buf));
-            DolbyVisionReadout(readout[i].mode, buf, sizeof(buf));
-            if (strcmp(buf, readout[i].text) != 0)
-                Fail("T53 (f) Dolby Vision readout for map mode %d is \"%s\", expected \"%s\"", readout[i].mode, buf, readout[i].text);
+            const char* got = DoviReadoutRow(true, row[i].mode);
+            if (got == NULL || strcmp(got, row[i].text) != 0)
+                Fail("T53 (f) DoVi mode row for map mode %d is \"%s\", expected \"%s\"", row[i].mode, got ? got : "(no row)", row[i].text);
         }
-        // a short buffer is cut, never overrun
-        char cut8[8]; memset(cut8, 'x', sizeof(cut8));
-        DolbyVisionReadout(2, cut8, 6);
-        if (strcmp(cut8, "DV: C") != 0 || cut8[6] != 'x')
-            Fail("T53 (f) Dolby Vision readout in a 6-char buffer is \"%s\" or wrote past it", cut8);
     }
 }
 
