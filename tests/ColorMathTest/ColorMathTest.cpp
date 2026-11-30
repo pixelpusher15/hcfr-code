@@ -7624,6 +7624,32 @@ static void RunT53()
             Fail("T53 (f) combo %d does not round-trip through its map mode", sel);
     if (ComboIndexToDoviMode(0) != 1 || ComboIndexToDoviMode(1) != 2 || ComboIndexToDoviMode(2) != 0)
         Fail("T53 (f) combo -> map mode: 0/1/2 not 1/2/0 (rig-verified values)");
+    // The generator page's readout names the Dolby Vision mode, spelled as the
+    // settings dialog's combo spells its three entries; an unreported or unknown
+    // map mode names none.
+    {
+        static const char* const comboText[3] = { "Verify / Absolute", "Calibrate / Relative", "Perceptual" };
+        for (int sel = 0; sel < 3; sel++)
+            if (strcmp(DoviModeName(ComboIndexToDoviMode(sel)), comboText[sel]) != 0)
+                Fail("T53 (f) map mode name for combo entry %d is \"%s\", expected \"%s\"", sel, DoviModeName(ComboIndexToDoviMode(sel)), comboText[sel]);
+        if (DoviModeName(-1)[0] != 0 || DoviModeName(3)[0] != 0 || DoviModeName(99)[0] != 0)
+            Fail("T53 (f) an unreported or unknown map mode has a name (the readout would state a mode nobody reported)");
+        static const struct { int mode; const char* text; } readout[] = {
+            { 1, "DV: Verify / Absolute" }, { 2, "DV: Calibrate / Relative" }, { 0, "DV: Perceptual" },
+            { -1, "Dolby Vision" }, { 7, "Dolby Vision" } };
+        for (size_t i = 0; i < sizeof(readout) / sizeof(readout[0]); i++)
+        {
+            char buf[48]; memset(buf, 'x', sizeof(buf));
+            DolbyVisionReadout(readout[i].mode, buf, sizeof(buf));
+            if (strcmp(buf, readout[i].text) != 0)
+                Fail("T53 (f) Dolby Vision readout for map mode %d is \"%s\", expected \"%s\"", readout[i].mode, buf, readout[i].text);
+        }
+        // a short buffer is cut, never overrun
+        char small[8]; memset(small, 'x', sizeof(small));
+        DolbyVisionReadout(2, small, 6);
+        if (strcmp(small, "DV: C") != 0 || small[6] != 'x')
+            Fail("T53 (f) Dolby Vision readout in a 6-char buffer is \"%s\" or wrote past it", small);
+    }
 }
 
 //////////////////////////////////////////////////////////////////////////

@@ -395,7 +395,15 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	
 
 	CString status = _T("SDR");
-	if (isLLDov == "1" && isStdDov == "1") status = _T("Dolby Vision");   // both flags: STD alone is SDR on the wire
+	if (isLLDov == "1" && isStdDov == "1")   // both flags: STD alone is SDR on the wire
+	{
+		// Verify / Absolute and Calibrate / Relative behave completely differently,
+		// so the readout names the mode the generator reports (PGenProtocol.h).
+		int mapMode = PGenProtocol::ConfIntOr((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_DV_MAP_MODE"), "GET_PGENERATOR_CONF_DV_MAP_MODE"), -1);
+		char dv[48];
+		PGenProtocol::DolbyVisionReadout(mapMode, dv, sizeof(dv));
+		status = dv;
+	}
 	else if (isHdr == "1") status = _T("HDR");
 
 	CString resval = res;
