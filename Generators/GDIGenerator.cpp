@@ -1196,6 +1196,7 @@ namespace {
 	int			s_dvdoLastPattern = -1;		// last 80 pattern HCFR showed, -1 = none (see DvdoSendPattern)
 	bool		s_dvdoLastWriteOk = false;	// did the last DvdoWrite reach the port? lets the patch retry tell a
 	bool		s_dvdoPatchUp = false;		// a patch HCFR sent is on the DVDO's screen and no black has replaced it yet
+	bool		s_muriPatchUp = false;		// the same for the Murideo SEVEN-G / SIX-G (normal patches; Dolby Vision ends on its own black)
 	// A run-end black that could not be sent is OWED: the AA frame's parameters and the port
 	// it was meant for. The next successful open of that same port sends it (DvdoOpen), so a
 	// stranded pattern is cleared as soon as HCFR reaches the device again - opening the
@@ -5156,6 +5157,7 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 	// no record, so those readings keep realDrive false.
 	if (!dv)
 	{
+		s_muriPatchUp = true;	// on screen until a run-end black replaces it (MuriRunEndBlack)
 		// Wire-setup record (WireSetup.h), only now that the 0x008C frame was sent (a
 		// failed send returned above, leaving DisplayRGBColor's invalidation in place).
 		// As on the PGenerator path: the codes HCFR computed and handed to the device in
@@ -5894,14 +5896,50 @@ static bool DvdoRunEndBlack(const CString& comPort, int colorSpace, int outputRa
 // register (see MuriCmdRgbTriplet), so it carries the session's id, exactly as the sweep's own
 // patches did, and the depth byte the sweep's depth.
 // The SIX-G gets its own 0x006C black (8-bit, no colour-space byte; see SixGCmdRgbTriplet).
-static void MuriRunEndBlack(bool useNet, const CString& ip, const CString& comPort, int tcpPort, int csId, int depth)
+// Returns false only when a patch HCFR sent may still be on the screen (s_muriPatchUp) and the
+// black could not be sent - the same contract as DvdoRunEndBlack, and the caller reports it the
+// same way. On serial a failed write gets one reopen and one more black: a handle that went
+// stale while no patch was being sent (cable pulled and put back during continuous measures on
+// one color) still counts as open, exactly as on the DVDO. A SIX-G that acknowledged the black
+// with a refusal status answered, so its port is not stale: no reopen, the black is not shown.
+static bool MuriRunEndBlack(bool useNet, const CString& ip, const CString& comPort, int tcpPort, int csId, int depth)
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
 	MuriSetTcpPort((tcpPort > 0) ? tcpPort : 23);
-	if (!MuriConnect(useNet, ip, comPort)) return;
-	if (s_muriModel == 1) { SixGCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100); return; }
-	if (csId < 0 || csId > 4) csId = MuriSessionColorSpace();	// never learned this session: as Init does
-	MuriCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100, depth, csId);
+	bool sent = false;
+	for (int attempt = 0; attempt < 2 && !sent; ++attempt)
+	{
+		if (attempt == 1)
+		{
+			if (s_muriUseNet) break;		// connectionless: there is no handle to replace
+			if (s_muriModel == 1 && s_muriOpen && s_sixgLastAck > 0) break;	// refused, not lost
+			MuriDisconnect();
+			Sleep(300);		// an immediate reopen can fail on a virtual COM driver (see MuriConnect)
+		}
+		if (!MuriConnect(useNet, ip, comPort)) continue;
+		if (s_muriModel == 1)
+			sent = SixGCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100);
+		else
+		{
+			if (csId < 0 || csId > 4) csId = MuriSessionColorSpace();	// never learned this session: as Init does
+			sent = MuriCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100, depth, csId);
+		}
+	}
+	if (sent) { s_muriPatchUp = false; return true; }
+	return !s_muriPatchUp;
+}
+
+// The run-end black did not go out and a patch of ours may still be up. Release also runs on
+// the continuous-measurement worker, so the text is posted to the main window, which shows it
+// once (CMainFrame::OnBkgndMeasureStopped), in the same box as a lost patch's reason when
+// there is one (wParam 1 = the black's note, shown after the stop reason).
+static void PostEndBlackNotSent(LPCTSTR device)
+{
+	CString * pReason = new CString;
+	pReason -> Format ( LS(IDS_GEN_END_BLACK_NOT_SENT), device );
+	CWnd * pMain = AfxGetApp () -> m_pMainWnd;
+	if ( pMain == NULL || ! ::IsWindow ( pMain -> m_hWnd ) || ! pMain -> PostMessage ( WM_BKGND_MEASURE_STOPPED, 1, (LPARAM) pReason ) )
+		delete pReason;
 }
 
 BOOL CGDIGenerator::Release(INT nbNext)
@@ -5910,6 +5948,7 @@ BOOL CGDIGenerator::Release(INT nbNext)
 	// Dolby Vision engaged: the end of a run, an abort and a disconnect all leave the DV
 	// black up, never a normal-mode black while DV is engaged (unattended-OLED rule).
 	const bool dvBlack = CGDIGenerator_MuriDvOnRelease();
+	if (dvBlack) s_muriPatchUp = false;	// the Dolby Vision black replaced whatever normal patch was up
 	// Black first, while the transport is still up - see DvdoRunEndBlack. Keyed on the output the
 	// patches were routed to (DisplayRGBColor routes on the page's mode), so a GDI or madVR run
 	// never touches a wired device the user may have left showing a pattern of their own.
@@ -5918,22 +5957,15 @@ BOOL CGDIGenerator::Release(INT nbNext)
 	if (m_GDIGenePropertiesPage.m_nDisplayMode == DISPLAY_DVDO)
 	{
 		if (!DvdoRunEndBlack(m_dvdoComPort, m_dvdoColorSpace, m_dvdoOutputRange))
-		{
-			// The black did not go out and a patch of ours may still be up. Release also runs on
-			// the continuous-measurement worker, so the text is posted to the main window, which
-			// shows it once (CMainFrame::OnBkgndMeasureStopped), in the same box as a lost patch's
-			// reason when there is one (wParam 1 = the black's note, shown after the stop reason).
-			CString * pReason = new CString;
-			pReason -> Format ( LS(IDS_GEN_END_BLACK_NOT_SENT), _T("DVDO AVLab TPG") );
-			CWnd * pMain = AfxGetApp () -> m_pMainWnd;
-			if ( pMain == NULL || ! ::IsWindow ( pMain -> m_hWnd ) || ! pMain -> PostMessage ( WM_BKGND_MEASURE_STOPPED, 1, (LPARAM) pReason ) )
-				delete pReason;
-		}
+			PostEndBlackNotSent(_T("DVDO AVLab TPG"));
 	}
 	else if ((m_GDIGenePropertiesPage.m_nDisplayMode == DISPLAY_MURIDEO || m_GDIGenePropertiesPage.m_nDisplayMode == DISPLAY_SIXG)
 		&& !dvBlack)
-		MuriRunEndBlack(m_muriUseNetwork != 0, m_muriIp, m_muriComPort, m_muriTcpPort, m_muriColorSpaceId,
-			GetConfig()->GetUse10bitLevels() ? 1 : 0);
+	{
+		if (!MuriRunEndBlack(m_muriUseNetwork != 0, m_muriIp, m_muriComPort, m_muriTcpPort, m_muriColorSpaceId,
+				GetConfig()->GetUse10bitLevels() ? 1 : 0))
+			PostEndBlackNotSent(CGDIGenerator_MuriModelName());
+	}
 	// Unconditional: Show and Apply deliberately leave the port open, so a session that
 	// ends after the user has switched the output back to GDI would otherwise strand the
 	// handle. Both closers are no-ops when nothing is open.
