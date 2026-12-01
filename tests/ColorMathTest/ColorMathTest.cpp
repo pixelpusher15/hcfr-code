@@ -7517,7 +7517,7 @@ static void RunT52()
 //   (c) after the restart: a new PID is up, the old PID or silence is not;
 //   (d) RESTARTPGENERATOR refusals;
 //   (e) conf integers: no value is not 0; DV needs both flags read cleanly;
-//   (f) legal black and the DV range rule; the DoVi combo mapping.
+//   (f) legal black and the DV range note; the DoVi combo mapping.
 //////////////////////////////////////////////////////////////////////////
 #include "../../libHCFR/PGenProtocol.h"
 
@@ -7613,9 +7613,19 @@ static void RunT53()
         Fail("T53 (f) black outside DV not 0");
     if (LegalBlackCode(true, 8) != 16 || LegalBlackCode(true, 10) != 64)
         Fail("T53 (f) DV black not 16 / 64");
-    if (!RangeAllowedForDolbyVision(false, false) || !RangeAllowedForDolbyVision(false, true)
-        || !RangeAllowedForDolbyVision(true, true) || RangeAllowedForDolbyVision(true, false))
-        Fail("T53 (f) DV range rule: full range under DV not refused, or something else refused");
+    // DV with 0 - 255 is noted once a session, not refused (maintainer, 2026-12-01): the note
+    // is due for Dolby Vision + full range + not yet shown, and for none of the other seven.
+    {
+        // index = dolbyVision * 4 + limitedRange * 2 + alreadyShown
+        static const bool kNoteDue[8] = { false, false, false, false, true, false, false, false };
+        for (int c = 0; c < 8; c++)
+        {
+            const bool dv = (c & 4) != 0, limited = (c & 2) != 0, shown = (c & 1) != 0;
+            if (DoviFullRangeNoteDue(dv, limited, shown) != kNoteDue[c])
+                Fail("T53 (f) DV range note: dv=%d limited=%d shown=%d should %sbe due",
+                     (int)dv, (int)limited, (int)shown, kNoteDue[c] ? "" : "not ");
+        }
+    }
     if (DoviModeToComboIndex(1) != 0 || DoviModeToComboIndex(2) != 1 || DoviModeToComboIndex(0) != 2
         || DoviModeToComboIndex(-1) != 0)
         Fail("T53 (f) map mode -> combo: 1/2/0/-1 not 0/1/2/0 (unknown shown as Perceptual?)");

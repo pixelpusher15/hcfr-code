@@ -48,6 +48,7 @@ CGDIGenePropPage::CGDIGenePropPage() : CPropertyPageWithHelp(CGDIGenePropPage::I
 	m_offsetx = 0;
 	m_pgenQuerying = FALSE;
 	m_pgenQuerySettle = FALSE;
+	m_pgenReadoutDovi = FALSE;
 	m_offsety =0;
 	m_bgStimPercent = 0;
 	m_Intensity = 0;
@@ -388,6 +389,9 @@ void CGDIGenePropPage::BuildRuntimeLayout()
 		m_pgenReadout.SetWindowText(_T("PGenerator device info will appear here."));
 		::SetWindowSubclass(m_pgenReadout.GetSafeHwnd(), PgReadoutProc, 1, 0);
 	}
+	if (m_pgenDvNote.GetSafeHwnd()) m_pgenDvNote.DestroyWindow();
+	m_pgenDvNote.Create(LS(IDS_PGEN_DV_RANGE_NOTE), WS_CHILD | SS_LEFT | SS_NOPREFIX, CRect(0, 0, M.w(166), M.ht(24)), this);
+	m_pgenDvNote.SetFont(font);
 	if (m_pgenSettingsBtn.GetSafeHwnd()) m_pgenSettingsBtn.DestroyWindow();
 	{
 		CPoint spt = M.at(LBL_X, 130);
@@ -461,6 +465,7 @@ void CGDIGenePropPage::Relayout()
 	CWnd* groups[] = { m_grpDisplay, m_grpMadvr, m_grpCast, m_grpPgen, m_grpSignal, m_grpPattern, m_grpBlanking };
 	for (int i = 0; i < 7; i++) if (groups[i]) groups[i]->ShowWindow(SW_HIDE);
 	if (m_pgenReadout.GetSafeHwnd()) m_pgenReadout.ShowWindow(SW_HIDE);
+	if (m_pgenDvNote.GetSafeHwnd()) m_pgenDvNote.ShowWindow(SW_HIDE);
 	if (m_pgenSettingsBtn.GetSafeHwnd()) m_pgenSettingsBtn.ShowWindow(SW_HIDE);
 	if (m_tenBitCheck.GetSafeHwnd()) m_tenBitCheck.ShowWindow(SW_HIDE);
 	if (m_tenBitMadvrCheck.GetSafeHwnd()) m_tenBitMadvrCheck.ShowWindow(SW_HIDE);
@@ -501,6 +506,25 @@ void CGDIGenePropPage::Relayout()
 		int innerW = grpRightPx - M.w(7) - innerLeftPx;
 		{ CPoint rp = M.at(LBL_X, cy); m_pgenReadout.MoveWindow(rp.x, rp.y, innerW, M.ht(87)); m_pgenReadout.ShowWindow(SW_SHOW); }	// ten rows: nine, and the DoVi mode row under Dolby Vision
 		cy += 91;
+		// Dolby Vision only (with the readout's DoVi mode row): the guidance on HCFR's pattern
+		// range, as many lines as it wraps to at this width (three in every language at the
+		// page's 166 dlu; the template's height reserves three). The rows below move down.
+		if (m_pgenReadoutDovi && m_pgenDvNote.GetSafeHwnd())
+		{
+			CString t; m_pgenDvNote.GetWindowText(t);
+			CClientDC dc(&m_pgenDvNote);
+			CFont* of = dc.SelectObject(m_pgenDvNote.GetFont());
+			TEXTMETRIC tm; dc.GetTextMetrics(&tm);
+			CRect tr(0, 0, innerW, 0);
+			dc.DrawText(t, tr, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
+			dc.SelectObject(of);
+			int lines = (tm.tmHeight > 0) ? (tr.Height() + tm.tmHeight - 1) / tm.tmHeight : 3;
+			if (lines < 1) lines = 1;
+			CPoint np = M.at(LBL_X, cy);
+			m_pgenDvNote.MoveWindow(np.x, np.y, innerW, M.ht(8 * lines));	// one line = 8 dlu (the font's height)
+			m_pgenDvNote.ShowWindow(SW_SHOW);
+			cy += 8 * lines + 4;
+		}
 		{ CPoint bp = M.at(LBL_X, cy); m_pgenSettingsBtn.MoveWindow(bp.x, bp.y, M.w(106), M.ht(14)); m_pgenSettingsBtn.ShowWindow(SW_SHOW); }
 			{ CPoint rfp = M.at(LBL_X + 110, cy); m_pgenRefreshBtn.MoveWindow(rfp.x, rfp.y, M.w(18), M.ht(14)); m_pgenRefreshBtn.ShowWindow(SW_SHOW); }
 		cy += 18;
@@ -702,6 +726,7 @@ LRESULT CGDIGenePropPage::OnPgenQueryDone(WPARAM, LPARAM lp)
 		}
 	}
 	if (m_pgenReadout.GetSafeHwnd()) m_pgenReadout.SetWindowText(out);
+	SetPgenReadoutDovi((r->vals.GetSize() > 9 && !r->vals[9].IsEmpty()) ? TRUE : FALSE);
 	delete r;
 	return 0;
 }
@@ -900,12 +925,14 @@ void CPGenSettingsDlg::OnOK()
 			CString c; c.Format(_T("CMD:%s:%d"), nm[i], v); cmds.Add(c);
 		}
 	}
+	BOOL applyOk = (cmds.GetSize() == 0);	// nothing to send: the generator stays as it is
 	if (cmds.GetSize() > 0 && m_pGenerator)
 	{
 		struct Busy { BOOL& b; Busy(BOOL& x) : b(x) { b = TRUE; } ~Busy() { b = FALSE; } } busy(m_busy);
 		int res;
 		{ CWaitCursor wait; res = m_pGenerator->ApplyPGeneratorConf(cmds); }
 		m_applied = TRUE;
+		applyOk = (res == CGenerator::PGAPPLY_OK);
 		// Input queued during the wait must not land on the boxes below (an Enter pressed
 		// 20 s ago must not answer the reboot question).
 		{ MSG m; while (PeekMessage(&m, NULL, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE)) {} while (PeekMessage(&m, NULL, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE)) {} }
@@ -935,6 +962,15 @@ void CPGenSettingsDlg::OnOK()
 					AfxMessageBox(LS(IDS_PGEN_REBOOT_NOHELP), MB_OK | MB_ICONWARNING);
 			}
 		}
+	}
+	// This Apply turned Dolby Vision on, or kept it on, with HCFR's pattern range at 0 - 255
+	// (the configuration's, which the next measurement uses): the one note per session on the
+	// range (CGenerator::PGenDoviFullRangeNote), information only.
+	if (applyOk && drSel == 2)
+	{
+		CString note;
+		if (CGenerator::PGenDoviFullRangeNote(TRUE, GetConfig()->GetProfileInt("GDIGenerator", "RGB_16_235", 1) ? TRUE : FALSE, note))
+			MessageBox(note, _T("PGenerator"), MB_OK | MB_ICONINFORMATION);
 	}
 	// Apply applies and closes. ApplyPGeneratorConf already ends every batch with
 	// RESTARTPGENERATOR:, so the settings take effect without a manual restart; closing here
@@ -1087,6 +1123,20 @@ void CGDIGenePropPage::ShowPgenDisconnected()
 	if (GetDlgItem(IDC_YOFFSET_EDIT)) GetDlgItem(IDC_YOFFSET_EDIT)->EnableWindow(FALSE);
 	if (GetDlgItem(IDC_DISP_TRIP3)) GetDlgItem(IDC_DISP_TRIP3)->EnableWindow(FALSE);
 	if (m_pgenReadout.GetSafeHwnd()) m_pgenReadout.SetWindowText(LS(IDS_PGEN_ST_NOTCONN));
+	SetPgenReadoutDovi(FALSE);
+}
+
+// The pattern-range guidance shows exactly while the readout reports Dolby Vision. A change
+// re-flows the PGenerator group; Relayout sets the range radios from m_b16_235, so a range
+// clicked but not yet confirmed with OK is carried into it first. Outside the PGenerator
+// output only the state is kept: the next Relayout there uses it.
+void CGDIGenePropPage::SetPgenReadoutDovi(BOOL dv)
+{
+	if (dv == m_pgenReadoutDovi) return;
+	m_pgenReadoutDovi = dv;
+	if (m_nDisplayMode != DISPLAY_rPI || !GetSafeHwnd()) return;
+	m_b16_235 = IsDlgButtonChecked(IDC_RGBLEVEL_RADIO2) ? TRUE : FALSE;
+	Relayout();
 }
 
 void CGDIGenePropPage::OnPgenSettings()
@@ -1145,6 +1195,15 @@ void CGDIGenePropPage::OnOK()
 	// clamping super-white (it no-ops unless CC mode is USER and the set is Extended).
 	if ((m_b16_235 ? TRUE : FALSE) != oldRange)
 		GuardCCModeOutputRange(GetConfig()->m_CCMode);
+	// PGenerator output known to be in Dolby Vision (the last readout, or the state the last
+	// Init or Apply left) and this OK switches to 0 - 255: the one note per session on the range
+	// (CGenerator::PGenDoviFullRangeNote), information only.
+	if (m_nDisplayMode == DISPLAY_rPI && oldRange && !m_b16_235)
+	{
+		CString note;
+		if (CGenerator::PGenDoviFullRangeNote((m_pgenReadoutDovi || CGenerator::PGenDolbyVision()) ? TRUE : FALSE, FALSE, note))
+			MessageBox(note, _T("PGenerator"), MB_OK | MB_ICONINFORMATION);
+	}
 	if (m_nDisplayMode == DISPLAY_ccast && m_castHasDevice)
 	{
 		// Save the selected entry's own address (item data), never a lookup by the

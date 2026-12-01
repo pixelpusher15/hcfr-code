@@ -2127,7 +2127,8 @@
 #define IDS_PGEN_REBOOT_NOHELP           60083
 #define IDS_PGEN_RESTART_REFUSED         60201
 #define IDS_PGEN_RENDERER_NOT_READY      60202
-#define IDS_PGEN_DV_NEEDS_LIMITED        60203
+#define IDS_PGEN_DV_FULL_RANGE           60203
+#define IDS_PGEN_DV_RANGE_NOTE           60303
 #define IDS_PATCHLABEL_SHOW              60270
 #define IDS_PATCHLABEL_ROW               60271
 #define IDS_PATCHLABEL_GRAY              60272

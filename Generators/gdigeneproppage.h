@@ -93,6 +93,8 @@ public:
 	CStatic		*m_lblXoff, *m_lblYoff, *m_lblCastDev, *m_lblRange;
 	CStatic		*m_lblOffset;
 	CEdit		m_pgenReadout;
+	CStatic		m_pgenDvNote;		// pattern-range guidance, shown only while the readout reports Dolby Vision
+	BOOL		m_pgenReadoutDovi;	// the last readout reported Dolby Vision (the DoVi mode row)
 	CButton		m_pgenSettingsBtn;
 	CButton m_pgenRefreshBtn;
 	BOOL m_pgenQuerying;
@@ -137,6 +139,7 @@ protected:
 	void Relayout();
 	void QueryPGenerator(bool settle = false);
 	void ShowPgenDisconnected();
+	void SetPgenReadoutDovi(BOOL dv);
 	void PopulateCast();
 	int  ComboToMode(int sel);
 	int  ModeToCombo(int mode);
