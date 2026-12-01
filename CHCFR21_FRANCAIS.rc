@@ -4555,6 +4555,7 @@ BEGIN
     IDS_GEN_SERIAL_LINK_LOST        "Le générateur ne répond plus sur son port série.\nReconnectez-le puis choisissez Réessayer, ou Annuler pour arrêter la séquence."
     IDS_GEN_NETWORK_LINK_LOST       "Le générateur ne répond plus sur le réseau.\nVérifiez la connexion puis choisissez Réessayer, ou Annuler pour arrêter la séquence."
     IDS_GEN_PATCH_LOST_RUN_STOPPED  "La mire n'est pas parvenue au %s : les mesures en continu ont été arrêtées.\nVérifiez la connexion au générateur, puis relancez les mesures."
+    IDS_GEN_END_BLACK_NOT_SENT      "HCFR n'a pas pu joindre le %s pour afficher du noir à la fin de la mesure ; la dernière mire est peut-être encore à l'écran.\nReconnectez le générateur et affichez une mire noire, ou éteignez l'écran."
     IDS_GEN_MURI_DV_STATE_ON        "Activé, %s"
     IDS_GEN_MURI_DV_STATE_OFF       "Non activé"
     IDS_DEVICE_UNVERIFIED           " (non vérifié)"

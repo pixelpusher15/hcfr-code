@@ -4447,6 +4447,7 @@ BEGIN
     IDS_GEN_SERIAL_LINK_LOST        "El generador ha dejado de responder en su puerto serie.\nVuelva a conectarlo y elija Reintentar, o Cancelar para detener la secuencia."
     IDS_GEN_NETWORK_LINK_LOST       "El generador ha dejado de responder en la red.\nCompruebe la conexión y elija Reintentar, o Cancelar para detener la secuencia."
     IDS_GEN_PATCH_LOST_RUN_STOPPED  "El patrón no llegó al %s, por lo que se detuvieron las medidas continuas.\nCompruebe la conexión con el generador y vuelva a iniciar las medidas."
+    IDS_GEN_END_BLACK_NOT_SENT      "HCFR no pudo comunicarse con el %s para mostrar negro al final de la medición; es posible que el último patrón siga en pantalla.\nVuelva a conectar el generador y muestre un patrón negro, o apague la pantalla."
     IDS_GEN_MURI_DV_STATE_ON        "Activado, %s"
     IDS_GEN_MURI_DV_STATE_OFF       "No activado"
     IDS_DEVICE_UNVERIFIED           " (sin verificar)"
