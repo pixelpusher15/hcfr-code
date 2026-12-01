@@ -2474,7 +2474,7 @@ namespace
 	}
 }
 
-CSixGSurveyDlg::CSixGSurveyDlg(CWnd* pParent) : CDialog(CSixGSurveyDlg::IDD, pParent), m_id(0), m_ack(-1), m_readBack(-1) {}
+CSixGSurveyDlg::CSixGSurveyDlg(CWnd* pParent) : CDialog(CSixGSurveyDlg::IDD, pParent), m_id(0), m_ack(-1), m_readBack(-1), m_busy(false), m_stop(false) {}
 
 BEGIN_MESSAGE_MAP(CSixGSurveyDlg, CDialog)
 	ON_BN_CLICKED(IDC_SIXG_SURVEY_BACK, OnBack)
@@ -2561,6 +2561,12 @@ void CSixGSurveyDlg::AppendRow(const CString& observed)
 void CSixGSurveyDlg::ShowId(int id, bool skipRejectedForward)
 {
 	CWaitCursor wait;
+	// Each step takes about a second, and a device that rejects every id is walked to the
+	// last one: the window stays alive meanwhile (messages are pumped), the status line
+	// names the id being passed over, Record and Back are off, and Close or Esc stops the
+	// walk at the id it has reached.
+	m_busy = true; m_stop = false;
+	m_recordBtn.EnableWindow(FALSE); m_backBtn.EnableWindow(FALSE);
 	for (;;)
 	{
 		m_id = id;
@@ -2570,21 +2576,41 @@ void CSixGSurveyDlg::ShowId(int id, bool skipRejectedForward)
 			if (!dvMsg.IsEmpty())		// the generator would not leave Dolby Vision: say so, once
 			{
 				m_status.SetWindowText(dvMsg);
+				m_busy = false; m_recordBtn.EnableWindow(TRUE); m_backBtn.EnableWindow(m_id > 0);
 				MessageBox(dvMsg, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
 				return;
 			}
 			CString s; s.Format(LS(IDS_GEN_MURI_NO_RESPOND), (LPCTSTR)m_com);
 			m_status.SetWindowText(s);
+			m_busy = false; m_recordBtn.EnableWindow(TRUE); m_backBtn.EnableWindow(m_id > 0);
 			return;
 		}
 		if (skipRejectedForward && m_ack > 0 && m_skipCheck.GetCheck() == BST_CHECKED && id < kSurveyLastId)
 		{
 			AppendRow(_T("(rejected)"));
+			{
+				CString ackText, rb, s;
+				ackText.Format(LS(IDS_GEN_SIXG_SURVEY_REJECTED), m_ack);
+				if (m_readBack >= 0) rb.Format(_T("%d"), m_readBack); else rb = _T("?");
+				s.Format(LS(IDS_GEN_SIXG_SURVEY_STATUS), m_id, m_id, (LPCTSTR)ackText, (LPCTSTR)rb);
+				m_status.SetWindowText(s);
+			}
+			MSG msg;
+			while (::PeekMessage(&msg, NULL, 0, 0, PM_REMOVE))
+				if (!IsDialogMessage(&msg)) { ::TranslateMessage(&msg); ::DispatchMessage(&msg); }
+			if (m_stop)
+			{
+				m_busy = false;
+				EndDialog(IDOK);
+				return;
+			}
 			id++;
 			continue;
 		}
 		break;
 	}
+	m_busy = false;
+	m_recordBtn.EnableWindow(TRUE);
 	CString ackText;
 	if (m_ack == 0) ackText = LS(IDS_GEN_SIXG_SURVEY_ACCEPTED);
 	else if (m_ack > 0) ackText.Format(LS(IDS_GEN_SIXG_SURVEY_REJECTED), m_ack);
@@ -2618,8 +2644,11 @@ void CSixGSurveyDlg::OnBack()
 	m_name.SetFocus();
 }
 
-void CSixGSurveyDlg::OnOK() { OnRecord(); }
-void CSixGSurveyDlg::OnClose2() { EndDialog(IDOK); }
+void CSixGSurveyDlg::OnOK() { if (!m_busy) OnRecord(); }
+// While ids are being passed over, Close and Esc only ask the walk to stop: it ends the
+// dialog itself, after the step in hand, so nothing is torn down under the loop.
+void CSixGSurveyDlg::OnClose2() { if (m_busy) m_stop = true; else EndDialog(IDOK); }
+void CSixGSurveyDlg::OnCancel() { if (m_busy) m_stop = true; else CDialog::OnCancel(); }
 
 
 
