@@ -5825,8 +5825,25 @@ static void DvdoRunEndBlack(const CString& comPort, int colorSpace, int outputRa
 	int rng = (outputRange != 0) ? 0 : 1;	// AA range field: 0 = Limited, 1 = Full (see DisplayRGBColorDVDO)
 	char v[96];
 	sprintf(v, "%d %d %d %d %d %d %d %d", 0, 0, 0, 100, 0, rng, colorSpace, rng);
-	DvdoCommand("AA", std::vector<std::string>(1, v));		// ack not required: see DvdoApplyOutput
-	FlushFileBuffers(s_dvdoPort.hComm);
+	if (!DvdoCommand("AA", std::vector<std::string>(1, v)))
+	{
+		// Not acknowledged, or the write failed. The usual cause is a handle that went stale
+		// when the USB cable was pulled and put back during a run that sent no further patch
+		// (continuous measures on one color): the port still counts as open, the black goes
+		// nowhere, and the last patch stays on screen (rig 2026-12-01). One reopen and one more
+		// black, still without a box: a device that is really gone fails the open at once. The
+		// frame keeps the session's color space and range, so it causes no re-lock and a
+		// second copy of it is harmless.
+		DvdoClose();
+		Sleep(300);		// an immediate reopen can fail on the virtual COM driver (see DvdoOpen)
+		CString fw;
+		if (!comPort.IsEmpty() && DvdoOpen(comPort, 0, &fw, false /*no setup*/))
+		{
+			if (!s_dvdoArmed) { DvdoSendPattern(kDvdoArmPattern); s_dvdoArmed = true; }
+			DvdoCommand("AA", std::vector<std::string>(1, v));
+		}
+	}
+	if (s_dvdoOpen) FlushFileBuffers(s_dvdoPort.hComm);
 }
 
 // Murideo: a 0x008C patch of code 0 at full size over a code-0 surround - the black PGenerator
