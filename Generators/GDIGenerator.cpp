@@ -5018,6 +5018,7 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 		|| MuriDvIsEngaged();
 	int dvRefused = 0;		// the device's non-zero status for a DV patch
 	int dvRefusedKw = 0x007C;	// the keyword refused: 0x007C, or the 0x0062 select after it (MuriDvPatch)
+	bool sixgRefused = false;	// the SIX-G acknowledged a normal patch with a refusal status
 	BYTE dvFgEven[3], dvFgOdd[3], dvBgEven[3], dvBgOdd[3];
 	const CString dvKeyCfg = MuriDvKey(s_muriModel, m_muriUseNetwork != 0, m_muriIp, m_muriComPort);
 	const bool dvFull = MuriDvIsEngagedKey(dvKeyCfg) ? MuriDvEngagedFullRange(dvKeyCfg) : MuriDvEngagedFullRange(MuriDvKeyNow());
@@ -5073,7 +5074,16 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 				}
 			}
 			else if (s_muriModel == 1)
+			{
 				sent = SixGCmdRgbTriplet(r, g, b, bgR, bgG, bgB, win);
+				// Acknowledged with a refusal status: the device answered, so this is not a
+				// lost link - no retry, no link-lost box (s_muriDiag names command and status).
+				if (!sent && s_muriOpen && s_sixgLastAck > 0)
+				{
+					sixgRefused = true;
+					break;
+				}
+			}
 			else
 			{
 				if (m_muriColorSpaceId < 0)		// still unknown: Init's connect failed - see Init
@@ -5081,7 +5091,7 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 				sent = MuriCmdRgbTriplet(r, g, b, bgR, bgG, bgB, win, (bits == 10) ? 1 : 0, devCs);
 			}
 		}
-		if (sent || dvRefused) break;
+		if (sent || dvRefused || sixgRefused) break;
 		// Off the UI thread there is no box: that is Cancel - see the DVDO loop.
 		if (GetCurrentThreadId() != AfxGetApp()->m_nThreadID)
 			break;
@@ -5097,6 +5107,14 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 		connected = false;
 	}
 
+	if (sixgRefused)
+	{
+		// The SIX-G acknowledged the patch command with a refusal status. Say that, with the
+		// command and status (IDS_GEN_SIXG_REJECTED, already in s_muriDiag), and stop the
+		// sequence rather than measure a screen that is not the patch.
+		GetColorApp()->InMeasureMessageBox(s_muriDiag, CGDIGenerator_MuriModelName(), MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+		return FALSE;
+	}
 	if (dvRefused)
 	{
 		// The device refused the DV HDR patch command or the 0x0062 pattern select after it:
