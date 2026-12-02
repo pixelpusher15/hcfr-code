@@ -49,6 +49,16 @@ extern CPtrList gOpenedFramesList;	// Implemented in MultiFrm.cpp
 
 IMPLEMENT_DYNAMIC(CSavingView,CView)
 
+BOOL CSavingView::ListRunRedrawDue ( BOOL bConcerned )
+{
+	CDataSetDoc * pDoc = DYNAMIC_DOWNCAST ( CDataSetDoc, m_pDocument );
+	const bool bListRun = pDoc != NULL && pDoc -> GetMeasure () -> UserListRunInProgress ();
+	if ( ! bConcerned && ! ListRunViewStale ( m_bDrewListRun != FALSE, bListRun ) )
+		return FALSE;
+	m_bDrewListRun = bListRun;
+	return TRUE;
+}
+
 
 /////////////////////////////////////////////////////////////////////////////
 // Document template (for window positions serialization)

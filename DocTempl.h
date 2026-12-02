@@ -56,8 +56,20 @@ class CSavingView : public CView
 
 // Constructor
 protected:
-	CSavingView()			{}
+	CSavingView() : m_bDrewListRun ( FALSE )	{}
 	virtual ~CSavingView()	{}
+
+	// For a view that draws the active user list's readings while the list is
+	// measured (the gray graphs, CMeasure::GetGrayGraphRamp): whether this
+	// update redraws - bConcerned, the view's own test of the hint, or a run of
+	// the list the view last drew during has ended, completed or aborted
+	// (libHCFR ListRunViewStale), so it redraws from what the document stored
+	// whatever the hint. When it redraws, it records whether a run of the list
+	// is in progress (CMeasure::UserListRunInProgress).
+	BOOL ListRunRedrawDue ( BOOL bConcerned );
+
+private:
+	BOOL m_bDrewListRun;
 
 // Operations
 public:

@@ -32,6 +32,7 @@
 #include <limits>
 #include "../../libHCFR/SaturationTracking.h"
 #include "../../libHCFR/Ti3Export.h"
+#include "../../libHCFR/DeltaEITP.h"
 #include "../../Tools/spectro/cgats.h"
 
 #include <cstdio>
@@ -7516,7 +7517,8 @@ static void RunT52()
 //   (c) after the restart: a new PID is up, the old PID or silence is not;
 //   (d) RESTARTPGENERATOR refusals;
 //   (e) conf integers: no value is not 0; DV needs both flags read cleanly;
-//   (f) legal black and the DV range rule; the DoVi combo mapping.
+//   (f) legal black and the DV range note; the DoVi combo mapping;
+//   (g) the closing black is a full-field RECTANGLE patch, exact text.
 //////////////////////////////////////////////////////////////////////////
 #include "../../libHCFR/PGenProtocol.h"
 
@@ -7606,15 +7608,55 @@ static void RunT53()
     if (!DoviStateFromConf("", "1", true) || DoviStateFromConf("", "1", false)
         || !DoviStateFromConf("1", "OK", true) || !DoviStateFromConf("2", "1", true))
         Fail("T53 (e) DV state: an unreadable flag changed the known state");
+    // Minimum mastering luminance: a whole number is HCFR's unit (0.0001 cd/m2) as before; a
+    // reply with a decimal point is cd/m2 (PGen+ 2.16.2 answers "0.005" where the others say "50").
+    if (MinLumaUnitsFromConf("50") != 50 || MinLumaUnitsFromConf("0") != 0 || MinLumaUnitsFromConf("5") != 5
+        || MinLumaUnitsFromConf("") != 0 || MinLumaUnitsFromConf(NULL) != 0 || MinLumaUnitsFromConf("None") != 0
+        || MinLumaUnitsFromConf("50x") != 50)
+        Fail("T53 (e) min luminance: a whole-number reply not read as before");
+    if (MinLumaUnitsFromConf("0.005") != 50 || MinLumaUnitsFromConf("0.0050") != 50 || MinLumaUnitsFromConf(".005") != 50
+        || MinLumaUnitsFromConf("0.0001") != 1 || MinLumaUnitsFromConf("0.1") != 1000 || MinLumaUnitsFromConf("1.0") != 10000
+        || MinLumaUnitsFromConf("0.00005") != 1 || MinLumaUnitsFromConf("0.00004") != 0 || MinLumaUnitsFromConf("0.") != 0)
+        Fail("T53 (e) min luminance: a decimal reply not read as cd/m2");
+    // The stated signal mode decides where a generator reports one. Rampecho 3.0.15, measured
+    // 2026-12-01: "dv" with IS_STD_DOVI alone (standard transport) and with IS_LL_DOVI alone
+    // (Low Latency); "sdr", "hdr10", "hlg" with both flags 0. PGenerator 1.6 answers "None".
+    if (DoviFromSignalMode("dv") != 1 || DoviFromSignalMode("DV") != 1 || DoviFromSignalMode("sdr") != 0
+        || DoviFromSignalMode("hdr10") != 0 || DoviFromSignalMode("hlg") != 0)
+        Fail("T53 (e) signal mode: one of the four words not read");
+    if (DoviFromSignalMode("None") != -1 || DoviFromSignalMode("") != -1 || DoviFromSignalMode(NULL) != -1
+        || DoviFromSignalMode("d") != -1 || DoviFromSignalMode("dvx") != -1 || DoviFromSignalMode("hdr10plus") != -1
+        || DoviFromSignalMode("1") != -1)
+        Fail("T53 (e) signal mode: an unknown reply read as a mode");
+    if (!DoviStateFromStatus("dv", "1", "0", false) || !DoviStateFromStatus("dv", "0", "1", false)
+        || !DoviStateFromStatus("dv", "", "", false))
+        Fail("T53 (e) DV state: a stated Dolby Vision mode not read as Dolby Vision");
+    if (DoviStateFromStatus("sdr", "0", "0", true) || DoviStateFromStatus("hdr10", "0", "0", true)
+        || DoviStateFromStatus("hlg", "0", "0", true) || DoviStateFromStatus("hdr10", "1", "1", true))
+        Fail("T53 (e) DV state: a stated other mode read as Dolby Vision");
+    if (!DoviStateFromStatus("None", "1", "1", false) || DoviStateFromStatus("None", "1", "0", true)
+        || DoviStateFromStatus("None", "0", "0", true) || !DoviStateFromStatus("", "", "1", true)
+        || DoviStateFromStatus("", "", "1", false))
+        Fail("T53 (e) DV state: without a stated mode the both-flags rule not kept");
 
     // (f)
     if (LegalBlackCode(false, 8) != 0 || LegalBlackCode(false, 10) != 0)
         Fail("T53 (f) black outside DV not 0");
     if (LegalBlackCode(true, 8) != 16 || LegalBlackCode(true, 10) != 64)
         Fail("T53 (f) DV black not 16 / 64");
-    if (!RangeAllowedForDolbyVision(false, false) || !RangeAllowedForDolbyVision(false, true)
-        || !RangeAllowedForDolbyVision(true, true) || RangeAllowedForDolbyVision(true, false))
-        Fail("T53 (f) DV range rule: full range under DV not refused, or something else refused");
+    // DV with 0 - 255 is noted once a session, not refused (maintainer, 2026-12-01): the note
+    // is due for Dolby Vision + full range + not yet shown, and for none of the other seven.
+    {
+        // index = dolbyVision * 4 + limitedRange * 2 + alreadyShown
+        static const bool kNoteDue[8] = { false, false, false, false, true, false, false, false };
+        for (int c = 0; c < 8; c++)
+        {
+            const bool dv = (c & 4) != 0, limited = (c & 2) != 0, shown = (c & 1) != 0;
+            if (DoviFullRangeNoteDue(dv, limited, shown) != kNoteDue[c])
+                Fail("T53 (f) DV range note: dv=%d limited=%d shown=%d should %sbe due",
+                     (int)dv, (int)limited, (int)shown, kNoteDue[c] ? "" : "not ");
+        }
+    }
     if (DoviModeToComboIndex(1) != 0 || DoviModeToComboIndex(2) != 1 || DoviModeToComboIndex(0) != 2
         || DoviModeToComboIndex(-1) != 0)
         Fail("T53 (f) map mode -> combo: 1/2/0/-1 not 0/1/2/0 (unknown shown as Perceptual?)");
@@ -7623,6 +7665,50 @@ static void RunT53()
             Fail("T53 (f) combo %d does not round-trip through its map mode", sel);
     if (ComboIndexToDoviMode(0) != 1 || ComboIndexToDoviMode(1) != 2 || ComboIndexToDoviMode(2) != 0)
         Fail("T53 (f) combo -> map mode: 0/1/2 not 1/2/0 (rig-verified values)");
+    // The generator page's readout names the Dolby Vision mode, spelled as the
+    // settings dialog's combo spells its three entries; an unreported or unknown
+    // map mode names none.
+    {
+        static const char* const comboText[3] = { "Verify / Absolute", "Calibrate / Relative", "Perceptual" };
+        for (int sel = 0; sel < 3; sel++)
+            if (strcmp(DoviModeName(ComboIndexToDoviMode(sel)), comboText[sel]) != 0)
+                Fail("T53 (f) map mode name for combo entry %d is \"%s\", expected \"%s\"", sel, DoviModeName(ComboIndexToDoviMode(sel)), comboText[sel]);
+        if (DoviModeName(-1)[0] != 0 || DoviModeName(3)[0] != 0 || DoviModeName(99)[0] != 0)
+            Fail("T53 (f) an unreported or unknown map mode has a name (the readout would state a mode nobody reported)");
+        // The readout's DoVi mode row: none outside Dolby Vision; the mode's name;
+        // "-" in Dolby Vision when the generator reports no mode HCFR knows.
+        if (DoviReadoutRow(false, 1) != NULL || DoviReadoutRow(false, 2) != NULL || DoviReadoutRow(false, -1) != NULL)
+            Fail("T53 (f) the readout has a DoVi mode row outside Dolby Vision");
+        static const struct { int mode; const char* text; } row[] = {
+            { 1, "Verify / Absolute" }, { 2, "Calibrate / Relative" }, { 0, "Perceptual" }, { -1, "-" }, { 7, "-" } };
+        for (size_t i = 0; i < sizeof(row) / sizeof(row[0]); i++)
+        {
+            const char* got = DoviReadoutRow(true, row[i].mode);
+            if (got == NULL || strcmp(got, row[i].text) != 0)
+                Fail("T53 (f) DoVi mode row for map mode %d is \"%s\", expected \"%s\"", row[i].mode, got ? got : "(no row)", row[i].text);
+        }
+    }
+
+    // (g) the closing black is a full-field RECTANGLE patch, never a template
+    {
+        char cmd[96];
+        if (!FullFieldBlackCommand(cmd, sizeof(cmd), false, 3840, 2160)
+            || strcmp(cmd, "RGB=RECTANGLE;3840,2160;100;0,0,0;0,0,0;-1,-1") != 0)
+            Fail("T53 (g) closing black outside DV: got \"%s\"", cmd);
+        if (!FullFieldBlackCommand(cmd, sizeof(cmd), true, 1920, 1080)
+            || strcmp(cmd, "RGB=RECTANGLE;1920,1080;100;16,16,16;16,16,16;-1,-1") != 0)
+            Fail("T53 (g) closing black under DV (code 0 is a red field there): got \"%s\"", cmd);
+        if (!FullFieldBlackCommand(cmd, sizeof(cmd), false, 0, 0)
+            || strcmp(cmd, "RGB=RECTANGLE;1920,1080;100;0,0,0;0,0,0;-1,-1") != 0)
+            Fail("T53 (g) closing black with no stored resolution: got \"%s\"", cmd);
+        if (strstr(cmd, "TEMPLATE") != NULL)
+            Fail("T53 (g) closing black is a template command (Rampecho answers ERR and keeps the patch)");
+        char tiny[8] = "x";
+        if (FullFieldBlackCommand(tiny, sizeof(tiny), false, 3840, 2160) || tiny[0] != 0)
+            Fail("T53 (g) closing black into a too-small buffer did not fail empty");
+        if (FullFieldBlackCommand(NULL, 0, false, 3840, 2160))
+            Fail("T53 (g) closing black into no buffer did not fail");
+    }
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -7758,6 +7844,4530 @@ static void RunT54()
     T54Negative::CheckMargin();
 }
 
+//////////////////////////////////////////////////////////////////////////
+// T58: the black-override swap's restore (libHCFR/BlackOverrideRule.h).
+// Pure assertions, no golden file. CMainView::InitGrid swaps the override
+// into the 0% slots and keeps the document's black; unticking (and a save)
+// writes it back. A capture taken before its series held data must not be
+// written back over a series a sweep has filled since (it blanked the 0% slot
+// and collapsed the gray-scale analysis); every other capture comes back.
+//   (a) CapturePredatesData: all four input pairs, exact;
+//   (b) RestoresCapture: all four input pairs, exact;
+//   (c) the composed scenarios, each named after what the user did.
+//////////////////////////////////////////////////////////////////////////
+#include "../../libHCFR/BlackOverrideRule.h"
+
+namespace T58Swap
+{
+    // (captured slot holds a reading, series held a reading at capture, series holds one now)
+    static bool Restores(bool capturedHolds, bool seriesThen, bool seriesNow)
+    {
+        return BlackOverrideRule::RestoresCapture(
+            BlackOverrideRule::CapturePredatesData(capturedHolds, seriesThen), seriesNow);
+    }
+
+    static void CheckPredates()
+    {
+        struct { bool captured, series, expect; } rows[] = {
+            { false, false, true  },    // empty slot, empty series: before any data
+            { false, true,  false },    // empty 0% of a measured series (a failed black)
+            { true,  false, false },    // a black reading, nothing else measured
+            { true,  true,  false },    // a measured series with its black
+        };
+        for (auto & r : rows)
+        {
+            bool got = BlackOverrideRule::CapturePredatesData(r.captured, r.series);
+            if (got != r.expect)
+                Fail("T58(a) CapturePredatesData(captured=%d, series=%d) = %d, expected %d",
+                     r.captured, r.series, got, r.expect);
+        }
+    }
+
+    static void CheckRestores()
+    {
+        struct { bool predates, seriesNow, expect; } rows[] = {
+            { false, false, true  },
+            { false, true,  true  },
+            { true,  false, true  },    // still nothing measured: the empty slot comes back
+            { true,  true,  false },    // a sweep filled the series since: keep the slot
+        };
+        for (auto & r : rows)
+        {
+            bool got = BlackOverrideRule::RestoresCapture(r.predates, r.seriesNow);
+            if (got != r.expect)
+                Fail("T58(b) RestoresCapture(predates=%d, seriesNow=%d) = %d, expected %d",
+                     r.predates, r.seriesNow, got, r.expect);
+        }
+    }
+
+    static void CheckScenarios()
+    {
+        struct { const char * what; bool captured, then, now, expect; } rows[] = {
+            // P1b: new document, override on, gray scale swept, override unticked:
+            // the empty capture must not blank the swept series' 0%.
+            { "sweep under the override, then untick", false, false, true,  false },
+            // P2b/P4a: a measured black, override ticked, saved: the reading goes back.
+            { "measured black, tick, save",            true,  true,  true,  true  },
+            // the same after the series was deleted while swapped
+            { "measured black, series deleted",        true,  true,  false, true  },
+            // override ticked and unticked on a document nothing was measured in
+            { "empty document, tick, untick",          false, false, false, true  },
+            // a series whose black failed (empty 0%) stays empty
+            { "failed black, tick, untick",            false, true,  true,  true  },
+            // a near-black series never swept while the gray scale was (P1a's nb[0])
+            { "unswept series, other series swept",    false, false, false, true  },
+            // a second window opened under the swap captured the override value
+            { "second view's capture",                 true,  true,  true,  true  },
+        };
+        for (auto & r : rows)
+        {
+            bool got = Restores(r.captured, r.then, r.now);
+            if (got != r.expect)
+                Fail("T58(c) %s: restores=%d, expected %d", r.what, got, r.expect);
+        }
+    }
+}
+
+static void RunT58()
+{
+    printf("T58 black-override swap restore...\n");
+    T58Swap::CheckPredates();
+    T58Swap::CheckRestores();
+    T58Swap::CheckScenarios();
+}
+
+// T59 - patch-list row labels (libHCFR/PatchLabel.h). Pure assertions, no
+// golden files. Every expectation is stated exactly: kind, color, black and
+// white flags compare equal; level and desaturation are compared to the value
+// written out here within 1e-12 (they are a few double operations away from
+// the stated fraction, never an approximation of it).
+namespace T59Label
+{
+    static const double kTol = 1e-12;
+
+    static const char* KindName(int k)
+    {
+        switch (k)
+        {
+            case PATCH_KIND_UNLABELED:  return "unlabeled";
+            case PATCH_KIND_OTHER:      return "other";
+            case PATCH_KIND_GRAY:       return "gray";
+            case PATCH_KIND_PRIMARY:    return "primary";
+            case PATCH_KIND_SECONDARY:  return "secondary";
+            case PATCH_KIND_SATURATION: return "saturation";
+        }
+        return "?";
+    }
+
+    static bool Same(const PatchLabel& a, const PatchLabel& b)
+    {
+        return a.kind == b.kind && a.color == b.color && a.level == b.level
+            && a.desaturation == b.desaturation && a.isBlack == b.isBlack && a.isWhite == b.isWhite;
+    }
+
+    static void Expect(const char* what, int r, int g, int b, int bits, int range,
+                       int kind, int color, double level, double desat, bool isBlack, bool isWhite)
+    {
+        PatchLabel l = ClassifyPatch(r, g, b, bits, range);
+        if (l.kind != kind || l.color != color || l.isBlack != isBlack || l.isWhite != isWhite
+            || fabs(l.level - level) > kTol || fabs(l.desaturation - desat) > kTol)
+            Fail("T59 %s (%d,%d,%d) %d-bit range %d: got %s color %d level %.15g desat %.15g black %d white %d;"
+                 " expected %s color %d level %.15g desat %.15g black %d white %d",
+                 what, r, g, b, bits, range,
+                 KindName(l.kind), l.color, l.level, l.desaturation, (int)l.isBlack, (int)l.isWhite,
+                 KindName(kind), color, level, desat, (int)isBlack, (int)isWhite);
+    }
+
+    static void Gray(const char* w, int c, int bits, int range, double level, bool blk, bool wht)
+    { Expect(w, c, c, c, bits, range, PATCH_KIND_GRAY, PATCH_COLOR_NONE, level, 0.0, blk, wht); }
+    static void Prim(const char* w, int r, int g, int b, int bits, int range, int color, double level)
+    { Expect(w, r, g, b, bits, range, PATCH_KIND_PRIMARY, color, level, 0.0, false, false); }
+    static void Sec(const char* w, int r, int g, int b, int bits, int range, int color, double level)
+    { Expect(w, r, g, b, bits, range, PATCH_KIND_SECONDARY, color, level, 0.0, false, false); }
+    static void Sat(const char* w, int r, int g, int b, int bits, int range, int color, double level, double desat)
+    { Expect(w, r, g, b, bits, range, PATCH_KIND_SATURATION, color, level, desat, false, false); }
+    static void Other(const char* w, int r, int g, int b, int bits, int range)
+    { Expect(w, r, g, b, bits, range, PATCH_KIND_OTHER, PATCH_COLOR_NONE, 0.0, 0.0, false, false); }
+
+    // 8-bit full: black 0, white 255, level = code * 100 / 255.
+    static void CheckFull8()
+    {
+        const int F = CSV_RANGE_FULL;
+        Gray("full8 black", 0, 8, F, 0.0, true, false);
+        Gray("full8 white", 255, 8, F, 100.0, false, true);
+        Gray("full8 mid gray", 128, 8, F, 12800.0 / 255.0, false, false);
+        Prim("full8 red 100", 255, 0, 0, 8, F, PATCH_COLOR_RED, 100.0);
+        Prim("full8 green 100", 0, 255, 0, 8, F, PATCH_COLOR_GREEN, 100.0);
+        Prim("full8 blue 100", 0, 0, 255, 8, F, PATCH_COLOR_BLUE, 100.0);
+        Prim("full8 red 191", 191, 0, 0, 8, F, PATCH_COLOR_RED, 19100.0 / 255.0);
+        Prim("full8 green 191", 0, 191, 0, 8, F, PATCH_COLOR_GREEN, 19100.0 / 255.0);
+        Prim("full8 blue 191", 0, 0, 191, 8, F, PATCH_COLOR_BLUE, 19100.0 / 255.0);
+        Sec("full8 yellow 100", 255, 255, 0, 8, F, PATCH_COLOR_YELLOW, 100.0);
+        Sec("full8 cyan 100", 0, 255, 255, 8, F, PATCH_COLOR_CYAN, 100.0);
+        Sec("full8 magenta 100", 255, 0, 255, 8, F, PATCH_COLOR_MAGENTA, 100.0);
+        Sec("full8 yellow 191", 191, 191, 0, 8, F, PATCH_COLOR_YELLOW, 19100.0 / 255.0);
+        Sec("full8 cyan 191", 0, 191, 191, 8, F, PATCH_COLOR_CYAN, 19100.0 / 255.0);
+        Sec("full8 magenta 191", 191, 0, 191, 8, F, PATCH_COLOR_MAGENTA, 19100.0 / 255.0);
+        // The six saturation lines at 100%: desaturation = 128 / 255.
+        Sat("full8 red sat", 255, 128, 128, 8, F, PATCH_COLOR_RED, 100.0, 128.0 / 255.0);
+        Sat("full8 green sat", 128, 255, 128, 8, F, PATCH_COLOR_GREEN, 100.0, 128.0 / 255.0);
+        Sat("full8 blue sat", 128, 128, 255, 8, F, PATCH_COLOR_BLUE, 100.0, 128.0 / 255.0);
+        Sat("full8 yellow sat", 255, 255, 128, 8, F, PATCH_COLOR_YELLOW, 100.0, 128.0 / 255.0);
+        Sat("full8 cyan sat", 128, 255, 255, 8, F, PATCH_COLOR_CYAN, 100.0, 128.0 / 255.0);
+        Sat("full8 magenta sat", 255, 128, 255, 8, F, PATCH_COLOR_MAGENTA, 100.0, 128.0 / 255.0);
+        // And at a lower level: upper 191, lower 64, desaturation = 64 / 191.
+        Sat("full8 red sat 191", 191, 64, 64, 8, F, PATCH_COLOR_RED, 19100.0 / 255.0, 64.0 / 191.0);
+        Sat("full8 cyan sat 191", 64, 191, 191, 8, F, PATCH_COLOR_CYAN, 19100.0 / 255.0, 64.0 / 191.0);
+        // Near misses: one code off from equal leaves three different codes.
+        Other("full8 gray near miss", 128, 129, 127, 8, F);
+        Other("full8 red near miss", 255, 1, 0, 8, F);
+        Other("full8 yellow near miss", 255, 254, 0, 8, F);
+        Other("full8 red sat near miss", 255, 128, 129, 8, F);
+        Other("full8 magenta sat near miss", 255, 128, 254, 8, F);
+        Other("full8 cube point", 51, 102, 204, 8, F);
+        // One channel of a gray one code off is NOT other: the two upper
+        // channels are equal and the third is above black, which is the
+        // secondary's line toward white (desaturation 127 / 128).
+        Sat("full8 gray one low", 128, 128, 127, 8, F, PATCH_COLOR_YELLOW, 12800.0 / 255.0, 127.0 / 128.0);
+        // ...and one code high is on the primary's line (desaturation 128 / 129).
+        Sat("full8 gray one high", 128, 129, 128, 8, F, PATCH_COLOR_GREEN, 12900.0 / 255.0, 128.0 / 129.0);
+    }
+
+    // 8-bit legal: black 16, white 235, level = (code - 16) * 100 / 219,
+    // codes clamped to 16..235 before they are classified.
+    static void CheckLegal8()
+    {
+        const int L = CSV_RANGE_LEGAL;
+        Gray("legal8 black", 16, 8, L, 0.0, true, false);
+        Gray("legal8 white", 235, 8, L, 100.0, false, true);
+        Gray("legal8 mid gray", 126, 8, L, 11000.0 / 219.0, false, false);
+        Gray("legal8 code 0 is black", 0, 8, L, 0.0, true, false);
+        Gray("legal8 code 255 is white", 255, 8, L, 100.0, false, true);
+        Prim("legal8 red 100", 235, 16, 16, 8, L, PATCH_COLOR_RED, 100.0);
+        Prim("legal8 green 100", 16, 235, 16, 8, L, PATCH_COLOR_GREEN, 100.0);
+        Prim("legal8 blue 100", 16, 16, 235, 8, L, PATCH_COLOR_BLUE, 100.0);
+        Prim("legal8 red with sub-black zeros", 235, 0, 0, 8, L, PATCH_COLOR_RED, 100.0);
+        Prim("legal8 red 180", 180, 16, 16, 8, L, PATCH_COLOR_RED, 16400.0 / 219.0);
+        Sec("legal8 yellow 100", 235, 235, 16, 8, L, PATCH_COLOR_YELLOW, 100.0);
+        Sec("legal8 cyan 180", 16, 180, 180, 8, L, PATCH_COLOR_CYAN, 16400.0 / 219.0);
+        Sec("legal8 magenta 100", 235, 16, 235, 8, L, PATCH_COLOR_MAGENTA, 100.0);
+        Sat("legal8 red sat", 235, 126, 126, 8, L, PATCH_COLOR_RED, 100.0, 110.0 / 219.0);
+        Sat("legal8 green sat", 126, 235, 126, 8, L, PATCH_COLOR_GREEN, 100.0, 110.0 / 219.0);
+        Sat("legal8 blue sat", 126, 126, 235, 8, L, PATCH_COLOR_BLUE, 100.0, 110.0 / 219.0);
+        Sat("legal8 yellow sat", 235, 235, 126, 8, L, PATCH_COLOR_YELLOW, 100.0, 110.0 / 219.0);
+        Sat("legal8 cyan sat", 126, 235, 235, 8, L, PATCH_COLOR_CYAN, 100.0, 110.0 / 219.0);
+        Sat("legal8 magenta sat", 235, 126, 235, 8, L, PATCH_COLOR_MAGENTA, 100.0, 110.0 / 219.0);
+        Sat("legal8 blue sat 180", 71, 71, 180, 8, L, PATCH_COLOR_BLUE, 16400.0 / 219.0, 55.0 / 164.0);
+        Other("legal8 gray near miss", 126, 127, 125, 8, L);
+        Other("legal8 green near miss", 17, 235, 16, 8, L);
+        Other("legal8 cyan near miss", 16, 235, 234, 8, L);
+        // Super-white is clamped: (240, 126, 126) drives (235, 126, 126).
+        Sat("legal8 clamped red sat", 240, 126, 126, 8, L, PATCH_COLOR_RED, 100.0, 110.0 / 219.0);
+    }
+
+    // No header: the loader's legacy default, legal-range codes clamped,
+    // 8-bit unless a BITDEPTH header said 10. Same labels as LEGAL, bit for bit.
+    static void CheckNone()
+    {
+        const int codes[][3] = { {16,16,16}, {235,235,235}, {126,126,126}, {0,0,0}, {255,255,255},
+                                 {235,16,16}, {16,235,235}, {235,126,126}, {126,127,125}, {240,4,4} };
+        for (size_t i = 0; i < sizeof(codes) / sizeof(codes[0]); i++)
+        {
+            PatchLabel n = ClassifyPatch(codes[i][0], codes[i][1], codes[i][2], 8, CSV_RANGE_NONE);
+            PatchLabel l = ClassifyPatch(codes[i][0], codes[i][1], codes[i][2], 8, CSV_RANGE_LEGAL);
+            if (!Same(n, l))
+                Fail("T59 none8 (%d,%d,%d): NONE gives %s level %.15g, LEGAL gives %s level %.15g",
+                     codes[i][0], codes[i][1], codes[i][2], KindName(n.kind), n.level, KindName(l.kind), l.level);
+        }
+        Gray("none10 mid gray", 502, 10, CSV_RANGE_NONE, 50.0, false, false);
+        Prim("none10 red", 940, 64, 64, 10, CSV_RANGE_NONE, PATCH_COLOR_RED, 100.0);
+    }
+
+    // 10-bit full: black 0, white 1023, level = code * 100 / 1023.
+    static void CheckFull10()
+    {
+        const int F = CSV_RANGE_FULL;
+        Gray("full10 black", 0, 10, F, 0.0, true, false);
+        Gray("full10 white", 1023, 10, F, 100.0, false, true);
+        Gray("full10 mid gray", 512, 10, F, 51200.0 / 1023.0, false, false);
+        Prim("full10 red 100", 1023, 0, 0, 10, F, PATCH_COLOR_RED, 100.0);
+        Prim("full10 blue 767", 0, 0, 767, 10, F, PATCH_COLOR_BLUE, 76700.0 / 1023.0);
+        Sec("full10 magenta 100", 1023, 0, 1023, 10, F, PATCH_COLOR_MAGENTA, 100.0);
+        Sec("full10 yellow 767", 767, 767, 0, 10, F, PATCH_COLOR_YELLOW, 76700.0 / 1023.0);
+        Sat("full10 green sat", 512, 1023, 512, 10, F, PATCH_COLOR_GREEN, 100.0, 512.0 / 1023.0);
+        Sat("full10 yellow sat", 1023, 1023, 512, 10, F, PATCH_COLOR_YELLOW, 100.0, 512.0 / 1023.0);
+        Other("full10 gray near miss", 512, 511, 513, 10, F);
+        Other("full10 blue near miss", 1, 0, 1023, 10, F);
+        // 10-bit codes 255 are not white.
+        Gray("full10 code 255", 255, 10, F, 25500.0 / 1023.0, false, false);
+    }
+
+    // 10-bit legal: black 64, white 940, level = (code - 64) * 100 / 876.
+    static void CheckLegal10()
+    {
+        const int L = CSV_RANGE_LEGAL;
+        Gray("legal10 black", 64, 10, L, 0.0, true, false);
+        Gray("legal10 white", 940, 10, L, 100.0, false, true);
+        Gray("legal10 mid gray", 502, 10, L, 50.0, false, false);
+        Gray("legal10 code 0 is black", 0, 10, L, 0.0, true, false);
+        Gray("legal10 code 1023 is white", 1023, 10, L, 100.0, false, true);
+        Prim("legal10 red 100", 940, 64, 64, 10, L, PATCH_COLOR_RED, 100.0);
+        Prim("legal10 green 50", 64, 502, 64, 10, L, PATCH_COLOR_GREEN, 50.0);
+        Sec("legal10 cyan 100", 64, 940, 940, 10, L, PATCH_COLOR_CYAN, 100.0);
+        Sec("legal10 yellow 50", 502, 502, 64, 10, L, PATCH_COLOR_YELLOW, 50.0);
+        Sat("legal10 magenta sat", 940, 502, 940, 10, L, PATCH_COLOR_MAGENTA, 100.0, 0.5);
+        Sat("legal10 red sat", 940, 502, 502, 10, L, PATCH_COLOR_RED, 100.0, 0.5);
+        Sat("legal10 blue sat 50", 283, 283, 502, 10, L, PATCH_COLOR_BLUE, 50.0, 0.5);
+        Other("legal10 gray near miss", 502, 503, 501, 10, L);
+        Other("legal10 red near miss", 940, 65, 64, 10, L);
+        // 8-bit black code 16 under a 10-bit legal list is below black: clamped.
+        Gray("legal10 code 16 is black", 16, 10, L, 0.0, true, false);
+    }
+
+    // Extended: codes as written, below black and above white keep their kind.
+    static void CheckExtended()
+    {
+        const int E = CSV_RANGE_EXTENDED;
+        Gray("ext8 black", 16, 8, E, 0.0, true, false);
+        Gray("ext8 white", 235, 8, E, 100.0, false, true);
+        Gray("ext8 below black", 4, 8, E, -1200.0 / 219.0, false, false);
+        Gray("ext8 code 0", 0, 8, E, -1600.0 / 219.0, false, false);
+        Gray("ext8 super-white", 250, 8, E, 23400.0 / 219.0, false, false);
+        Prim("ext8 red super-white", 250, 16, 16, 8, E, PATCH_COLOR_RED, 23400.0 / 219.0);
+        Prim("ext8 red below black", 4, 16, 16, 8, E, PATCH_COLOR_RED, -1200.0 / 219.0);
+        Sec("ext8 cyan below black", 16, 4, 4, 8, E, PATCH_COLOR_CYAN, -1200.0 / 219.0);
+        Sec("ext8 magenta super-white", 250, 16, 250, 8, E, PATCH_COLOR_MAGENTA, 23400.0 / 219.0);
+        Sat("ext8 red sat super-white", 250, 126, 126, 8, E, PATCH_COLOR_RED, 23400.0 / 219.0, 110.0 / 234.0);
+        Sat("ext8 yellow sat", 235, 235, 126, 8, E, PATCH_COLOR_YELLOW, 100.0, 110.0 / 219.0);
+        // A lower channel below black is off every saturation line.
+        Other("ext8 red, others below black", 200, 4, 4, 8, E);
+        Other("ext8 cyan pair, red below black", 4, 200, 200, 8, E);
+        Other("ext8 gray near miss", 4, 5, 3, 8, E);
+        Gray("ext10 black", 64, 10, E, 0.0, true, false);
+        Gray("ext10 code 0", 0, 10, E, -6400.0 / 876.0, false, false);
+        Prim("ext10 red super-white", 1019, 64, 64, 10, E, PATCH_COLOR_RED, 95500.0 / 876.0);
+        Sat("ext10 green sat", 502, 940, 502, 10, E, PATCH_COLOR_GREEN, 100.0, 0.5);
+    }
+
+    static void CheckBadDepth()
+    {
+        PatchLabel l = ClassifyPatch(128, 128, 128, 12, CSV_RANGE_FULL);
+        if (l.kind != PATCH_KIND_UNLABELED || l.color != PATCH_COLOR_NONE)
+            Fail("T59 12-bit: got %s color %d, expected unlabeled color -1", KindName(l.kind), l.color);
+        PatchLabel d;
+        if (d.kind != PATCH_KIND_UNLABELED || d.color != PATCH_COLOR_NONE || d.level != 0.0
+            || d.desaturation != 0.0 || d.isBlack || d.isWhite)
+            Fail("T59 default PatchLabel is not unlabeled/none/0/0/false/false");
+    }
+
+    // A mixed list (gray ramp, primaries, secondaries, saturation steps, cube
+    // points) labeled in order and again shuffled by a fixed permutation: every
+    // row gets the same label wherever it stands.
+    static void CheckShuffled()
+    {
+        const int codes[][3] = {
+            {16,16,16}, {235,235,235}, {126,126,126}, {60,60,60}, {180,180,180},
+            {235,16,16}, {16,235,16}, {16,16,235}, {180,16,16},
+            {235,235,16}, {16,235,235}, {235,16,235}, {180,180,16},
+            {235,126,126}, {126,235,126}, {126,126,235}, {235,235,126}, {126,235,235}, {235,126,235},
+            {60,120,180}, {16,126,235}, {235,126,16}, {126,127,125} };
+        const int n = (int)(sizeof(codes) / sizeof(codes[0]));
+        std::vector<CsvPatchRow> ordered(n);
+        for (int i = 0; i < n; i++)
+        {
+            ordered[i].patch = i;
+            ordered[i].r = codes[i][0];
+            ordered[i].g = codes[i][1];
+            ordered[i].b = codes[i][2];
+        }
+        std::vector<CsvPatchRow> shuffled(ordered);
+        // Fisher-Yates with a fixed LCG seed: deterministic, not order-preserving.
+        unsigned int seed = 20261121u;
+        for (int i = n - 1; i > 0; i--)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            int j = (int)(seed % (unsigned int)(i + 1));
+            if (j != i)	// no self-swap: it self-move-assigns the name
+                std::swap(shuffled[i], shuffled[j]);
+        }
+        int moved = 0;
+        for (int i = 0; i < n; i++)
+            if (shuffled[i].patch != i)
+                moved++;
+        if (moved < n / 2)
+            Fail("T59 shuffle moved only %d of %d rows", moved, n);
+        LabelPatchRows(ordered, 8, CSV_RANGE_LEGAL);
+        LabelPatchRows(shuffled, 8, CSV_RANGE_LEGAL);
+        int counts[5] = { 0, 0, 0, 0, 0 };
+        for (int i = 0; i < n; i++)
+        {
+            const CsvPatchRow& s = shuffled[i];
+            const CsvPatchRow& o = ordered[s.patch];
+            if (!Same(s.label, o.label))
+                Fail("T59 shuffled row %d (patch %d): %s level %.15g, in order %s level %.15g",
+                     i, s.patch, KindName(s.label.kind), s.label.level, KindName(o.label.kind), o.label.level);
+            if (o.label.kind >= 0 && o.label.kind < 5)
+                counts[o.label.kind]++;
+        }
+        // other, gray, primary, secondary, saturation
+        if (counts[0] != 4 || counts[1] != 5 || counts[2] != 4 || counts[3] != 4 || counts[4] != 6)
+            Fail("T59 mixed list counts other/gray/primary/secondary/sat = %d/%d/%d/%d/%d, expected 4/5/4/4/6",
+                 counts[0], counts[1], counts[2], counts[3], counts[4]);
+    }
+
+    // A reading carries the label in memory only: the stored bytes are the
+    // same with or without it, a loaded reading has none, and RelabelReading
+    // recomputes it from the stored stimulus and provenance.
+    static void CheckReading()
+    {
+        const int bits = 10, range = CSV_RANGE_LEGAL;
+        const int r = 940, g = 502, b = 502;	// red saturation step, desaturation 0.5
+        CColor c(0.4, 0.3, 0.2);
+        c.SetStimulusValue(ColorRGBDisplay(CsvCodeToPercent(r, bits, range),
+                                           CsvCodeToPercent(g, bits, range),
+                                           CsvCodeToPercent(b, bits, range)));
+        CColorProvenance prov;
+        prov.patchNumber = 7;
+        prov.srcBits = bits;
+        prov.srcRange = range;
+        c.SetProvenance(prov);
+        T19Ext::Bytes plain = T19Ext::Store(c);
+
+        PatchLabel want = ClassifyPatch(r, g, b, bits, range);
+        if (want.kind != PATCH_KIND_SATURATION || want.color != PATCH_COLOR_RED)
+            Fail("T59 reading: row is %s color %d, expected saturation red", KindName(want.kind), want.color);
+        PatchLabel got = PatchLabelFromReading(c);
+        if (!Same(got, want))
+            Fail("T59 reading: from stimulus %s level %.15g, from codes %s level %.15g",
+                 KindName(got.kind), got.level, KindName(want.kind), want.level);
+
+        RelabelReading(c);
+        if (!Same(c.GetProvenance().label, want))
+            Fail("T59 RelabelReading did not set the label");
+        CColor copy(c);
+        if (!Same(copy.GetProvenance().label, want))
+            Fail("T59 a copied reading lost its label");
+        T19Ext::Bytes labeled = T19Ext::Store(c);
+        if (labeled != plain)
+            Fail("T59 the label changed the stored reading (%u bytes vs %u)",
+                 (unsigned)labeled.size(), (unsigned)plain.size());
+
+        CColor back;
+        CException* e = T19Ext::Load(labeled, &back, 1);
+        if (e)
+        {
+            e->Delete();
+            Fail("T59 reading did not load back");
+            return;
+        }
+        if (back.GetProvenance().label.kind != PATCH_KIND_UNLABELED)
+            Fail("T59 a loaded reading has label %s, expected unlabeled", KindName(back.GetProvenance().label.kind));
+        RelabelReading(back);
+        if (!Same(back.GetProvenance().label, want))
+            Fail("T59 RelabelReading after load: %s level %.15g", KindName(back.GetProvenance().label.kind),
+                 back.GetProvenance().label.level);
+
+        // No provenance or no stimulus: unlabeled, and RelabelReading adds nothing.
+        CColor bare(0.4, 0.3, 0.2);
+        if (PatchLabelFromReading(bare).kind != PATCH_KIND_UNLABELED)
+            Fail("T59 a reading without provenance got a label");
+        RelabelReading(bare);
+        if (bare.HasProvenance())
+            Fail("T59 RelabelReading gave a bare reading provenance");
+        CColor noStim(0.4, 0.3, 0.2);
+        noStim.SetProvenance(prov);
+        if (PatchLabelFromReading(noStim).kind != PATCH_KIND_UNLABELED)
+            Fail("T59 a reading without a stimulus got a label");
+    }
+}
+
+static void RunT59()
+{
+    printf("T59 patch-list row labels...\n");
+    T59Label::CheckFull8();
+    T59Label::CheckLegal8();
+    T59Label::CheckNone();
+    T59Label::CheckFull10();
+    T59Label::CheckLegal10();
+    T59Label::CheckExtended();
+    T59Label::CheckBadDepth();
+    T59Label::CheckShuffled();
+    T59Label::CheckReading();
+}
+
+// ---------------------------------------------------------------------------
+// T60: the gray graph ramp (libHCFR GrayRamp.h). Pure assertions, no golden
+// files. Every value comes from integer codes or binary-exact synthetic
+// readings, so every comparison is exact (==).
+// ---------------------------------------------------------------------------
+#include "../../libHCFR/GrayRamp.h"
+
+namespace T60Ramp
+{
+    static CsvPatchRow Row(int r, int g, int b, int bits, int range, int role = -1)
+    {
+        CsvPatchRow row;
+        row.patch = r * 1000000 + g * 1000 + b;
+        row.r = r; row.g = g; row.b = b;
+        row.role = role;
+        row.label = ClassifyPatch(r, g, b, bits, range);
+        return row;
+    }
+    static CsvPatchRow Gray(int code, int bits, int range, int role = -1)
+    { return Row(code, code, code, bits, range, role); }
+
+    // A reading of a gray of `code`, its stimulus the code's percent.
+    static CColor Reading(double X, double Y, double Z, int code, int bits, int range)
+    {
+        CColor c(X, Y, Z);
+        const double s = CsvCodeToPercent(code, bits, range);
+        c.SetStimulusValue(ColorRGBDisplay(s, s, s));
+        return c;
+    }
+    // The same, stamped: HCFR drove wireCode on an 8-bit wire of wireRange.
+    static CColor Stamped(double X, double Y, double Z, int code, int bits, int range, int wireCode, int wireRange)
+    {
+        CColor c = Reading(X, Y, Z, code, bits, range);
+        CColorWireSetup w;
+        w.realDrive = true;
+        w.wireBits = 8;
+        w.encodingRange = wireRange;
+        w.generatorId = WIRE_GENERATOR_GDI;
+        w.outputMode = 0;
+        w.wireCode[0] = w.wireCode[1] = w.wireCode[2] = wireCode;
+        c.SetWireSetup(w);
+        return c;
+    }
+
+    static bool SameXYZ(const CColor& a, const CColor& b)
+    {
+        const ColorXYZ x = a.GetXYZValue(), y = b.GetXYZValue();
+        return x[0] == y[0] && x[1] == y[1] && x[2] == y[2];
+    }
+
+    static bool SamePoint(const GrayRampPoint& a, const GrayRampPoint& b)
+    {
+        return a.level == b.level && a.prop == b.prop && a.nominalProp == b.nominalProp
+            && a.stamped == b.stamped && a.isBlack == b.isBlack && a.isWhite == b.isWhite
+            && a.members == b.members && SameXYZ(a.reading, b.reading)
+            && a.reading.HasLuxValue() == b.reading.HasLuxValue()
+            && (!a.reading.HasLuxValue() || a.reading.GetLuxValue() == b.reading.GetLuxValue());
+    }
+
+    static GrayRamp Build(const std::vector<CsvPatchRow>& rows, const std::vector<CColor>& readings)
+    {
+        GrayRamp r;
+        BuildListGrayRamp(rows.empty() ? NULL : &rows[0], (int)rows.size(),
+                          readings.empty() ? NULL : &readings[0], (int)readings.size(), &r);
+        return r;
+    }
+
+    // 1. A shuffled list gives the ramp the ordered one does.
+    static void CheckShuffled()
+    {
+        const int L = CSV_RANGE_LEGAL;
+        const int codes[6] = { 16, 17, 30, 126, 126, 235 };
+        const double ys[6]  = { 0.5, 1.0, 4.0, 40.0, 44.0, 100.0 };
+        std::vector<CsvPatchRow> rows;
+        std::vector<CColor> readings;
+        for (int i = 0; i < 6; i++)
+        {
+            rows.push_back(Gray(codes[i], 8, L));
+            readings.push_back(Reading(ys[i] * 0.5, ys[i], ys[i] * 2.0, codes[i], 8, L));
+        }
+        // with colored rows mixed in
+        rows.push_back(Row(235, 16, 16, 8, L));
+        readings.push_back(Reading(40.0, 20.0, 2.0, 235, 8, L));
+        rows.push_back(Row(126, 126, 16, 8, L));
+        readings.push_back(Reading(30.0, 35.0, 3.0, 126, 8, L));
+
+        const GrayRamp ordered = Build(rows, readings);
+        static const int perm[8] = { 5, 7, 3, 0, 6, 4, 1, 2 };	// fixed, not random
+        std::vector<CsvPatchRow> srows;
+        std::vector<CColor> sreads;
+        for (int i = 0; i < 8; i++)
+        {
+            srows.push_back(rows[perm[i]]);
+            sreads.push_back(readings[perm[i]]);
+        }
+        const GrayRamp shuffled = Build(srows, sreads);
+
+        if (ordered.points.size() != 5)
+            Fail("T60 shuffled: ordered list gave %d points, expected 5", (int)ordered.points.size());
+        if (shuffled.points.size() != ordered.points.size())
+            Fail("T60 shuffled: %d points, ordered %d", (int)shuffled.points.size(), (int)ordered.points.size());
+        else
+            for (size_t i = 0; i < ordered.points.size(); i++)
+                if (!SamePoint(ordered.points[i], shuffled.points[i]))
+                    Fail("T60 shuffled: point %d differs (level %.17g vs %.17g, Y %.17g vs %.17g)", (int)i,
+                         ordered.points[i].level, shuffled.points[i].level,
+                         ordered.points[i].reading.GetY(), shuffled.points[i].reading.GetY());
+        if (shuffled.blackIndex != ordered.blackIndex || shuffled.whiteIndex != ordered.whiteIndex)
+            Fail("T60 shuffled: black/white index %d/%d, ordered %d/%d",
+                 shuffled.blackIndex, shuffled.whiteIndex, ordered.blackIndex, ordered.whiteIndex);
+        for (size_t i = 1; i < ordered.points.size(); i++)
+            if (!(ordered.points[i - 1].prop < ordered.points[i].prop))
+                Fail("T60 shuffled: points %d and %d not ascending", (int)i - 1, (int)i);
+        if (ordered.source != GRAY_RAMP_LIST)
+            Fail("T60 shuffled: source %d, expected the list", (int)ordered.source);
+    }
+
+    // 2. Each point at its own level, never step i of n.
+    static void CheckOwnLevels()
+    {
+        struct Case { int bits, range; int codes[5]; };
+        const Case cases[3] = {
+            { 8,  CSV_RANGE_LEGAL, { 16, 17, 30, 126, 235 } },
+            { 10, CSV_RANGE_FULL,  { 0, 1, 512, 700, 1023 } },
+            { 10, CSV_RANGE_LEGAL, { 64, 65, 300, 502, 940 } },
+        };
+        for (int c = 0; c < 3; c++)
+        {
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            for (int i = 4; i >= 0; i--)	// handed over top down
+            {
+                const int code = cases[c].codes[i];
+                rows.push_back(Gray(code, cases[c].bits, cases[c].range));
+                readings.push_back(Reading(1.0, 1.0 + i, 1.0, code, cases[c].bits, cases[c].range));
+            }
+            const GrayRamp r = Build(rows, readings);
+            if (r.points.size() != 5)
+            {
+                Fail("T60 own levels case %d: %d points, expected 5", c, (int)r.points.size());
+                continue;
+            }
+            for (int i = 0; i < 5; i++)
+            {
+                const double want = CsvCodeToPercent(cases[c].codes[i], cases[c].bits, cases[c].range) / 100.0;
+                const GrayRampPoint& p = r.points[i];
+                if (p.prop != want || p.nominalProp != want || p.level != p.prop * 100.0 || p.stamped)
+                    Fail("T60 own levels case %d point %d: prop %.17g nominal %.17g level %.17g stamped %d; expected %.17g",
+                         c, i, p.prop, p.nominalProp, p.level, (int)p.stamped, want);
+                if (p.reading.GetY() != 1.0 + i)
+                    Fail("T60 own levels case %d point %d: reading Y %.17g, expected %d", c, i, p.reading.GetY(), 1 + i);
+            }
+        }
+    }
+
+    // 3. Repeated signals: one averaged point.
+    static void CheckDuplicates()
+    {
+        const int F = CSV_RANGE_FULL;
+        {
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            const double ys[3] = { 14.0, 10.0, 12.0 };
+            for (int i = 0; i < 3; i++)
+            {
+                rows.push_back(Gray(128, 8, F));
+                CColor c = Reading(ys[i] - 2.0, ys[i], ys[i] + 10.0, 128, 8, F);
+                c.SetLuxValue(ys[i] * 0.5);
+                readings.push_back(c);
+            }
+            const GrayRamp r = Build(rows, readings);
+            if (r.points.size() != 1)
+                Fail("T60 duplicates: %d points, expected 1", (int)r.points.size());
+            else
+            {
+                const GrayRampPoint& p = r.points[0];
+                const ColorXYZ x = p.reading.GetXYZValue();
+                if (p.members != 3 || x[0] != 10.0 || x[1] != 12.0 || x[2] != 22.0)
+                    Fail("T60 duplicates: members %d XYZ %.17g %.17g %.17g, expected 3 and 10 12 22",
+                         p.members, x[0], x[1], x[2]);
+                if (!p.reading.HasLuxValue() || p.reading.GetLuxValue() != 6.0)
+                    Fail("T60 duplicates: lux %s %.17g, expected 6", p.reading.HasLuxValue() ? "present" : "absent",
+                         p.reading.HasLuxValue() ? p.reading.GetLuxValue() : 0.0);
+                if (!p.reading.HasStimulusValue() || p.reading.GetStimulusValue()[1] != CsvCodeToPercent(128, 8, F))
+                    Fail("T60 duplicates: the average lost its stimulus");
+                if (p.firstRow != 0)
+                    Fail("T60 duplicates: firstRow %d, expected 0", p.firstRow);
+            }
+        }
+        {
+            // a failed reading does not count; a member without lux drops the lux
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Gray(64, 8, F));  readings.push_back(Reading(1.0, 10.0, 1.0, 64, 8, F));
+            rows.push_back(Gray(64, 8, F));  readings.push_back(noDataColor);
+            rows.push_back(Gray(64, 8, F));  readings.push_back(Reading(3.0, 14.0, 5.0, 64, 8, F));
+            readings[0].SetLuxValue(2.0);
+            const GrayRamp r = Build(rows, readings);
+            if (r.points.size() != 1 || r.points[0].members != 2 || r.points[0].reading.GetY() != 12.0
+                || r.points[0].reading.GetX() != 2.0 || r.points[0].reading.GetZ() != 3.0)
+                Fail("T60 duplicates with a failed reading: %d points, members %d, Y %.17g; expected 1, 2, 12",
+                     (int)r.points.size(), r.points.empty() ? 0 : r.points[0].members,
+                     r.points.empty() ? 0.0 : r.points[0].reading.GetY());
+            else if (r.points[0].reading.HasLuxValue())
+                Fail("T60 duplicates: lux kept although one member had none");
+        }
+        {
+            // one reading: that reading, unchanged
+            std::vector<CsvPatchRow> rows(1, Gray(200, 8, F));
+            std::vector<CColor> readings(1, Reading(0.1, 0.3, 0.7, 200, 8, F));
+            readings[0].SetLuxValue(0.9);
+            const GrayRamp r = Build(rows, readings);
+            if (r.points.size() != 1 || r.points[0].members != 1 || !SameXYZ(r.points[0].reading, readings[0])
+                || !r.points[0].reading.HasLuxValue() || r.points[0].reading.GetLuxValue() != 0.9)
+                Fail("T60 duplicates: a single reading was not kept unchanged");
+        }
+    }
+
+    // 4. Codes the list's range clamps to the same code are one signal.
+    static void CheckClampedMerge()
+    {
+        const int L = CSV_RANGE_LEGAL;
+        std::vector<CsvPatchRow> rows;
+        std::vector<CColor> readings;
+        rows.push_back(Gray(10, 8, L));  readings.push_back(Reading(0.25, 0.5, 0.25, 10, 8, L));
+        rows.push_back(Gray(16, 8, L));  readings.push_back(Reading(0.75, 1.5, 0.75, 16, 8, L));
+        const GrayRamp r = Build(rows, readings);
+        if (r.points.size() != 1 || r.points[0].members != 2 || !r.points[0].isBlack
+            || r.points[0].level != 0.0 || r.points[0].reading.GetY() != 1.0 || r.blackIndex != 0)
+            Fail("T60 clamped codes 10 and 16 (legal): %d points, members %d, black %d, level %.17g, Y %.17g;"
+                 " expected one black point of 2 at 0 with Y 1",
+                 (int)r.points.size(), r.points.empty() ? 0 : r.points[0].members,
+                 r.points.empty() ? 0 : (int)r.points[0].isBlack,
+                 r.points.empty() ? 0.0 : r.points[0].level, r.points.empty() ? 0.0 : r.points[0].reading.GetY());
+    }
+
+    // 5. Only gray rows with a counted role and a valid reading.
+    static void CheckExcluded()
+    {
+        const int F = CSV_RANGE_FULL;
+        std::vector<CsvPatchRow> rows;
+        std::vector<CColor> readings;
+        // not gray
+        rows.push_back(Row(255, 0, 0, 8, F));     readings.push_back(Reading(40, 20, 2, 255, 8, F));
+        rows.push_back(Row(255, 255, 0, 8, F));   readings.push_back(Reading(70, 90, 9, 255, 8, F));
+        rows.push_back(Row(255, 128, 128, 8, F)); readings.push_back(Reading(60, 50, 40, 255, 8, F));
+        rows.push_back(Row(10, 20, 30, 8, F));    readings.push_back(Reading(1, 1, 1, 10, 8, F));
+        CsvPatchRow unlabeled = Gray(50, 8, F);
+        unlabeled.label = PatchLabel();
+        rows.push_back(unlabeled);               readings.push_back(Reading(5, 5, 5, 50, 8, F));
+        // gray, excluded roles
+        rows.push_back(Gray(60, 8, F, PROVENANCE_ROLE_ANCHOR));         readings.push_back(Reading(6, 6, 6, 60, 8, F));
+        rows.push_back(Gray(61, 8, F, PROVENANCE_ROLE_PREROLL));        readings.push_back(Reading(6, 6, 6, 61, 8, F));
+        rows.push_back(Gray(62, 8, F, PROVENANCE_ROLE_INTERSTITIAL));   readings.push_back(Reading(6, 6, 6, 62, 8, F));
+        rows.push_back(Gray(63, 8, F, PROVENANCE_ROLE_IDENTIFICATION)); readings.push_back(Reading(6, 6, 6, 63, 8, F));
+        // gray, no valid reading
+        rows.push_back(Gray(70, 8, F));           readings.push_back(noDataColor);
+        // gray, counted roles
+        rows.push_back(Gray(80, 8, F, PROVENANCE_ROLE_UNKNOWN));        readings.push_back(Reading(8, 8, 8, 80, 8, F));
+        rows.push_back(Gray(81, 8, F, PROVENANCE_ROLE_COLOR));          readings.push_back(Reading(8, 8, 8, 81, 8, F));
+        rows.push_back(Gray(82, 8, F, PROVENANCE_ROLE_VERIFICATION));   readings.push_back(Reading(8, 8, 8, 82, 8, F));
+        const GrayRamp r = Build(rows, readings);
+        if (r.points.size() != 3)
+            Fail("T60 excluded rows: %d points, expected 3 (codes 80, 81, 82)", (int)r.points.size());
+        else
+            for (int i = 0; i < 3; i++)
+                if (r.points[i].firstRow != 10 + i)
+                    Fail("T60 excluded rows: point %d is row %d, expected %d", i, r.points[i].firstRow, 10 + i);
+    }
+
+    // 6. A point sits at its stamped drive when every reading agrees on one.
+    static void CheckStamped()
+    {
+        const int F = CSV_RANGE_FULL;
+        const double stampedProp = (126.0 - 16.0) / (235.0 - 16.0);
+        const double nominal = CsvCodeToPercent(128, 8, F) / 100.0;
+        {
+            std::vector<CsvPatchRow> rows(1, Gray(128, 8, F));
+            std::vector<CColor> readings(1, Stamped(1, 20, 1, 128, 8, F, 126, WIRE_RANGE_LIMITED));
+            const GrayRamp r = Build(rows, readings);
+            if (r.points.size() != 1 || !r.points[0].stamped || r.points[0].prop != stampedProp
+                || r.points[0].level != stampedProp * 100.0 || r.points[0].nominalProp != nominal)
+                Fail("T60 stamped: prop %.17g stamped %d nominal %.17g; expected %.17g, 1, %.17g",
+                     r.points.empty() ? 0.0 : r.points[0].prop, r.points.empty() ? 0 : (int)r.points[0].stamped,
+                     r.points.empty() ? 0.0 : r.points[0].nominalProp, stampedProp, nominal);
+        }
+        {
+            std::vector<CsvPatchRow> rows(1, Gray(128, 8, F));
+            std::vector<CColor> readings(1, Reading(1, 20, 1, 128, 8, F));
+            const GrayRamp r = Build(rows, readings);
+            if (r.points.size() != 1 || r.points[0].stamped || r.points[0].prop != nominal)
+                Fail("T60 unstamped: prop %.17g stamped %d; expected %.17g, 0",
+                     r.points.empty() ? 0.0 : r.points[0].prop, r.points.empty() ? 0 : (int)r.points[0].stamped, nominal);
+        }
+        {
+            // two stamps that disagree, and a stamped reading beside an unstamped one
+            std::vector<CsvPatchRow> rows(2, Gray(128, 8, F));
+            std::vector<CColor> a;
+            a.push_back(Stamped(1, 20, 1, 128, 8, F, 126, WIRE_RANGE_LIMITED));
+            a.push_back(Stamped(1, 22, 1, 128, 8, F, 127, WIRE_RANGE_LIMITED));
+            std::vector<CColor> b;
+            b.push_back(Stamped(1, 20, 1, 128, 8, F, 126, WIRE_RANGE_LIMITED));
+            b.push_back(Reading(1, 22, 1, 128, 8, F));
+            const GrayRamp ra = Build(rows, a), rb = Build(rows, b);
+            if (ra.points.size() != 1 || ra.points[0].stamped || ra.points[0].prop != nominal)
+                Fail("T60 disagreeing stamps: the point did not fall back to its nominal level");
+            if (rb.points.size() != 1 || rb.points[0].stamped || rb.points[0].prop != nominal)
+                Fail("T60 stamped beside unstamped: the point did not fall back to its nominal level");
+        }
+    }
+
+    // 7. Black and white are the grays at exactly 0% and 100%, by value.
+    static void CheckBlackWhite()
+    {
+        const int F = CSV_RANGE_FULL;
+        const CColor fallback(0.25, 0.5, 0.75);
+        {
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Gray(255, 8, F)); readings.push_back(Reading(95, 100, 108, 255, 8, F));
+            rows.push_back(Gray(128, 8, F)); readings.push_back(Reading(20, 21, 22, 128, 8, F));
+            rows.push_back(Gray(0, 8, F));   readings.push_back(Reading(0.05, 0.0625, 0.07, 0, 8, F));
+            const GrayRamp r = Build(rows, readings);
+            if (r.points.size() != 3 || r.blackIndex != 0 || r.whiteIndex != 2
+                || !r.points[0].isBlack || !r.points[2].isWhite || r.points[1].isBlack || r.points[1].isWhite
+                || r.points[2].level != 100.0 || r.points[0].level != 0.0)
+                Fail("T60 black/white: black %d white %d over %d points; expected 0, 2 of 3",
+                     r.blackIndex, r.whiteIndex, (int)r.points.size());
+            if (GrayRampWhite(r, fallback).GetY() != 100.0)
+                Fail("T60 black/white: GrayRampWhite gave Y %.17g, expected 100", GrayRampWhite(r, fallback).GetY());
+            if (GrayRampBlack(r, fallback).GetY() != 0.0625)
+                Fail("T60 black/white: GrayRampBlack gave Y %.17g, expected 0.0625", GrayRampBlack(r, fallback).GetY());
+        }
+        {
+            // no 0% and no 100%: both fall back
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Gray(64, 8, F));  readings.push_back(Reading(5, 6, 7, 64, 8, F));
+            rows.push_back(Gray(192, 8, F)); readings.push_back(Reading(50, 52, 56, 192, 8, F));
+            const GrayRamp r = Build(rows, readings);
+            if (r.blackIndex != -1 || r.whiteIndex != -1)
+                Fail("T60 no black/white: indices %d/%d, expected -1/-1", r.blackIndex, r.whiteIndex);
+            if (GrayRampWhite(r, fallback).GetY() != 0.5 || GrayRampBlack(r, fallback).GetY() != 0.5)
+                Fail("T60 no black/white: the fallback was not returned");
+        }
+        {
+            // a failed 0% reading leaves no black; a 100% reading without light is no white
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Gray(0, 8, F));   readings.push_back(noDataColor);
+            rows.push_back(Gray(255, 8, F)); readings.push_back(Reading(0.0, 0.0, 0.0, 255, 8, F));
+            const GrayRamp r = Build(rows, readings);
+            if (r.blackIndex != -1 || GrayRampBlack(r, fallback).GetY() != 0.5)
+                Fail("T60 failed black: blackIndex %d, expected -1 and the fallback", r.blackIndex);
+            if (r.whiteIndex < 0 || GrayRampWhite(r, fallback).GetY() != 0.5)
+                Fail("T60 dark white: whiteIndex %d, expected a white point and the fallback", r.whiteIndex);
+            if (GrayRampWhiteUsable(noDataColor) || GrayRampWhiteUsable(CColor(0.0, 0.0, 0.0)) || !GrayRampWhiteUsable(fallback))
+                Fail("T60 GrayRampWhiteUsable: wrong answer");
+        }
+    }
+
+    // 8. The sweep wins when it holds a reading.
+    static void CheckSweepWins()
+    {
+        if (ChooseGrayRampSource(true, true) != GRAY_RAMP_SWEEP)
+            Fail("T60 sweep wins: a sweep reading and a list gave the list");
+        if (ChooseGrayRampSource(true, false) != GRAY_RAMP_SWEEP)
+            Fail("T60 sweep wins: a sweep reading alone gave the list");
+        if (ChooseGrayRampSource(false, true) != GRAY_RAMP_LIST)
+            Fail("T60 sweep wins: no sweep reading and a list gave the sweep");
+        if (ChooseGrayRampSource(false, false) != GRAY_RAMP_SWEEP)
+            Fail("T60 sweep wins: nothing at all gave the list");
+
+        // The sweep's "holds a reading" is the S_GRAY test: the override's
+        // synthetic black in slot 0 is not a reading, a measured slot is.
+        const CColor userBlack(0.0475, 0.05, 0.0544);
+        CColor slots[3] = { userBlack, noDataColor, noDataColor };
+        SweepConfirmRule::SeriesSlots s = { SweepConfirmRule::S_GRAY, slots, 3, NULL, &userBlack, NULL };
+        if (SweepConfirmRule::SlotsHoldData(s))
+            Fail("T60 sweep wins: a synthetic black alone counted as a sweep reading");
+        slots[1] = CColor(10.0, 11.0, 12.0);
+        slots[1].SetRawXYZValue(ColorXYZ(10.0, 11.0, 12.0));
+        if (!SweepConfirmRule::SlotsHoldData(s))
+            Fail("T60 sweep wins: a measured slot did not count as a sweep reading");
+    }
+
+    // 9. The sweep's ramp is the GraySeries helpers, slot for slot.
+    static void CheckSweepParity()
+    {
+        CColor readings[5];
+        for (int i = 0; i < 5; i++)
+            readings[i] = CColor(1.0 + i, 2.0 + i, 3.0 + i);
+        // slot 2 stamped at full-range code 128, slot 3 stamped with unequal codes
+        {
+            readings[2].SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
+            CColorWireSetup w;
+            w.realDrive = true; w.wireBits = 8; w.encodingRange = WIRE_RANGE_FULL;
+            w.wireCode[0] = w.wireCode[1] = w.wireCode[2] = 128;
+            readings[2].SetWireSetup(w);
+            readings[3].SetStimulusValue(ColorRGBDisplay(70.0, 70.0, 70.0));
+            w.wireCode[0] = 178; w.wireCode[1] = 179; w.wireCode[2] = 178;
+            readings[3].SetWireSetup(w);
+        }
+        const double nominal[5] = { 0.0, 10.0, 33.3, 80.0, 100.0 };
+        for (int variant = 0; variant < 4; variant++)
+        {
+            GraySeriesView v;
+            v.series = GRAY_SERIES_GRAYSCALE;
+            v.readings = readings;
+            v.size = 5;
+            v.nominalLevels = (variant & 1) ? nominal : NULL;
+            v.nominalCount = (variant & 1) ? 5 : 0;
+            v.nearWhiteClipCol = 101;
+            v.pqNearBlack = false;
+            v.bUseRoundDown = (variant & 2) != 0;
+            v.b10bit = false;
+            v.is16_235 = true;
+            GrayRamp r;
+            BuildSweepGrayRamp(v, &r);
+            if (r.source != GRAY_RAMP_SWEEP || r.points.size() != 5 || r.blackIndex != 0 || r.whiteIndex != 4)
+            {
+                Fail("T60 sweep parity variant %d: source %d, %d points, black %d white %d",
+                     variant, (int)r.source, (int)r.points.size(), r.blackIndex, r.whiteIndex);
+                continue;
+            }
+            for (int i = 0; i < 5; i++)
+            {
+                const GrayRampPoint& p = r.points[i];
+                double d;
+                const bool stamped = GraySeriesDriveProp(v, i, &d);
+                if (p.level != GraySeriesLevel(v, i) || p.prop != GraySeriesProp(v, i)
+                    || p.nominalProp != GraySeriesSlotProp(v, i) || p.stamped != stamped
+                    || p.isBlack != (i == 0) || p.isWhite != (i == 4) || p.firstRow != i || p.members != 1
+                    || !SameXYZ(p.reading, readings[i]))
+                    Fail("T60 sweep parity variant %d slot %d: level %.17g/%.17g prop %.17g/%.17g nominal %.17g/%.17g stamped %d/%d",
+                         variant, i, p.level, GraySeriesLevel(v, i), p.prop, GraySeriesProp(v, i),
+                         p.nominalProp, GraySeriesSlotProp(v, i), (int)p.stamped, (int)stamped);
+                if (!GrayRampDraws(r, i))
+                    Fail("T60 sweep parity variant %d slot %d: a sweep point is not drawn", variant, i);
+            }
+            if (!r.points[2].stamped || r.points[3].stamped)
+                Fail("T60 sweep parity variant %d: the stamp setup did not take (slot 2 %d, slot 3 %d)",
+                     variant, (int)r.points[2].stamped, (int)r.points[3].stamped);
+        }
+        GraySeriesView empty;
+        empty.series = GRAY_SERIES_GRAYSCALE; empty.readings = readings; empty.size = 0;
+        empty.nominalLevels = NULL; empty.nominalCount = 0; empty.nearWhiteClipCol = 101;
+        empty.pqNearBlack = false; empty.bUseRoundDown = false; empty.b10bit = false; empty.is16_235 = true;
+        GrayRamp re;
+        BuildSweepGrayRamp(empty, &re);
+        if (!re.points.empty() || re.blackIndex != -1 || re.whiteIndex != -1)
+            Fail("T60 sweep parity: an empty sweep gave %d points", (int)re.points.size());
+    }
+
+    // 10. Short lists, extended range, empty input, unequal counts.
+    static void CheckEdges()
+    {
+        const int F = CSV_RANGE_FULL;
+        for (int n = 2; n <= 3; n++)
+        {
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            for (int i = 0; i < n; i++)
+            {
+                const int code = i * 255 / (n - 1);
+                rows.push_back(Gray(code, 8, F));
+                readings.push_back(Reading(1, 1.0 + i, 1, code, 8, F));
+            }
+            const GrayRamp r = Build(rows, readings);
+            if ((int)r.points.size() != n || r.blackIndex != 0 || r.whiteIndex != n - 1)
+                Fail("T60 %d-gray list: %d points, black %d white %d", n, (int)r.points.size(), r.blackIndex, r.whiteIndex);
+        }
+        {
+            const int E = CSV_RANGE_EXTENDED;
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Gray(5, 8, E));   readings.push_back(Reading(0.1, 0.1, 0.1, 5, 8, E));
+            rows.push_back(Gray(16, 8, E));  readings.push_back(Reading(0.2, 0.2, 0.2, 16, 8, E));
+            rows.push_back(Gray(235, 8, E)); readings.push_back(Reading(90, 95, 99, 235, 8, E));
+            rows.push_back(Gray(250, 8, E)); readings.push_back(Reading(95, 100, 105, 250, 8, E));
+            const GrayRamp r = Build(rows, readings);
+            if (r.points.size() != 4)
+                Fail("T60 extended: %d points, expected 4", (int)r.points.size());
+            else
+            {
+                if (!(r.points[0].prop < 0.0) || r.points[0].isBlack || GrayRampDraws(r, 0))
+                    Fail("T60 extended: code 5 prop %.17g black %d drawn %d; expected < 0, 0, 0",
+                         r.points[0].prop, (int)r.points[0].isBlack, (int)GrayRampDraws(r, 0));
+                if (!(r.points[3].prop > 1.0) || r.points[3].isWhite || GrayRampDraws(r, 3))
+                    Fail("T60 extended: code 250 prop %.17g white %d drawn %d; expected > 1, 0, 0",
+                         r.points[3].prop, (int)r.points[3].isWhite, (int)GrayRampDraws(r, 3));
+                if (!r.points[1].isBlack || !r.points[2].isWhite || r.blackIndex != 1 || r.whiteIndex != 2
+                    || !GrayRampDraws(r, 1) || !GrayRampDraws(r, 2))
+                    Fail("T60 extended: black/white at 16/235 not found (indices %d/%d)", r.blackIndex, r.whiteIndex);
+                // The gamma fit takes no point of this list: below black, black,
+                // white and above white each have no per-point gamma.
+                for (int i = 0; i < 4; i++)
+                {
+                    if (GrayRampFitsPoint(r, i))
+                        Fail("T60 extended: point %d (prop %.17g) enters the gamma fit", i, r.points[i].prop);
+                }
+            }
+        }
+        {
+            // The fit over a list is by value, not by position. An extended-range
+            // list of a display at gamma 2.2 exactly: codes 5 and 16 (below black,
+            // black), 60, 126, 180 (mid grays), 235 and 245, 250 (white and two
+            // above). The mean of log(Y/Yw) / log(level) over the points
+            // GrayRampFitsPoint admits is 2.2; by position (points 1 .. size-3,
+            // the sweep's rule) it would take black (level 0) and white (level 1).
+            const int E = CSV_RANGE_EXTENDED;
+            const int codes[8] = { 5, 16, 60, 126, 180, 235, 245, 250 };
+            const double Yw = 100.0;
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            for (int i = 0; i < 8; i++)
+            {
+                const double v = (codes[i] - 16) / 219.0;
+                const double Y = (v <= 0.0) ? 0.05 : Yw * pow(v, 2.2);
+                rows.push_back(Gray(codes[i], 8, E));
+                readings.push_back(Reading(Y * 0.95, Y, Y * 1.09, codes[i], 8, E));
+            }
+            const GrayRamp r = Build(rows, readings);
+            if (r.points.size() != 8 || r.blackIndex != 1 || r.whiteIndex != 5)
+                Fail("T60 list fit: %d points, black %d white %d; expected 8, 1, 5", (int)r.points.size(), r.blackIndex, r.whiteIndex);
+            else
+            {
+                double lum[8];
+                int nFit = 0;
+                for (int i = 0; i < 8; i++)
+                {
+                    lum[i] = r.points[i].reading.GetY() / Yw;
+                    const bool expectFit = (i >= 2 && i <= 4);
+                    if (GrayRampFitsPoint(r, i) != expectFit)
+                        Fail("T60 list fit: point %d (prop %.17g) fits %d, expected %d", i, r.points[i].prop,
+                             (int)GrayRampFitsPoint(r, i), (int)expectFit);
+                    if (GrayRampFitsPoint(r, i))
+                        nFit++;
+                }
+                double gamma = 0.0;
+                const bool fit = FailedReadingRule::MeanPointGammaOver(8, lum,
+                    [&](int i) { return GrayRampFitsPoint(r, i); },
+                    [&](int i) { return log(lum[i]) / log(r.points[i].prop); }, &gamma);
+                if (!fit || nFit != 3 || fabs(gamma - 2.2) > 1e-9)
+                    Fail("T60 list fit: fit %d over %d points, gamma %.17g; expected 1, 3, 2.2 within 1e-9", (int)fit, nFit, gamma);
+                // no point admitted is no fit, with the 1 in the divisor
+                double none = 7.0;
+                if (FailedReadingRule::MeanPointGammaOver(8, lum, [](int) { return false; }, [](int) { return 99.0; }, &none) || none != 0.0)
+                    Fail("T60 list fit: no admitted point gave a fit (mean %.17g)", none);
+            }
+            // A sweep ramp keeps the positional rule: GrayRampFitsPoint admits none.
+            GrayRamp sweep = r;
+            sweep.source = GRAY_RAMP_SWEEP;
+            for (int i = 0; i < (int)sweep.points.size(); i++)
+            {
+                if (GrayRampFitsPoint(sweep, i))
+                    Fail("T60 list fit: sweep point %d admitted by the list rule", i);
+            }
+            if (GrayRampFitsPoint(r, -1) || GrayRampFitsPoint(r, 8))
+                Fail("T60 list fit: an index outside the ramp was admitted");
+        }
+        {
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            const GrayRamp r = Build(rows, readings);
+            if (!r.points.empty() || r.blackIndex != -1 || r.whiteIndex != -1 || r.source != GRAY_RAMP_LIST)
+                Fail("T60 empty list: %d points, indices %d/%d", (int)r.points.size(), r.blackIndex, r.whiteIndex);
+        }
+        {
+            // more readings than rows (the band is wider than the list), and fewer
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Gray(0, 8, F));   readings.push_back(Reading(0.1, 0.1, 0.1, 0, 8, F));
+            rows.push_back(Gray(255, 8, F)); readings.push_back(Reading(95, 100, 108, 255, 8, F));
+            for (int i = 0; i < 3; i++)
+                readings.push_back(Reading(5, 5, 5, 128, 8, F));
+            const GrayRamp r = Build(rows, readings);
+            if (r.points.size() != 2)
+                Fail("T60 readings past the rows: %d points, expected 2", (int)r.points.size());
+            GrayRamp r2;
+            BuildListGrayRamp(&rows[0], 2, &readings[0], 1, &r2);
+            if (r2.points.size() != 1 || r2.whiteIndex != -1)
+                Fail("T60 rows past the readings: %d points, white %d; expected 1, -1", (int)r2.points.size(), r2.whiteIndex);
+        }
+    }
+
+    // 11. An average that cannot depend on the order: three readings of one
+    // code whose double sum does (0.1 + 0.2 + 0.3 != 0.3 + 0.2 + 0.1), handed
+    // over first in one order and then in the reverse one, another gray between
+    // them. CheckShuffled's repeated code has two members, and a sum of two is
+    // the same in either order, so it cannot see this.
+    static void CheckOrderFree()
+    {
+        const int F = CSV_RANGE_FULL;
+        const double v[3] = { 0.1, 0.2, 0.3 };
+        if ((v[0] + v[1]) + v[2] == (v[2] + v[1]) + v[0])
+            Fail("T60 order-free: the values sum the same in both orders, so the check proves nothing");
+        GrayRamp r[2];
+        for (int dir = 0; dir < 2; dir++)
+        {
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            for (int k = 0; k < 3; k++)
+            {
+                const double y = v[dir == 0 ? k : 2 - k];
+                CColor c = Reading(y, y, y, 128, 8, F);
+                c.SetLuxValue(y);
+                c.SetRawXYZValue(ColorXYZ(y, y, y));
+                rows.push_back(Gray(128, 8, F));
+                readings.push_back(c);
+                if (k == 0)
+                {
+                    rows.push_back(Gray(64, 8, F));
+                    readings.push_back(Reading(5.0, 5.0, 5.0, 64, 8, F));
+                }
+            }
+            r[dir] = Build(rows, readings);
+        }
+        if (r[0].points.size() != 2 || r[1].points.size() != 2)
+        {
+            Fail("T60 order-free: %d and %d points, expected 2 and 2", (int)r[0].points.size(), (int)r[1].points.size());
+            return;
+        }
+        const GrayRampPoint & a = r[0].points[1];
+        const GrayRampPoint & b = r[1].points[1];
+        const ColorXYZ ra = a.reading.GetRawXYZValue(), rb = b.reading.GetRawXYZValue();
+        if (a.members != 3 || b.members != 3 || !SameXYZ(a.reading, b.reading))
+            Fail("T60 order-free: XYZ %.17g %.17g %.17g vs %.17g %.17g %.17g (members %d, %d); expected bit-identical",
+                 a.reading.GetX(), a.reading.GetY(), a.reading.GetZ(), b.reading.GetX(), b.reading.GetY(), b.reading.GetZ(),
+                 a.members, b.members);
+        if (!a.reading.HasLuxValue() || !b.reading.HasLuxValue() || a.reading.GetLuxValue() != b.reading.GetLuxValue())
+            Fail("T60 order-free: lux %.17g vs %.17g; expected bit-identical",
+                 a.reading.HasLuxValue() ? a.reading.GetLuxValue() : -1.0, b.reading.HasLuxValue() ? b.reading.GetLuxValue() : -1.0);
+        if (!a.reading.HasRawXYZValue() || !b.reading.HasRawXYZValue() || ra[0] != rb[0] || ra[1] != rb[1] || ra[2] != rb[2])
+            Fail("T60 order-free: raw XYZ %.17g vs %.17g; expected bit-identical", ra[1], rb[1]);
+    }
+
+    // 12. A point of several readings that all carry the same wire stamp sits
+    // at that stamp, and its average keeps the stamp.
+    static void CheckStampedMembers()
+    {
+        const int F = CSV_RANGE_FULL;
+        const double stampedProp = (126.0 - 16.0) / (235.0 - 16.0);
+        const double nominal = CsvCodeToPercent(128, 8, F) / 100.0;
+        std::vector<CsvPatchRow> rows(3, Gray(128, 8, F));
+        std::vector<CColor> readings;
+        for (int k = 0; k < 3; k++)
+            readings.push_back(Stamped(1, 20.0 + k, 1, 128, 8, F, 126, WIRE_RANGE_LIMITED));
+        const GrayRamp r = Build(rows, readings);
+        if (r.points.size() != 1)
+        {
+            Fail("T60 stamped members: %d points, expected 1", (int)r.points.size());
+            return;
+        }
+        const GrayRampPoint & p = r.points[0];
+        if (p.members != 3 || !p.stamped || p.prop != stampedProp || p.level != stampedProp * 100.0
+            || p.nominalProp != nominal || p.reading.GetY() != 21.0)
+            Fail("T60 stamped members: members %d stamped %d prop %.17g level %.17g nominal %.17g Y %.17g;"
+                 " expected 3, 1, %.17g, %.17g, %.17g, 21",
+                 p.members, (int)p.stamped, p.prop, p.level, p.nominalProp, p.reading.GetY(),
+                 stampedProp, stampedProp * 100.0, nominal);
+        if (!p.reading.HasWireSetup() || p.reading.GetWireSetup() != readings[0].GetWireSetup())
+            Fail("T60 stamped members: the average lost the shared wire stamp");
+    }
+
+    // 13. The fit's rule on short lists (GrayRampFitsPoint, MeanPointGammaOver):
+    // the grays strictly between 0% and 100% enter it, so a list of black and
+    // white alone has no fit, black + one mid gray + white fits that gray, and
+    // two mid grays fit both. A display at gamma 2.2 exactly; the gamma is
+    // compared within 1e-12 (one log ratio, or the mean of two).
+    // ComputeRampGammaAndOffset (datasetdoc.cpp) also requires more than two
+    // points before it fits at all, which the last case does not reach.
+    static void CheckShortFit()
+    {
+        const int F = CSV_RANGE_FULL;
+        struct Case { const char * what; int n; int codes[3]; bool fit; int nFit; };
+        const Case cases[3] = {
+            { "black and white",           2, { 0, 255, 0 },   false, 0 },
+            { "black, one gray and white", 3, { 0, 128, 255 }, true,  1 },
+            { "two mid grays",             2, { 64, 192, 0 },  true,  2 } };
+        for (int c = 0; c < 3; c++)
+        {
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            for (int i = 0; i < cases[c].n; i++)
+            {
+                const int code = cases[c].codes[i];
+                const double prop = CsvCodeToPercent(code, 8, F) / 100.0;
+                const double Y = (code == 0) ? 0.05 : 100.0 * pow(prop, 2.2);
+                rows.push_back(Gray(code, 8, F));
+                readings.push_back(Reading(Y * 0.95, Y, Y * 1.09, code, 8, F));
+            }
+            const GrayRamp r = Build(rows, readings);
+            if ((int)r.points.size() != cases[c].n)
+            {
+                Fail("T60 short fit, %s: %d points, expected %d", cases[c].what, (int)r.points.size(), cases[c].n);
+                continue;
+            }
+            double lum[3];
+            int nFit = 0;
+            for (int i = 0; i < cases[c].n; i++)
+            {
+                lum[i] = r.points[i].reading.GetY() / 100.0;
+                if (GrayRampFitsPoint(r, i))
+                    nFit++;
+            }
+            double gamma = 7.0;
+            const bool fit = FailedReadingRule::MeanPointGammaOver(cases[c].n, lum,
+                [&](int i) { return GrayRampFitsPoint(r, i); },
+                [&](int i) { return log(lum[i]) / log(r.points[i].prop); }, &gamma);
+            const double want = cases[c].fit ? 2.2 : 0.0;
+            if (fit != cases[c].fit || nFit != cases[c].nFit || fabs(gamma - want) > 1e-12)
+                Fail("T60 short fit, %s: fit %d over %d points, gamma %.17g; expected %d, %d, %.17g within 1e-12",
+                     cases[c].what, (int)fit, nFit, gamma, (int)cases[c].fit, cases[c].nFit, want);
+        }
+    }
+
+    // 14. A white the ramp carries without a point (carriedWhite, set by
+    // BuildShownListGrayRamp during a run of the list): GrayRampWhite takes the
+    // white point first, the carried white when the point is missing or not
+    // usable, the fallback last. Every builder starts the ramp with none.
+    static void CheckCarriedWhite()
+    {
+        const int F = CSV_RANGE_FULL;
+        const CColor fallback(0.25, 0.5, 0.75), carried(91.0, 96.0, 104.0);
+        {
+            GrayRamp fresh;
+            if (fresh.carriedWhite.isValid() || GrayRampWhite(fresh, fallback).GetY() != 0.5)
+                Fail("T60 carried white: a new ramp carries a white (valid %d)", (int)fresh.carriedWhite.isValid());
+        }
+        {
+            // a white point wins over the carried white
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Gray(128, 8, F)); readings.push_back(Reading(20, 21, 22, 128, 8, F));
+            rows.push_back(Gray(255, 8, F)); readings.push_back(Reading(95, 100, 108, 255, 8, F));
+            GrayRamp r = Build(rows, readings);
+            r.carriedWhite = carried;
+            if (GrayRampWhite(r, fallback).GetY() != 100.0)
+                Fail("T60 carried white: with a white point GrayRampWhite gave Y %.17g, expected the point's 100", GrayRampWhite(r, fallback).GetY());
+        }
+        {
+            // no white point: the carried white, bit for bit; a carried white
+            // that is not usable: the fallback
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Gray(128, 8, F)); readings.push_back(Reading(20, 21, 22, 128, 8, F));
+            GrayRamp r = Build(rows, readings);
+            r.carriedWhite = carried;
+            if (!SameXYZ(GrayRampWhite(r, fallback), carried))
+                Fail("T60 carried white: without a white point GrayRampWhite gave Y %.17g, expected the carried 96", GrayRampWhite(r, fallback).GetY());
+            if ((int)r.points.size() != 1)
+                Fail("T60 carried white: the carried white became a point (%d points)", (int)r.points.size());
+            r.carriedWhite = CColor(91.0, 0.0, 104.0);
+            if (GrayRampWhite(r, fallback).GetY() != 0.5)
+                Fail("T60 carried white: a carried white with Y 0 was taken (Y %.17g)", GrayRampWhite(r, fallback).GetY());
+            r.carriedWhite = noDataColor;
+            if (GrayRampWhite(r, fallback).GetY() != 0.5)
+                Fail("T60 carried white: no carried white did not give the fallback");
+        }
+        {
+            // a white point without light: the carried white
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Gray(255, 8, F)); readings.push_back(Reading(0.0, 0.0, 0.0, 255, 8, F));
+            GrayRamp r = Build(rows, readings);
+            r.carriedWhite = carried;
+            if (r.whiteIndex < 0 || !SameXYZ(GrayRampWhite(r, fallback), carried))
+                Fail("T60 carried white: a dark white point (index %d) did not give the carried white", r.whiteIndex);
+        }
+        {
+            // building into a ramp that carried a white drops it
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Gray(128, 8, F)); readings.push_back(Reading(20, 21, 22, 128, 8, F));
+            GrayRamp r;
+            r.carriedWhite = carried;
+            BuildListGrayRamp(&rows[0], 1, &readings[0], 1, &r);
+            if (r.carriedWhite.isValid() || GrayRampWhite(r, fallback).GetY() != 0.5)
+                Fail("T60 carried white: BuildListGrayRamp kept a carried white");
+        }
+    }
+
+    // 15. Every builder starts the ramp with no carried white: the sweep's
+    // (BuildSweepGrayRamp) into a ramp that carried one drops it; and which
+    // white GrayRampWhite gives is the carried one (GrayRampWhiteIsCarried):
+    // only with no usable white point and a usable carried white.
+    static void CheckCarriedWhiteReset()
+    {
+        const CColor carried(91.0, 96.0, 104.0), fallback(0.25, 0.5, 0.75);
+        CColor slots[3] = { CColor(0.05, 0.06, 0.07), CColor(20.0, 21.0, 22.0), CColor(95.0, 100.0, 108.0) };
+        GraySeriesView v = GraySeriesView();
+        v.series = GRAY_SERIES_GRAYSCALE;
+        v.readings = slots;
+        v.size = 3;
+        GrayRamp r;
+        r.carriedWhite = carried;
+        BuildSweepGrayRamp(v, &r);
+        if (r.carriedWhite.isValid())
+            Fail("T60 carried white reset: BuildSweepGrayRamp kept a carried white");
+        if (GrayRampWhiteIsCarried(r))
+            Fail("T60 carried white reset: a sweep ramp reports a carried white");
+        GrayRamp empty;
+        empty.carriedWhite = carried;
+        GraySeriesView none = GraySeriesView();
+        none.readings = NULL;
+        none.size = 0;
+        BuildSweepGrayRamp(none, &empty);
+        if (empty.carriedWhite.isValid() || GrayRampWhite(empty, fallback).GetY() != 0.5)
+            Fail("T60 carried white reset: an empty sweep kept a carried white");
+
+        // GrayRampWhiteIsCarried, case by case: (white point: none / usable /
+        // dark) x (carried: none / usable / dark).
+        const int F = CSV_RANGE_FULL;
+        const CColor points[3] = { noDataColor, Reading(95, 100, 108, 255, 8, F), Reading(0.0, 0.0, 0.0, 255, 8, F) };
+        const CColor carries[3] = { noDataColor, carried, CColor(91.0, 0.0, 104.0) };
+        // expected[point][carried], written out
+        const bool expected[3][3] = {
+            { false, true,  false },	// no white point
+            { false, false, false },	// a usable white point
+            { false, true,  false },	// a white point without light
+        };
+        for (int p = 0; p < 3; p++)
+            for (int c = 0; c < 3; c++)
+            {
+                std::vector<CsvPatchRow> rows;
+                std::vector<CColor> readings;
+                rows.push_back(Gray(128, 8, F)); readings.push_back(Reading(20, 21, 22, 128, 8, F));
+                if (p > 0)
+                {
+                    rows.push_back(Gray(255, 8, F)); readings.push_back(points[p]);
+                }
+                GrayRamp lr = Build(rows, readings);
+                lr.carriedWhite = carries[c];
+                if (GrayRampWhiteIsCarried(lr) != expected[p][c])
+                    Fail("T60 carried white is carried: point %d, carried %d gives %d, expected %d", p, c, (int)GrayRampWhiteIsCarried(lr), (int)expected[p][c]);
+            }
+    }
+}
+
+static void RunT60()
+{
+    printf("T60 gray graph ramp...\n");
+    T60Ramp::CheckShuffled();
+    T60Ramp::CheckOwnLevels();
+    T60Ramp::CheckDuplicates();
+    T60Ramp::CheckClampedMerge();
+    T60Ramp::CheckExcluded();
+    T60Ramp::CheckStamped();
+    T60Ramp::CheckBlackWhite();
+    T60Ramp::CheckSweepWins();
+    T60Ramp::CheckSweepParity();
+    T60Ramp::CheckEdges();
+    T60Ramp::CheckOrderFree();
+    T60Ramp::CheckStampedMembers();
+    T60Ramp::CheckShortFit();
+    T60Ramp::CheckCarriedWhite();
+    T60Ramp::CheckCarriedWhiteReset();
+}
+
+// ---------------------------------------------------------------------------
+// T61: what the Summary and the grid say is in use (SummarySources.h). The
+// white and black of the gray graphs and where each comes from, every branch
+// of each decision plus the properties that hold over every combination of
+// facts; the luminance precision; when the patch-list line shows the average
+// gamma; and which user patch sets the Summary names. Pure assertions, no
+// golden files; every value is exact.
+// ---------------------------------------------------------------------------
+#include "../../libHCFR/SummarySources.h"
+#include "../../libHCFR/PrimarySet.h"	// ChooseListReadings, BuildShownListGrayRamp (T61 run sources)
+
+namespace T61Summary
+{
+    static const char * WhiteName(GrayGraphWhiteSource s)
+    {
+        switch (s)
+        {
+        case GRAY_WHITE_NONE: return "none";
+        case GRAY_WHITE_SWEEP_TOP: return "sweep top";
+        case GRAY_WHITE_LIST: return "list 100%";
+        case GRAY_WHITE_CONTRAST: return "contrast";
+        case GRAY_WHITE_NOMINAL: return "nominal";
+        case GRAY_WHITE_LIST_PREVIOUS: return "list 100%, previous run";
+        }
+        return "?";
+    }
+    static const char * BlackName(GrayGraphBlackSource s)
+    {
+        switch (s)
+        {
+        case GRAY_BLACK_NONE: return "none";
+        case GRAY_BLACK_OVERRIDE: return "override";
+        case GRAY_BLACK_SWEEP_ZERO: return "sweep 0%";
+        case GRAY_BLACK_LIST: return "list 0%";
+        case GRAY_BLACK_CONTRAST: return "contrast";
+        case GRAY_BLACK_NOMINAL: return "nominal";
+        }
+        return "?";
+    }
+
+    // bits: listRamp, sweepTopUsable, listWhiteUsable, contrastValid, contrastMeasured, contrastUsable
+    static GrayGraphWhiteFacts W(int list, int top, int listW, int cValid, int cMeas, int cUse)
+    {
+        GrayGraphWhiteFacts f;
+        f.listRamp = list != 0; f.sweepTopUsable = top != 0; f.listWhiteUsable = listW != 0;
+        f.contrastValid = cValid != 0; f.contrastMeasured = cMeas != 0; f.contrastUsable = cUse != 0;
+        return f;
+    }
+    static void ExpectWhite(const char * what, const GrayGraphWhiteFacts & f, GrayGraphWhiteSource want)
+    {
+        GrayGraphWhiteSource got = ChooseGrayGraphWhiteSource(f);
+        if (got != want)
+            Fail("T61 white, %s: %s, expected %s", what, WhiteName(got), WhiteName(want));
+    }
+
+    static void CheckWhite()
+    {
+        // A patch list: its 100% gray first, whatever else holds.
+        ExpectWhite("list with its 100% gray", W(1, 1, 1, 1, 1, 1), GRAY_WHITE_LIST);
+        ExpectWhite("list with its 100% gray, nothing else", W(1, 0, 1, 0, 0, 0), GRAY_WHITE_LIST);
+        // ... else a measured, usable on/off white.
+        ExpectWhite("list without 100%, measured contrast white", W(1, 0, 0, 1, 1, 1), GRAY_WHITE_CONTRAST);
+        // ... never the sweep top, never the nominal white.
+        ExpectWhite("list without 100%, sweep top usable only", W(1, 1, 0, 0, 0, 0), GRAY_WHITE_NONE);
+        ExpectWhite("list without 100%, nominal contrast white", W(1, 0, 0, 1, 0, 1), GRAY_WHITE_NONE);
+        ExpectWhite("list without 100%, measured white with Y <= 0", W(1, 0, 0, 1, 1, 0), GRAY_WHITE_NONE);
+        ExpectWhite("list without 100%, nothing", W(1, 0, 0, 0, 0, 0), GRAY_WHITE_NONE);
+        // The sweep: its top first.
+        ExpectWhite("sweep with its top", W(0, 1, 0, 1, 1, 1), GRAY_WHITE_SWEEP_TOP);
+        ExpectWhite("sweep with its top, nominal contrast white", W(0, 1, 0, 1, 0, 1), GRAY_WHITE_SWEEP_TOP);
+        // ... else the on/off white as it is.
+        ExpectWhite("sweep without top, measured contrast white", W(0, 0, 0, 1, 1, 1), GRAY_WHITE_CONTRAST);
+        ExpectWhite("sweep without top, measured white with Y <= 0", W(0, 0, 0, 1, 1, 0), GRAY_WHITE_CONTRAST);
+        ExpectWhite("sweep without top, never measured (new document)", W(0, 0, 0, 1, 0, 1), GRAY_WHITE_NOMINAL);
+        ExpectWhite("sweep without top, invalid on/off white", W(0, 0, 0, 0, 0, 0), GRAY_WHITE_NONE);
+        // A list 100% gray is not the sweep's white.
+        ExpectWhite("sweep, list white usable but not drawn", W(0, 0, 1, 1, 0, 1), GRAY_WHITE_NOMINAL);
+
+        // Properties over every combination of the six facts.
+        for (int m = 0; m < 64; m++)
+        {
+            GrayGraphWhiteFacts f = W(m & 1, m & 2, m & 4, m & 8, m & 16, m & 32);
+            GrayGraphWhiteSource s = ChooseGrayGraphWhiteSource(f);
+            if (f.listRamp && (s == GRAY_WHITE_SWEEP_TOP || s == GRAY_WHITE_NOMINAL))
+                Fail("T61 white, facts %d: a list ramp took %s", m, WhiteName(s));
+            if (!f.listRamp && s == GRAY_WHITE_LIST)
+                Fail("T61 white, facts %d: the sweep took the list's white", m);
+            if (s == GRAY_WHITE_NOMINAL && f.contrastMeasured)
+                Fail("T61 white, facts %d: a measured on/off white called nominal", m);
+            if (s == GRAY_WHITE_CONTRAST && !f.contrastMeasured)
+                Fail("T61 white, facts %d: an unmeasured on/off white called a reading", m);
+        }
+    }
+
+    // bits: listRamp, overrideInEffect, docOverride, listBlackUsable, sweepBlackUsable,
+    //       sweepBlackSynthetic, contrastValid, contrastSynthetic, contrastNominal
+    static GrayGraphBlackFacts B(int list, int inEffect, int doc, int listB, int sweepB, int sweepSyn, int cValid, int cSyn, int cNom)
+    {
+        GrayGraphBlackFacts f;
+        f.listRamp = list != 0; f.overrideInEffect = inEffect != 0; f.docOverride = doc != 0;
+        f.listBlackUsable = listB != 0; f.sweepBlackUsable = sweepB != 0; f.sweepBlackSynthetic = sweepSyn != 0;
+        f.contrastValid = cValid != 0; f.contrastSynthetic = cSyn != 0; f.contrastNominal = cNom != 0;
+        return f;
+    }
+    static void ExpectBlack(const char * what, const GrayGraphBlackFacts & f, GrayGraphBlackSource want)
+    {
+        GrayGraphBlackSource got = ChooseGrayGraphBlackSource(f);
+        if (got != want)
+            Fail("T61 black, %s: %s, expected %s", what, BlackName(got), BlackName(want));
+    }
+
+    static void CheckBlack()
+    {
+        // A patch list without the override: its 0% gray first.
+        ExpectBlack("list with its 0% gray", B(1, 0, 0, 1, 1, 0, 1, 0, 0), GRAY_BLACK_LIST);
+        // The override in effect beats the list's 0% gray.
+        ExpectBlack("list, document override", B(1, 1, 1, 1, 0, 0, 1, 0, 0), GRAY_BLACK_OVERRIDE);
+        ExpectBlack("list, live preference only, synthetic sweep slot", B(1, 1, 0, 1, 1, 1, 1, 0, 0), GRAY_BLACK_OVERRIDE);
+        ExpectBlack("list, live preference only, synthetic on/off black", B(1, 1, 0, 1, 0, 0, 1, 1, 0), GRAY_BLACK_OVERRIDE);
+        // A list without a 0% gray falls to GetGrayScaleBlack's chain.
+        ExpectBlack("list without 0%, measured contrast black", B(1, 0, 0, 0, 0, 0, 1, 0, 0), GRAY_BLACK_CONTRAST);
+        ExpectBlack("list without 0%, nominal black", B(1, 0, 0, 0, 0, 0, 1, 0, 1), GRAY_BLACK_NOMINAL);
+        ExpectBlack("list without 0%, invalid on/off black", B(1, 0, 0, 0, 0, 0, 0, 0, 0), GRAY_BLACK_NONE);
+        // The sweep: the document's override first.
+        ExpectBlack("sweep, document override", B(0, 1, 1, 0, 1, 0, 1, 0, 0), GRAY_BLACK_OVERRIDE);
+        // ... else the 0% slot: a reading, or the override's synthetic black.
+        ExpectBlack("sweep 0% reading", B(0, 0, 0, 0, 1, 0, 1, 0, 0), GRAY_BLACK_SWEEP_ZERO);
+        ExpectBlack("sweep 0% reading, live preference on", B(0, 1, 0, 0, 1, 0, 1, 1, 0), GRAY_BLACK_SWEEP_ZERO);
+        ExpectBlack("sweep 0% synthetic", B(0, 0, 0, 0, 1, 1, 1, 0, 0), GRAY_BLACK_OVERRIDE);
+        // ... else the on/off black.
+        ExpectBlack("sweep without 0%, contrast black", B(0, 0, 0, 0, 0, 0, 1, 0, 0), GRAY_BLACK_CONTRAST);
+        ExpectBlack("sweep without 0%, synthetic on/off black", B(0, 0, 0, 0, 0, 0, 1, 1, 0), GRAY_BLACK_OVERRIDE);
+        ExpectBlack("sweep without 0%, nominal black (new document)", B(0, 0, 0, 0, 0, 0, 1, 0, 1), GRAY_BLACK_NOMINAL);
+        ExpectBlack("sweep without 0%, invalid on/off black", B(0, 0, 0, 0, 0, 0, 0, 0, 1), GRAY_BLACK_NONE);
+        // A list 0% gray is not the sweep's black.
+        ExpectBlack("sweep, list black usable but not drawn", B(0, 0, 0, 1, 0, 0, 1, 0, 0), GRAY_BLACK_CONTRAST);
+
+        // Properties over every combination of the nine facts.
+        for (int m = 0; m < 512; m++)
+        {
+            GrayGraphBlackFacts f = B(m & 1, m & 2, m & 4, m & 8, m & 16, m & 32, m & 64, m & 128, m & 256);
+            GrayGraphBlackSource s = ChooseGrayGraphBlackSource(f);
+            if (s == GRAY_BLACK_LIST && (!f.listRamp || f.overrideInEffect || !f.listBlackUsable))
+                Fail("T61 black, facts %d: the list's 0%% gray taken out of turn", m);
+            if (f.docOverride && s != GRAY_BLACK_OVERRIDE)
+                Fail("T61 black, facts %d: the document's override lost to %s", m, BlackName(s));
+            if (s == GRAY_BLACK_SWEEP_ZERO && (!f.sweepBlackUsable || f.sweepBlackSynthetic))
+                Fail("T61 black, facts %d: the sweep's 0%% taken when it is not a reading", m);
+            if (s == GRAY_BLACK_NONE && f.sweepBlackUsable)
+                Fail("T61 black, facts %d: none with a usable sweep black", m);
+        }
+    }
+
+    static void CheckDecimals()
+    {
+        struct { double y; int want; const char * text; } cases[] = {
+            { 120.4375, 1, "120.4" }, { 100.0, 1, "100.0" }, { 99.99, 2, "99.99" }, { 10.0, 2, "10.00" },
+            { 9.9990, 3, "9.999" }, { 1.0, 3, "1.000" }, { 0.0512, 4, "0.0512" }, { 0.0, 4, "0.0000" },
+            { -0.25, 4, "-0.2500" }, { -250.0, 1, "-250.0" } };
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+        {
+            int d = SummaryLuminanceDecimals(cases[i].y);
+            char buf[64];
+            sprintf_s(buf, "%.*f", d, cases[i].y);
+            if (d != cases[i].want || strcmp(buf, cases[i].text) != 0)
+                Fail("T61 decimals of %.17g: %d (\"%s\"), expected %d (\"%s\")", cases[i].y, d, buf, cases[i].want, cases[i].text);
+        }
+        // Just under each boundary: the rule is about the PRINTED number, so a
+        // value that rounds up to 100, 10 or 1 prints with that boundary's
+        // decimals ("100.0", not "100.00"); one that stays under keeps its own.
+        struct { double y; int want; const char * text; } edges[] = {
+            { 99.996, 1, "100.0" },    { 9.9996, 2, "10.00" },    { 0.99996, 3, "1.000" },
+            { -99.996, 1, "-100.0" },  { -9.9996, 2, "-10.00" },  { -0.99996, 3, "-1.000" },
+            { 99.994, 2, "99.99" },    { 9.9994, 3, "9.999" },    { 0.99994, 4, "0.9999" },
+            { 99.9999999, 1, "100.0" }, { 0.00004, 4, "0.0000" } };
+        for (size_t i = 0; i < sizeof(edges) / sizeof(edges[0]); i++)
+        {
+            int d = SummaryLuminanceDecimals(edges[i].y);
+            char buf[64];
+            sprintf_s(buf, "%.*f", d, edges[i].y);
+            if (d != edges[i].want || strcmp(buf, edges[i].text) != 0)
+                Fail("T61 decimals just under a boundary, %.17g: %d (\"%s\"), expected %d (\"%s\")", edges[i].y, d, buf, edges[i].want, edges[i].text);
+        }
+        const double inf = std::numeric_limits<double>::infinity();
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        if (SummaryLuminanceDecimals(inf) != 4 || SummaryLuminanceDecimals(nan) != 4)
+            Fail("T61 decimals of a value that is not finite: %d / %d, expected 4 / 4", SummaryLuminanceDecimals(inf), SummaryLuminanceDecimals(nan));
+    }
+
+    static void CheckGammaShown()
+    {
+        // The ramp is the list's own (GRAY_RAMP_LIST): the gamma graph's gates.
+        for (int type = 0; type <= 8; type++)
+        {
+            const bool lineDrawn = (type != 5 && type != 7);
+            if (PatchListGammaShown(true, true, true, type) != lineDrawn)
+                Fail("T61 gamma shown, fit and data, offset type %d: %d, expected %d", type, (int)PatchListGammaShown(true, true, true, type), (int)lineDrawn);
+            if (PatchListGammaShown(true, false, true, type))
+                Fail("T61 gamma shown without a fit, offset type %d", type);
+            if (PatchListGammaShown(true, true, false, type))
+                Fail("T61 gamma shown without a reading, offset type %d", type);
+            if (PatchListGammaShown(true, false, false, type))
+                Fail("T61 gamma shown with neither, offset type %d", type);
+        }
+        // A gray scale sweep supplies the ramp (GRAY_RAMP_SWEEP): its gamma
+        // describes the sweep, so the list line never shows one, fit or not.
+        for (int type = 0; type <= 8; type++)
+            for (int fit = 0; fit <= 1; fit++)
+                for (int data = 0; data <= 1; data++)
+                    if (PatchListGammaShown(false, fit != 0, data != 0, type))
+                        Fail("T61 gamma shown from a sweep ramp, fit %d data %d offset type %d", fit, data, type);
+    }
+
+    static void CheckUserSets()
+    {
+        CColor empty[4] = { noDataColor, noDataColor, noDataColor, noDataColor };
+        CColor last[4] = { noDataColor, noDataColor, noDataColor, CColor(1.0, 2.0, 3.0) };
+        CColor first[4] = { CColor(1.0, 2.0, 3.0), noDataColor, noDataColor, noDataColor };
+        if (AnyValidReading(empty, 4))
+            Fail("T61 any valid reading: four unmeasured slots count");
+        if (!AnyValidReading(last, 4))
+            Fail("T61 any valid reading: a reading in the last slot only is missed");
+        if (!AnyValidReading(first, 4))
+            Fail("T61 any valid reading: a reading in the first slot is missed");
+        if (AnyValidReading(last, 3))
+            Fail("T61 any valid reading: a slot past n counted");
+        if (AnyValidReading(NULL, 4) || AnyValidReading(last, 0))
+            Fail("T61 any valid reading: no readings counted");
+
+        // The active set reads the band, every other set its stored readings.
+        if (!UserSetSummaryListed(true, last, 4, NULL, 0))
+            Fail("T61 user set: the active set's band reading missed");
+        if (UserSetSummaryListed(true, empty, 4, first, 4))
+            Fail("T61 user set: the active set listed from stale stored readings");
+        if (!UserSetSummaryListed(false, empty, 4, last, 4))
+            Fail("T61 user set: an inactive set's stored reading missed");
+        if (UserSetSummaryListed(false, first, 4, empty, 4))
+            Fail("T61 user set: an inactive set listed from the band");
+        if (UserSetSummaryListed(false, first, 4, NULL, 0))
+            Fail("T61 user set: an inactive set with no stored readings listed");
+
+        struct { const char * name; bool empty; } names[] = {
+            { "", true }, { " ", true }, { " \t\r\n", true }, { "skin tones", false }, { " a ", false }, { "set (2)", false } };
+        for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+            if (PatchListNameIsEmpty(names[i].name) != names[i].empty)
+                Fail("T61 name \"%s\": empty %d, expected %d", names[i].name, (int)!names[i].empty, (int)names[i].empty);
+    }
+
+    // SummaryUserText: the user's part of the Summary pane is what precedes the
+    // generated lines the pane was last written with. A pane left showing an
+    // older string than the document's current one (the generated lines
+    // changed and the pane was not refreshed yet) must still give back only
+    // what the user typed.
+    static void CheckUserText()
+    {
+        const std::string user = "Projector, lamp at 500 h\r\n";
+        const std::string genOld = "Patch lists: grays\r\nWhite: 100.0 cd/m\xB2 (gray scale 100%)\r\n";
+        const std::string genNew = "Patch lists: grays\r\nWhite: 101.2 cd/m\xB2 (gray scale 100%)\r\n";
+        struct { const char * what; std::string pane, shown, want; } cases[] = {
+            { "current pane",                 user + genNew,          genNew, user },
+            { "stale pane",                   user + genOld,          genOld, user },
+            { "typed into a stale pane",      user + "x" + genOld,    genOld, user + "x" },
+            { "generated lines edited",       user + genOld + "y",    genOld, user + genOld + "y" },
+            { "only the generated lines",     genOld,                 genOld, "" },
+            { "nothing generated",            user,                   "",     user },
+            { "pane shorter than the string", "W",                    genOld, "W" },
+            { "empty pane",                   "",                     genOld, "" } };
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+        {
+            const std::string got = SummaryUserText(cases[i].pane, cases[i].shown);
+            if (got != cases[i].want)
+                Fail("T61 user text, %s: \"%s\", expected \"%s\"", cases[i].what, got.c_str(), cases[i].want.c_str());
+        }
+        // Why the shown string and not the current one: stripping a stale pane
+        // against the current string removes nothing, and the old generated
+        // lines would be stored as the user's own text.
+        if (SummaryUserText(user + genOld, genNew) != user + genOld)
+            Fail("T61 user text: a stale pane stripped against the current string changed");
+    }
+
+    // 7. The Summary's white and black lines during a run of a patch list
+    // (PrimarySet.h ChooseListReadings / BuildShownListGrayRamp, the ramp
+    // CMeasure::GetGrayGraphRamp hands GetGrayGraphAnchorStr): this run's
+    // readings only, so the black is this run's 0% gray or none from the list;
+    // the white is this run's 100% gray once read, else the previous run's
+    // stored one, else none from the list. Outside a run, the stored readings.
+    // The ramp is the one GetGrayGraphRamp chooses (BuildGrayGraphRamp, with a
+    // sweep that holds nothing), and the white carried from the previous run
+    // is named as such (GRAY_WHITE_LIST_PREVIOUS).
+    static void CheckRunSources()
+    {
+        // 10-bit legal: black, 50% gray, white.
+        std::vector<CsvPatchRow> rows;
+        rows.push_back(T60Ramp::Gray(64, 10, CSV_RANGE_LEGAL));
+        rows.push_back(T60Ramp::Gray(502, 10, CSV_RANGE_LEGAL));
+        rows.push_back(T60Ramp::Gray(940, 10, CSV_RANGE_LEGAL));
+        const int n = (int)rows.size();
+        const CColor oldB(0.05, 0.06, 0.07), oldM(20.0, 21.0, 22.0), oldW(80.0, 84.0, 90.0);
+        const CColor newB(0.08, 0.09, 0.1), newM(22.0, 23.0, 24.0), newW(95.0, 100.0, 108.0);
+        struct Step { bool run; bool prior; int filled; GrayGraphWhiteSource ws; double whiteY; GrayGraphBlackSource bs; double blackY; const char* what; };
+        const Step steps[] = {
+            { true,  true,  0, GRAY_WHITE_LIST_PREVIOUS, 84.0,  GRAY_BLACK_CONTRAST, -1.0, "re-run, nothing read" },
+            { true,  true,  1, GRAY_WHITE_LIST_PREVIOUS, 84.0,  GRAY_BLACK_LIST,     0.09, "re-run, the black read" },
+            { true,  true,  2, GRAY_WHITE_LIST_PREVIOUS, 84.0,  GRAY_BLACK_LIST,     0.09, "re-run, the 50% gray read" },
+            { true,  true,  3, GRAY_WHITE_LIST, 100.0, GRAY_BLACK_LIST,     0.09, "re-run, the white read" },
+            { false, true,  2, GRAY_WHITE_LIST, 84.0,  GRAY_BLACK_LIST,     0.06, "re-run's readings outside a run" },
+            { true,  false, 2, GRAY_WHITE_NONE, -1.0,  GRAY_BLACK_LIST,     0.09, "first run before its white" },
+            { true,  false, 3, GRAY_WHITE_LIST, 100.0, GRAY_BLACK_LIST,     0.09, "first run, the white read" },
+            { true,  false, 0, GRAY_WHITE_NOMINAL, -1.0, GRAY_BLACK_CONTRAST, -1.0, "first run, nothing read (the sweep)" },
+        };
+        const CColor fill[3] = { newB, newM, newW };
+        for (int s = 0; s < (int)(sizeof(steps) / sizeof(steps[0])); s++)
+        {
+            std::vector<CColor> stored(n, noDataColor), live(n, noDataColor);
+            if (steps[s].prior)
+            {
+                stored[0] = oldB; stored[1] = oldM; stored[2] = oldW;
+            }
+            for (int i = 0; i < steps[s].filled; i++)
+                live[i] = fill[i];
+            const ListReadings shown = ChooseListReadings(steps[s].run, &live[0], n, &stored[0], n);
+            GrayRamp ramp;
+            const GrayRamp emptySweep;	// a document without a gray scale
+            BuildGrayGraphRamp(emptySweep, false, true, &rows[0], n, shown, &stored[0], n, &ramp);
+            // The facts as GetGrayGraphAnchorStr gathers them, with no on/off
+            // white measured and a valid on/off black (the document's contrast).
+            const bool listRamp = ramp.source == GRAY_RAMP_LIST;
+            GrayGraphWhiteFacts wf;
+            wf.listRamp = listRamp;
+            wf.listWhiteUsable = GrayRampWhiteUsable(GrayRampWhite(ramp, noDataColor));
+            wf.contrastValid = true;
+            wf.listWhiteCarried = listRamp && GrayRampWhiteIsCarried(ramp);
+            GrayGraphBlackFacts bf;
+            bf.listRamp = listRamp;
+            bf.listBlackUsable = GrayRampBlack(ramp, noDataColor).isValid();
+            bf.contrastValid = true;
+            const GrayGraphWhiteSource ws = ChooseGrayGraphWhiteSource(wf);
+            const GrayGraphBlackSource bs = ChooseGrayGraphBlackSource(bf);
+            if (ws != steps[s].ws)
+                Fail("T61 run sources, %s: white %s, expected %s", steps[s].what, WhiteName(ws), WhiteName(steps[s].ws));
+            if (bs != steps[s].bs)
+                Fail("T61 run sources, %s: black %s, expected %s", steps[s].what, BlackName(bs), BlackName(steps[s].bs));
+            if (steps[s].whiteY >= 0.0 && GrayRampWhite(ramp, noDataColor).GetY() != steps[s].whiteY)
+                Fail("T61 run sources, %s: white Y %.17g, expected %.17g", steps[s].what, GrayRampWhite(ramp, noDataColor).GetY(), steps[s].whiteY);
+            if (steps[s].blackY >= 0.0 && GrayRampBlack(ramp, noDataColor).GetY() != steps[s].blackY)
+                Fail("T61 run sources, %s: black Y %.17g, expected %.17g", steps[s].what, GrayRampBlack(ramp, noDataColor).GetY(), steps[s].blackY);
+        }
+    }
+
+    // 8. The wording of the white line when the patch list's 100% gray in use
+    // is the previous run's (listWhiteCarried, GRAY_WHITE_LIST_PREVIOUS):
+    // only for a list ramp whose 100% gray is usable and carried; the moment
+    // the run reads its own white (not carried) it is GRAY_WHITE_LIST again;
+    // the sweep and the fallbacks never take it, and the fact changes nothing
+    // else.
+    static GrayGraphWhiteFacts WC(int list, int top, int listW, int cValid, int cMeas, int cUse, int carried)
+    {
+        GrayGraphWhiteFacts f = W(list, top, listW, cValid, cMeas, cUse);
+        f.listWhiteCarried = carried != 0;
+        return f;
+    }
+    static void CheckCarriedWording()
+    {
+        ExpectWhite("list, previous run's 100% gray carried", WC(1, 0, 1, 0, 0, 0, 1), GRAY_WHITE_LIST_PREVIOUS);
+        ExpectWhite("list, previous run's 100% gray carried, contrast measured", WC(1, 1, 1, 1, 1, 1, 1), GRAY_WHITE_LIST_PREVIOUS);
+        ExpectWhite("list, this run's 100% gray", WC(1, 0, 1, 0, 0, 0, 0), GRAY_WHITE_LIST);
+        ExpectWhite("list, carried flag but no usable white, contrast measured", WC(1, 0, 0, 1, 1, 1, 1), GRAY_WHITE_CONTRAST);
+        ExpectWhite("list, carried flag but no usable white", WC(1, 0, 0, 0, 0, 0, 1), GRAY_WHITE_NONE);
+        ExpectWhite("sweep, carried flag set", WC(0, 1, 1, 1, 1, 1, 1), GRAY_WHITE_SWEEP_TOP);
+        ExpectWhite("sweep without top, carried flag set", WC(0, 0, 1, 1, 0, 1, 1), GRAY_WHITE_NOMINAL);
+        for (int m = 0; m < 128; m++)
+        {
+            const GrayGraphWhiteFacts f = WC(m & 1, m & 2, m & 4, m & 8, m & 16, m & 32, m & 64);
+            const GrayGraphWhiteSource s = ChooseGrayGraphWhiteSource(f);
+            const bool wantPrev = f.listRamp && f.listWhiteUsable && f.listWhiteCarried;
+            if ((s == GRAY_WHITE_LIST_PREVIOUS) != wantPrev)
+                Fail("T61 carried wording, facts %d: %s", m, WhiteName(s));
+            // Without the fact, everything else is the 6-fact rule.
+            GrayGraphWhiteFacts g = f;
+            g.listWhiteCarried = false;
+            const GrayGraphWhiteSource s0 = ChooseGrayGraphWhiteSource(g);
+            if (!wantPrev && s != s0)
+                Fail("T61 carried wording, facts %d: the fact moved %s to %s", m, WhiteName(s0), WhiteName(s));
+            if (wantPrev && s0 != GRAY_WHITE_LIST)
+                Fail("T61 carried wording, facts %d: the previous run's white is not the list's (%s)", m, WhiteName(s0));
+        }
+    }
+}
+
+static void RunT61()
+{
+    printf("T61 summary sources...\n");
+    T61Summary::CheckWhite();
+    T61Summary::CheckBlack();
+    T61Summary::CheckDecimals();
+    T61Summary::CheckGammaShown();
+    T61Summary::CheckUserSets();
+    T61Summary::CheckUserText();
+    T61Summary::CheckRunSources();
+    T61Summary::CheckCarriedWording();
+}
+
+// T62: primaries and secondaries from a patch list (libHCFR/PrimarySet.h).
+// Pure assertions, no golden files. Every expectation exact.
+#include "../../libHCFR/PrimarySet.h"
+
+namespace T62Prim
+{
+    struct Grid { int bits, range, black, white; const char* name; };
+    static const Grid kGrids[4] = {
+        { 8,  CSV_RANGE_FULL,  0,  255,  "8-bit full"  },
+        { 8,  CSV_RANGE_LEGAL, 16, 235,  "8-bit legal" },
+        { 10, CSV_RANGE_FULL,  0,  1023, "10-bit full" },
+        { 10, CSV_RANGE_LEGAL, 64, 940,  "10-bit legal" },
+    };
+    static const char* kColor[6] = { "red", "green", "blue", "yellow", "cyan", "magenta" };
+
+    static CsvPatchRow Row(int r, int g, int b, int bits, int range, int role = -1)
+    { return T60Ramp::Row(r, g, b, bits, range, role); }
+
+    // The row of color c (PatchLabelColor) with the lit channels at code `hi`
+    // and the others at code `lo`.
+    static CsvPatchRow ColorRow(int c, int hi, int lo, int bits, int range, int role = -1)
+    {
+        static const int lit[6][3] = { {1,0,0}, {0,1,0}, {0,0,1}, {1,1,0}, {0,1,1}, {1,0,1} };
+        return Row(lit[c][0] ? hi : lo, lit[c][1] ? hi : lo, lit[c][2] ? hi : lo, bits, range, role);
+    }
+
+    static bool SameXYZ(const CColor& a, const CColor& b) { return T60Ramp::SameXYZ(a, b); }
+
+    static ListPrimarySet Build(const std::vector<CsvPatchRow>& rows, const std::vector<CColor>& readings)
+    {
+        ListPrimarySet s;
+        BuildListPrimarySet(rows.empty() ? NULL : &rows[0], (int)rows.size(),
+                            readings.empty() ? NULL : &readings[0], (int)readings.size(), &s);
+        return s;
+    }
+
+    static int Present(const ListPrimarySet& s)
+    {
+        int n = 0;
+        for (int c = 0; c < 6; c++)
+            n += s.entries[c].present ? 1 : 0;
+        return n;
+    }
+
+    // 1. Each of the six colors found at 100% in all four bit/range cases, a
+    // single reading unchanged; ramp steps, gray, saturation steps and other
+    // rows around them are not taken.
+    static void CheckSixAtFull()
+    {
+        for (int g = 0; g < 4; g++)
+        {
+            const Grid& G = kGrids[g];
+            const int mid = (G.black + G.white) / 2;
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            int rowOf[6];
+            for (int c = 0; c < 6; c++)
+            {
+                rows.push_back(ColorRow(c, mid, G.black, G.bits, G.range));	// a ramp step
+                readings.push_back(CColor(90.0 + c, 90.0, 90.0));
+                rowOf[c] = (int)rows.size();
+                rows.push_back(ColorRow(c, G.white, G.black, G.bits, G.range));
+                readings.push_back(CColor(10.0 + c, 20.0 + c, 30.0 + c));
+                rows.push_back(ColorRow(c, G.white, mid, G.bits, G.range));	// a saturation step
+                readings.push_back(CColor(80.0, 80.0 + c, 80.0));
+            }
+            rows.push_back(Row(G.white, G.white, G.white, G.bits, G.range));
+            readings.push_back(CColor(95.0, 100.0, 108.0));
+            rows.push_back(Row(G.white, mid, G.black, G.bits, G.range));	// other
+            readings.push_back(CColor(70.0, 60.0, 5.0));
+
+            const ListPrimarySet s = Build(rows, readings);
+            for (int c = 0; c < 6; c++)
+            {
+                const PrimarySetEntry& e = s.entries[c];
+                const CColor want(10.0 + c, 20.0 + c, 30.0 + c);
+                if (!e.present || e.members != 1 || e.firstRow != rowOf[c] || !SameXYZ(e.reading, want))
+                    Fail("T62 %s %s: present %d members %d row %d (want %d) Y %.17g (want %.17g)",
+                         G.name, kColor[c], (int)e.present, e.members, e.firstRow, rowOf[c],
+                         e.reading.GetY(), want.GetY());
+            }
+            if (!s.HasPrimary() || !s.HasSecondary())
+                Fail("T62 %s: HasPrimary %d HasSecondary %d, expected 1 1", G.name, (int)s.HasPrimary(), (int)s.HasSecondary());
+        }
+    }
+
+    // 2. A 75% primary alone gives no entry; nor does a ramp without its top.
+    static void CheckLowerLevels()
+    {
+        for (int g = 0; g < 4; g++)
+        {
+            const Grid& G = kGrids[g];
+            const int c75 = G.black + (G.white - G.black) * 3 / 4;
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(ColorRow(PATCH_COLOR_RED, c75, G.black, G.bits, G.range));
+            readings.push_back(CColor(30.0, 15.0, 1.0));
+            for (int k = 1; k <= 3; k++)	// a green ramp to 75%
+            {
+                rows.push_back(ColorRow(PATCH_COLOR_GREEN, G.black + (G.white - G.black) * k / 4, G.black, G.bits, G.range));
+                readings.push_back(CColor(10.0 * k, 20.0 * k, 3.0 * k));
+            }
+            rows.push_back(ColorRow(PATCH_COLOR_CYAN, c75, G.black, G.bits, G.range));
+            readings.push_back(CColor(20.0, 30.0, 40.0));
+            const ListPrimarySet s = Build(rows, readings);
+            if (Present(s) != 0 || s.HasPrimary() || s.HasSecondary())
+                Fail("T62 %s lower levels: %d entries, HasPrimary %d HasSecondary %d, expected none",
+                     G.name, Present(s), (int)s.HasPrimary(), (int)s.HasSecondary());
+        }
+    }
+
+    // 3. Repeats are one signal, averaged; codes a legal list clamps onto
+    // the white drive the same signal and join it.
+    static void CheckRepeats()
+    {
+        const int L = CSV_RANGE_LEGAL;
+        std::vector<CsvPatchRow> rows;
+        std::vector<CColor> readings;
+        rows.push_back(Row(16, 16, 16, 8, L));          readings.push_back(CColor(0.1, 0.1, 0.1));
+        rows.push_back(Row(235, 16, 16, 8, L));         readings.push_back(CColor(40.0, 20.0, 2.0));
+        rows.push_back(Row(235, 235, 16, 8, L));        readings.push_back(CColor(70.0, 80.0, 10.0));
+        rows.push_back(Row(235, 16, 16, 8, L));         readings.push_back(CColor(44.0, 22.0, 2.0));
+        rows.push_back(Row(250, 3, 3, 8, L));           readings.push_back(CColor(54.0, 27.0, 5.0));	// clamps to 235,16,16
+        const ListPrimarySet s = Build(rows, readings);
+        const PrimarySetEntry& r = s.entries[PATCH_COLOR_RED];
+        if (!r.present || r.members != 3 || r.firstRow != 1 || !SameXYZ(r.reading, CColor(46.0, 23.0, 3.0)))
+            Fail("T62 repeats red: present %d members %d row %d XYZ %.17g %.17g %.17g, expected 1 3 1 46 23 3",
+                 (int)r.present, r.members, r.firstRow, r.reading.GetX(), r.reading.GetY(), r.reading.GetZ());
+        const PrimarySetEntry& y = s.entries[PATCH_COLOR_YELLOW];
+        if (!y.present || y.members != 1 || !SameXYZ(y.reading, CColor(70.0, 80.0, 10.0)))
+            Fail("T62 repeats yellow: present %d members %d Y %.17g, expected 1 1 80", (int)y.present, y.members, y.reading.GetY());
+        if (Present(s) != 2)
+            Fail("T62 repeats: %d entries, expected 2", Present(s));
+    }
+
+    // 4. A shuffled list gives bit-identical entries to the ordered one.
+    static void CheckShuffled()
+    {
+        const int F = CSV_RANGE_FULL;
+        std::vector<CsvPatchRow> rows;
+        std::vector<CColor> readings;
+        // values chosen so a sum in another order rounds differently
+        const double xs[4] = { 0.1, 0.2, 0.3, 1e16 };
+        for (int k = 0; k < 4; k++)
+        {
+            rows.push_back(ColorRow(PATCH_COLOR_BLUE, 1023, 0, 10, F));
+            readings.push_back(CColor(xs[k], 0.7 + xs[k], 3.0 * xs[k]));
+            rows.push_back(ColorRow(PATCH_COLOR_MAGENTA, 1023, 0, 10, F));
+            readings.push_back(CColor(xs[3 - k] * 2.0, xs[k], xs[k] + 0.05));
+        }
+        rows.push_back(ColorRow(PATCH_COLOR_BLUE, 512, 0, 10, F));
+        readings.push_back(CColor(1.0, 1.0, 1.0));
+        rows.push_back(Row(1023, 1023, 1023, 10, F));
+        readings.push_back(CColor(95.0, 100.0, 108.0));
+
+        const ListPrimarySet ordered = Build(rows, readings);
+        static const int perm[10] = { 7, 2, 9, 0, 5, 3, 8, 1, 6, 4 };	// fixed, not random
+        std::vector<CsvPatchRow> srows;
+        std::vector<CColor> sreads;
+        for (int i = 0; i < 10; i++)
+        {
+            srows.push_back(rows[perm[i]]);
+            sreads.push_back(readings[perm[i]]);
+        }
+        const ListPrimarySet shuffled = Build(srows, sreads);
+        if (Present(ordered) != 2 || !ordered.entries[PATCH_COLOR_BLUE].present || !ordered.entries[PATCH_COLOR_MAGENTA].present)
+            Fail("T62 shuffled: ordered list gave %d entries, expected blue and magenta", Present(ordered));
+        for (int c = 0; c < 6; c++)
+        {
+            const PrimarySetEntry& a = ordered.entries[c];
+            const PrimarySetEntry& b = shuffled.entries[c];
+            if (a.present != b.present || a.members != b.members || !SameXYZ(a.reading, b.reading))
+                Fail("T62 shuffled %s: present %d/%d members %d/%d X %.17g/%.17g Y %.17g/%.17g Z %.17g/%.17g",
+                     kColor[c], (int)a.present, (int)b.present, a.members, b.members,
+                     a.reading.GetX(), b.reading.GetX(), a.reading.GetY(), b.reading.GetY(),
+                     a.reading.GetZ(), b.reading.GetZ());
+        }
+        if (ordered.entries[PATCH_COLOR_BLUE].members != 4)
+            Fail("T62 shuffled: blue averaged %d readings, expected 4", ordered.entries[PATCH_COLOR_BLUE].members);
+    }
+
+    // 5. Invalid readings are skipped; a color with only invalid ones has no entry.
+    static void CheckInvalid()
+    {
+        const int F = CSV_RANGE_FULL;
+        std::vector<CsvPatchRow> rows;
+        std::vector<CColor> readings;
+        rows.push_back(ColorRow(PATCH_COLOR_RED, 255, 0, 8, F));     readings.push_back(noDataColor);
+        rows.push_back(ColorRow(PATCH_COLOR_RED, 255, 0, 8, F));     readings.push_back(CColor(41.0, 21.0, 2.0));
+        rows.push_back(ColorRow(PATCH_COLOR_GREEN, 255, 0, 8, F));   readings.push_back(noDataColor);
+        rows.push_back(ColorRow(PATCH_COLOR_CYAN, 255, 0, 8, F));    // no reading: beyond the readings' count
+        readings.resize(rows.size() - 1);
+        const ListPrimarySet s = Build(rows, readings);
+        const PrimarySetEntry& r = s.entries[PATCH_COLOR_RED];
+        if (!r.present || r.members != 1 || r.firstRow != 1 || !SameXYZ(r.reading, CColor(41.0, 21.0, 2.0)))
+            Fail("T62 invalid: red present %d members %d row %d Y %.17g, expected 1 1 1 21",
+                 (int)r.present, r.members, r.firstRow, r.reading.GetY());
+        if (s.entries[PATCH_COLOR_GREEN].present || s.entries[PATCH_COLOR_CYAN].present)
+            Fail("T62 invalid: green present %d cyan present %d, expected 0 0",
+                 (int)s.entries[PATCH_COLOR_GREEN].present, (int)s.entries[PATCH_COLOR_CYAN].present);
+        if (s.entries[PATCH_COLOR_GREEN].reading.isValid())
+            Fail("T62 invalid: green's reading is valid, expected noDataColor");
+        ListPrimarySet none;
+        BuildListPrimarySet(NULL, 0, NULL, 0, &none);
+        if (Present(none) != 0)
+            Fail("T62 invalid: empty input gave %d entries", Present(none));
+    }
+
+    // 6. Anchor, warm-up, interstitial and identification roles are skipped;
+    // the CSV's -1, COLOR and VERIFICATION count.
+    static void CheckRoles()
+    {
+        const int L = CSV_RANGE_LEGAL;
+        const int skipped[4] = { PROVENANCE_ROLE_ANCHOR, PROVENANCE_ROLE_PREROLL,
+                                 PROVENANCE_ROLE_INTERSTITIAL, PROVENANCE_ROLE_IDENTIFICATION };
+        const int counted[3] = { PROVENANCE_ROLE_UNKNOWN, PROVENANCE_ROLE_COLOR, PROVENANCE_ROLE_VERIFICATION };
+        for (int k = 0; k < 4; k++)
+        {
+            std::vector<CsvPatchRow> rows(1, ColorRow(PATCH_COLOR_GREEN, 940, 64, 10, L, skipped[k]));
+            std::vector<CColor> readings(1, CColor(30.0, 60.0, 10.0));
+            if (Present(Build(rows, readings)) != 0)
+                Fail("T62 roles: role %d counted, expected skipped", skipped[k]);
+        }
+        for (int k = 0; k < 3; k++)
+        {
+            std::vector<CsvPatchRow> rows(1, ColorRow(PATCH_COLOR_GREEN, 940, 64, 10, L, counted[k]));
+            std::vector<CColor> readings(1, CColor(30.0, 60.0, 10.0));
+            if (!Build(rows, readings).entries[PATCH_COLOR_GREEN].present)
+                Fail("T62 roles: role %d skipped, expected counted", counted[k]);
+        }
+        for (int c = 0; c < 6; c++)	// the row test against the wrong color
+            if (PrimarySetRowCounts(ColorRow(c, 235, 16, 8, L), (c + 1) % 6))
+                Fail("T62 roles: a %s row counts as %s", kColor[c], kColor[(c + 1) % 6]);
+    }
+
+    // 7. Extended range: a code above white is not 100%; the white code is.
+    static void CheckExtended()
+    {
+        const int E = CSV_RANGE_EXTENDED;
+        std::vector<CsvPatchRow> rows;
+        std::vector<CColor> readings;
+        rows.push_back(ColorRow(PATCH_COLOR_RED, 254, 16, 8, E));      readings.push_back(CColor(50.0, 25.0, 3.0));
+        rows.push_back(ColorRow(PATCH_COLOR_RED, 235, 16, 8, E));      readings.push_back(CColor(40.0, 20.0, 2.0));
+        rows.push_back(ColorRow(PATCH_COLOR_CYAN, 1019, 64, 10, E));   readings.push_back(CColor(30.0, 50.0, 90.0));
+        rows.push_back(ColorRow(PATCH_COLOR_YELLOW, 940, 64, 10, E));  readings.push_back(CColor(70.0, 80.0, 9.0));
+        rows.push_back(ColorRow(PATCH_COLOR_BLUE, 235, 4, 8, E));      readings.push_back(CColor(15.0, 6.0, 80.0));	// others below black: other
+        const ListPrimarySet s = Build(rows, readings);
+        const PrimarySetEntry& r = s.entries[PATCH_COLOR_RED];
+        if (!r.present || r.members != 1 || r.firstRow != 1 || !SameXYZ(r.reading, CColor(40.0, 20.0, 2.0)))
+            Fail("T62 extended: red present %d members %d row %d Y %.17g, expected the 235 row alone (Y 20)",
+                 (int)r.present, r.members, r.firstRow, r.reading.GetY());
+        if (s.entries[PATCH_COLOR_CYAN].present)
+            Fail("T62 extended: cyan over white (1019) taken as 100%%");
+        if (!s.entries[PATCH_COLOR_YELLOW].present || s.entries[PATCH_COLOR_YELLOW].members != 1)
+            Fail("T62 extended: yellow at 940 not taken");
+        if (s.entries[PATCH_COLOR_BLUE].present)
+            Fail("T62 extended: blue with channels below black taken");
+        if (Present(s) != 2)
+            Fail("T62 extended: %d entries, expected 2", Present(s));
+    }
+
+    // 8. The groups (the chooser itself is CheckShownChoice).
+    static void CheckChooser()
+    {
+        // Primaries and secondaries are separate groups: a list with only
+        // secondaries has no primary.
+        std::vector<CsvPatchRow> rows(1, ColorRow(PATCH_COLOR_MAGENTA, 255, 0, 8, CSV_RANGE_FULL));
+        std::vector<CColor> readings(1, CColor(50.0, 25.0, 60.0));
+        const ListPrimarySet s = Build(rows, readings);
+        if (s.HasPrimary() || !s.HasSecondary())
+            Fail("T62 groups: magenta alone gives HasPrimary %d HasSecondary %d, expected 0 1",
+                 (int)s.HasPrimary(), (int)s.HasSecondary());
+    }
+
+    // HDR10's run level, as Measure.cpp PrimaryPatchIRELevel gives it.
+    static const double kHdr10Run = 50.22831;
+
+    static ListPrimarySet BuildAt(const std::vector<CsvPatchRow>& rows, const std::vector<CColor>& readings, double level)
+    {
+        ListPrimarySet s;
+        BuildListPrimarySetAtLevel(rows.empty() ? NULL : &rows[0], (int)rows.size(),
+                                   readings.empty() ? NULL : &readings[0], (int)readings.size(), level, &s);
+        return s;
+    }
+
+    static const char* ChoiceText(const PrimarySetChoice& c, char* buf, size_t n)
+    {
+        sprintf_s(buf, n, "source %d runLevelRows %d ref %d", (int)c.source, (int)c.runLevelRows, (int)c.referenceApplies);
+        return buf;
+    }
+
+    static void ExpectChoice(const char* what, const PrimarySetChoice& got, PrimarySetSource source, bool runLevelRows, bool ref)
+    {
+        if (got.source != source || got.runLevelRows != runLevelRows || got.referenceApplies != ref)
+        {
+            char a[96], b[96];
+            PrimarySetChoice want;
+            want.source = source; want.runLevelRows = runLevelRows; want.referenceApplies = ref;
+            Fail("T62 %s: %s, expected %s", what, ChoiceText(got, a, sizeof a), ChoiceText(want, b, sizeof b));
+        }
+    }
+
+    // 9. Levels compared by 10-bit legal code: HDR10's run level is 504, and
+    // the codes that drive it in each bit depth and range match it; the codes
+    // beside them do not.
+    static void CheckLevelCode()
+    {
+        if (PrimarySetLevelCode(kHdr10Run) != 504)
+            Fail("T62 level code of %.17g: %d, expected 504", kHdr10Run, PrimarySetLevelCode(kHdr10Run));
+        if (PrimarySetLevelCode(100.0) != 940 || PrimarySetLevelCode(0.0) != 64 || PrimarySetLevelCode(50.0) != 502)
+            Fail("T62 level code of 100 / 0 / 50: %d / %d / %d, expected 940 / 64 / 502",
+                 PrimarySetLevelCode(100.0), PrimarySetLevelCode(0.0), PrimarySetLevelCode(50.0));
+        struct Case { int bits, range, code; bool match; };
+        const Case cases[12] = {
+            { 10, CSV_RANGE_LEGAL, 504, true  }, { 10, CSV_RANGE_LEGAL, 503, false }, { 10, CSV_RANGE_LEGAL, 505, false },
+            { 8,  CSV_RANGE_LEGAL, 126, true  }, { 8,  CSV_RANGE_LEGAL, 125, false }, { 8,  CSV_RANGE_LEGAL, 127, false },
+            { 8,  CSV_RANGE_FULL,  128, true  }, { 8,  CSV_RANGE_FULL,  127, false }, { 8,  CSV_RANGE_FULL,  129, false },
+            { 10, CSV_RANGE_FULL,  514, true  }, { 10, CSV_RANGE_FULL,  513, false }, { 10, CSV_RANGE_FULL,  515, false },
+        };
+        for (int k = 0; k < 12; k++)
+        {
+            const Case& c = cases[k];
+            const int black = (c.range == CSV_RANGE_FULL) ? 0 : 16 << (c.bits - 8);
+            for (int col = 0; col < 6; col++)
+            {
+                const CsvPatchRow row = ColorRow(col, c.code, black, c.bits, c.range);
+                if (PrimarySetRowCountsAtLevel(row, col, kHdr10Run) != c.match)
+                    Fail("T62 level code: %s at %d-bit %s code %d (level %.17g, code %d) counts %d at the HDR10 run, expected %d",
+                         kColor[col], c.bits, c.range == CSV_RANGE_FULL ? "full" : "legal", c.code, row.label.level,
+                         PrimarySetLevelCode(row.label.level), (int)!c.match, (int)c.match);
+                if (PrimarySetRowCountsAtLevel(row, (col + 1) % 6, kHdr10Run))
+                    Fail("T62 level code: a %s row counts as %s", kColor[col], kColor[(col + 1) % 6]);
+            }
+        }
+        // The role test applies at the run level as at 100%.
+        if (PrimarySetRowCountsAtLevel(ColorRow(PATCH_COLOR_RED, 504, 64, 10, CSV_RANGE_LEGAL, PROVENANCE_ROLE_ANCHOR), PATCH_COLOR_RED, kHdr10Run))
+            Fail("T62 level code: an anchor row counts at the HDR10 run");
+        // A gray at the run level is no primary.
+        if (PrimarySetRowCountsAtLevel(Row(504, 504, 504, 10, CSV_RANGE_LEGAL), PATCH_COLOR_RED, kHdr10Run))
+            Fail("T62 level code: a gray at 504 counts as red");
+    }
+
+    // 10. A list with both levels: the run-level set takes only the run-level
+    // rows, the 100% set only the 100% rows, in all four bit/range cases.
+    static void CheckBothLevels()
+    {
+        const int runCode[4] = { 128, 126, 514, 504 };	// kGrids order
+        for (int g = 0; g < 4; g++)
+        {
+            const Grid& G = kGrids[g];
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            for (int c = 0; c < 6; c++)
+            {
+                rows.push_back(ColorRow(c, G.white, G.black, G.bits, G.range));
+                readings.push_back(CColor(60.0 + c, 70.0 + c, 80.0 + c));
+                rows.push_back(ColorRow(c, runCode[g], G.black, G.bits, G.range));
+                readings.push_back(CColor(6.0 + c, 7.0 + c, 8.0 + c));
+            }
+            const ListPrimarySet atRun = BuildAt(rows, readings, kHdr10Run);
+            const ListPrimarySet full = Build(rows, readings);
+            for (int c = 0; c < 6; c++)
+            {
+                const PrimarySetEntry& r = atRun.entries[c];
+                if (!r.present || r.members != 1 || r.firstRow != 2 * c + 1 || !SameXYZ(r.reading, CColor(6.0 + c, 7.0 + c, 8.0 + c)))
+                    Fail("T62 %s %s at the HDR10 run: present %d members %d row %d Y %.17g, expected 1 1 %d %.17g",
+                         G.name, kColor[c], (int)r.present, r.members, r.firstRow, r.reading.GetY(), 2 * c + 1, 7.0 + c);
+                const PrimarySetEntry& f = full.entries[c];
+                if (!f.present || f.members != 1 || f.firstRow != 2 * c || !SameXYZ(f.reading, CColor(60.0 + c, 70.0 + c, 80.0 + c)))
+                    Fail("T62 %s %s at 100%%: present %d members %d row %d Y %.17g, expected 1 1 %d %.17g",
+                         G.name, kColor[c], (int)f.present, f.members, f.firstRow, f.reading.GetY(), 2 * c, 70.0 + c);
+            }
+        }
+        // A list with only 100% rows has nothing at the run level, and one with
+        // only run-level rows nothing at 100%.
+        std::vector<CsvPatchRow> rows(1, ColorRow(PATCH_COLOR_GREEN, 940, 64, 10, CSV_RANGE_LEGAL));
+        std::vector<CColor> readings(1, CColor(30.0, 60.0, 10.0));
+        if (Present(BuildAt(rows, readings, kHdr10Run)) != 0)
+            Fail("T62 a 100%% green counts at the HDR10 run");
+        rows[0] = ColorRow(PATCH_COLOR_GREEN, 504, 64, 10, CSV_RANGE_LEGAL);
+        if (Present(Build(rows, readings)) != 0)
+            Fail("T62 a run-level green counts at 100%%");
+        // Repeats at the run level are averaged, as at 100%.
+        rows.push_back(ColorRow(PATCH_COLOR_GREEN, 126, 16, 8, CSV_RANGE_LEGAL));
+        readings.push_back(CColor(34.0, 64.0, 14.0));
+        const PrimarySetEntry& e = BuildAt(rows, readings, kHdr10Run).entries[PATCH_COLOR_GREEN];
+        if (!e.present || e.members != 2 || e.firstRow != 0 || !SameXYZ(e.reading, CColor(32.0, 62.0, 12.0)))
+            Fail("T62 run-level repeats: present %d members %d row %d Y %.17g, expected 1 2 0 62",
+                 (int)e.present, e.members, e.firstRow, e.reading.GetY());
+    }
+
+    // 11. What a group shows, per bullet of the rule.
+    static void CheckShownChoice()
+    {
+        const PrimarySetSource D = PRIMARY_SET_DEDICATED, L = PRIMARY_SET_LIST;
+        // Not HDR10, a run of 100% pure channels: unchanged - the list's 100%
+        // rows with references exactly when the dedicated measurement holds no
+        // reading and the list has a 100% entry in the group (the behavior the
+        // first chooser had), whatever the run-level flag says. A literal table.
+        struct { int ded, run, full; PrimarySetSource want; } atFull[8] = {
+            { 0, 0, 0, D }, { 0, 0, 1, L }, { 0, 1, 0, D }, { 0, 1, 1, L },
+            { 1, 0, 0, D }, { 1, 0, 1, D }, { 1, 1, 0, D }, { 1, 1, 1, D } };
+        for (int k = 0; k < 8; k++)
+        {
+            const PrimarySetChoice c = ChoosePrimarySetShown(atFull[k].ded != 0, atFull[k].run != 0, atFull[k].full != 0, 100.0, true);
+            char what[96];
+            sprintf_s(what, "shown, run 100%%, dedicated %d run-level %d full %d", atFull[k].ded, atFull[k].run, atFull[k].full);
+            ExpectChoice(what, c, atFull[k].want, false, true);
+        }
+        // HDR10: rows at the run level count, with references; they win over
+        // 100% rows.
+        ExpectChoice("shown, HDR10, run-level and 100% rows", ChoosePrimarySetShown(false, true, true, kHdr10Run, true), L, true, true);
+        ExpectChoice("shown, HDR10, run-level rows only", ChoosePrimarySetShown(false, true, false, kHdr10Run, true), L, true, true);
+        // HDR10 and only 100% rows: drawn from them, without references.
+        ExpectChoice("shown, HDR10, 100% rows only", ChoosePrimarySetShown(false, false, true, kHdr10Run, true), L, false, false);
+        ExpectChoice("shown, HDR10, no rows", ChoosePrimarySetShown(false, false, false, kHdr10Run, true), D, false, true);
+        // HDR10 with the dedicated run measured: the dedicated run, with references.
+        for (int run = 0; run <= 1; run++)
+            for (int full = 0; full <= 1; full++)
+                ExpectChoice("shown, HDR10, dedicated measured", ChoosePrimarySetShown(true, run != 0, full != 0, kHdr10Run, true), D, false, true);
+        // HDTVa / HDTVb and UHDTV3 / UHDTV4 (mixed channels): nothing from a
+        // list, at either run level.
+        const double levels[2] = { 100.0, kHdr10Run };
+        for (int lv = 0; lv < 2; lv++)
+            for (int run = 0; run <= 1; run++)
+                for (int full = 0; full <= 1; full++)
+                    ExpectChoice("shown, mixed channels", ChoosePrimarySetShown(false, run != 0, full != 0, levels[lv], false), D, false, true);
+        // The run level is compared by code too: a level on the 100% code is a
+        // 100% run, one on another code is not.
+        ExpectChoice("shown, run 99.99%", ChoosePrimarySetShown(false, true, true, 99.99, true), L, false, true);
+        ExpectChoice("shown, run 50.00% (code 502), 100% rows only", ChoosePrimarySetShown(false, false, true, 50.0, true), L, false, false);
+
+        // The three things a group can show have three keys.
+        PrimarySetChoice ded, full, run;
+        full.source = L;
+        run.source = L; run.runLevelRows = true;
+        const int kd = PrimarySetShownKey(ded), kf = PrimarySetShownKey(full), kr = PrimarySetShownKey(run);
+        if (kd == kf || kd == kr || kf == kr)
+            Fail("T62 shown keys: dedicated %d, 100%% rows %d, run-level rows %d, expected three different", kd, kf, kr);
+        if (PrimarySetShownKey(ChoosePrimarySetShown(false, false, true, kHdr10Run, true)) != kf
+            || PrimarySetShownKey(ChoosePrimarySetShown(false, true, true, kHdr10Run, true)) != kr
+            || PrimarySetShownKey(ChoosePrimarySetShown(true, true, true, kHdr10Run, true)) != kd)
+            Fail("T62 shown keys: the chooser's choices do not map to their keys");
+    }
+
+    // 12. One HDR10 list, the groups chosen separately: run-level primaries are
+    // shown with references, 100%-only secondaries without.
+    static void CheckHdr10Groups()
+    {
+        const int L = CSV_RANGE_LEGAL;
+        std::vector<CsvPatchRow> rows;
+        std::vector<CColor> readings;
+        for (int c = 0; c < 3; c++)
+        {
+            rows.push_back(ColorRow(c, 504, 64, 10, L));     readings.push_back(CColor(5.0 + c, 6.0 + c, 7.0 + c));
+            rows.push_back(ColorRow(c, 940, 64, 10, L));     readings.push_back(CColor(50.0 + c, 60.0 + c, 70.0 + c));
+        }
+        for (int c = 3; c < 6; c++)
+        {
+            rows.push_back(ColorRow(c, 940, 64, 10, L));     readings.push_back(CColor(80.0 + c, 90.0 + c, 20.0 + c));
+        }
+        const ListPrimarySet atRun = BuildAt(rows, readings, kHdr10Run);
+        const ListPrimarySet full = Build(rows, readings);
+        const PrimarySetChoice p = ChoosePrimarySetShown(false, atRun.HasPrimary(), full.HasPrimary(), kHdr10Run, true);
+        const PrimarySetChoice s = ChoosePrimarySetShown(false, atRun.HasSecondary(), full.HasSecondary(), kHdr10Run, true);
+        ExpectChoice("HDR10 groups, primaries", p, PRIMARY_SET_LIST, true, true);
+        ExpectChoice("HDR10 groups, secondaries", s, PRIMARY_SET_LIST, false, false);
+        const ListPrimarySet& ps = p.runLevelRows ? atRun : full;
+        const ListPrimarySet& ss = s.runLevelRows ? atRun : full;
+        for (int c = 0; c < 3; c++)
+            if (!SameXYZ(ps.entries[c].reading, CColor(5.0 + c, 6.0 + c, 7.0 + c)))
+                Fail("T62 HDR10 groups: %s shows Y %.17g, expected the run-level %.17g", kColor[c], ps.entries[c].reading.GetY(), 6.0 + c);
+        for (int c = 3; c < 6; c++)
+            if (!SameXYZ(ss.entries[c].reading, CColor(80.0 + c, 90.0 + c, 20.0 + c)))
+                Fail("T62 HDR10 groups: %s shows Y %.17g, expected the 100%% %.17g", kColor[c], ss.entries[c].reading.GetY(), 90.0 + c);
+    }
+
+    // 13. The main grid's primaries page (MainView display mode 1): what each
+    // page column reads, which columns an edit may write, which rows are the
+    // references', and the caption's note. Page columns 0..2 R,G,B, 3..5 Y,C,M,
+    // 6 white, 7 black.
+    static void ExpectPage(const char* what, const PrimarySetChoice& p, const PrimarySetChoice& s, const int expected[8])
+    {
+        for (int col = 0; col < 8; col++)
+        {
+            const int got = (int)PrimaryPageColumnSource(col, p, s);
+            if (got != expected[col])
+                Fail("T62 page %s: column %d reads %d, expected %d", what, col, got, expected[col]);
+            const bool writes = PrimaryPageColumnWritesDedicated(col, p, s);
+            if (writes != (expected[col] == PRIMARY_PAGE_DEDICATED))
+                Fail("T62 page %s: column %d writes the dedicated measurement %d, expected %d",
+                     what, col, (int)writes, (int)(expected[col] == PRIMARY_PAGE_DEDICATED));
+        }
+        // Outside the page: the dedicated measurement, writable, as before.
+        const int outside[4] = { -1, 8, 9, 100 };
+        for (int k = 0; k < 4; k++)
+            if (PrimaryPageColumnSource(outside[k], p, s) != PRIMARY_PAGE_DEDICATED || !PrimaryPageColumnWritesDedicated(outside[k], p, s))
+                Fail("T62 page %s: column %d outside the page is not the dedicated measurement", what, outside[k]);
+    }
+
+    static void CheckPrimaryPage()
+    {
+        const int D = PRIMARY_PAGE_DEDICATED, L = PRIMARY_PAGE_LIST, N = PRIMARY_PAGE_LIST_NO_REF;
+        const double kSdr = 100.0;
+        // Both groups measured by the dedicated run, at either run level: the
+        // page reads the dedicated measurement everywhere, writable, no note.
+        const PrimarySetChoice ded = ChoosePrimarySetShown(true, true, true, kSdr, true);
+        const PrimarySetChoice dedHdr = ChoosePrimarySetShown(true, true, true, kHdr10Run, true);
+        const int allD[8] = { D, D, D, D, D, D, D, D };
+        ExpectPage("dedicated, SDR", ded, ded, allD);
+        ExpectPage("dedicated, HDR10", dedHdr, dedHdr, allD);
+        // A list-only document under SDR: both groups from the list, with
+        // references; the white and the black stay the dedicated measurement's.
+        const PrimarySetChoice listSdr = ChoosePrimarySetShown(false, false, true, kSdr, true);
+        const int bothL[8] = { L, L, L, L, L, L, D, D };
+        ExpectPage("list, SDR", listSdr, listSdr, bothL);
+        // The groups separately: dedicated primaries, list secondaries, and the
+        // reverse.
+        const int secL[8] = { D, D, D, L, L, L, D, D };
+        const int primL[8] = { L, L, L, D, D, D, D, D };
+        ExpectPage("dedicated primaries, list secondaries", ded, listSdr, secL);
+        ExpectPage("list primaries, dedicated secondaries", listSdr, ded, primL);
+        // HDR10: run-level primaries with references, 100%-only secondaries
+        // without (the HDR10 groups of check 12).
+        const PrimarySetChoice runHdr = ChoosePrimarySetShown(false, true, true, kHdr10Run, true);
+        const PrimarySetChoice fullHdr = ChoosePrimarySetShown(false, false, true, kHdr10Run, true);
+        const int hdr[8] = { L, L, L, N, N, N, D, D };
+        ExpectPage("HDR10, run-level primaries, 100% secondaries", runHdr, fullHdr, hdr);
+        const int hdrBothN[8] = { N, N, N, N, N, N, D, D };
+        ExpectPage("HDR10, 100% rows only", fullHdr, fullHdr, hdrBothN);
+        // Mixed channels (HDTVa/b, UHDTV3/4): nothing from the list.
+        const PrimarySetChoice mixed = ChoosePrimarySetShown(false, true, true, kSdr, false);
+        ExpectPage("mixed channels", mixed, mixed, allD);
+        // No list, no dedicated reading: the dedicated measurement, as before.
+        const PrimarySetChoice none = ChoosePrimarySetShown(false, false, false, kSdr, true);
+        ExpectPage("nothing measured", none, none, allD);
+
+        // The rows the references make, without and with a data reference
+        // document (whose dE and xy error take rows 5 and 6).
+        const bool noRef[10] = { false, false, false, true, true, true, true, false, false, false };
+        const bool withRef[10] = { false, false, false, true, true, false, false, true, true, false };
+        for (int comp = 0; comp < 10; comp++)
+        {
+            if (PrimaryPageRowUsesReference(comp, false) != noRef[comp])
+                Fail("T62 page row %d without a data reference: uses the reference %d, expected %d",
+                     comp, (int)PrimaryPageRowUsesReference(comp, false), (int)noRef[comp]);
+            if (PrimaryPageRowUsesReference(comp, true) != withRef[comp])
+                Fail("T62 page row %d with a data reference: uses the reference %d, expected %d",
+                     comp, (int)PrimaryPageRowUsesReference(comp, true), (int)withRef[comp]);
+        }
+
+        // The caption's note names the groups shown from a list, with or
+        // without references.
+        struct { const PrimarySetChoice* p; const PrimarySetChoice* s; int note; const char* what; } notes[] = {
+            { &ded,     &ded,     PRIMARY_PAGE_NOTE_NONE,        "dedicated" },
+            { &none,    &none,    PRIMARY_PAGE_NOTE_NONE,        "nothing measured" },
+            { &listSdr, &ded,     PRIMARY_PAGE_NOTE_PRIMARIES,   "list primaries" },
+            { &ded,     &listSdr, PRIMARY_PAGE_NOTE_SECONDARIES, "list secondaries" },
+            { &listSdr, &listSdr, PRIMARY_PAGE_NOTE_BOTH,        "list, SDR" },
+            { &runHdr,  &fullHdr, PRIMARY_PAGE_NOTE_BOTH,        "HDR10 groups" },
+            { &mixed,   &mixed,   PRIMARY_PAGE_NOTE_NONE,        "mixed channels" },
+        };
+        for (int k = 0; k < (int)(sizeof(notes) / sizeof(notes[0])); k++)
+        {
+            const int got = (int)PrimaryPageSourceNote(*notes[k].p, *notes[k].s);
+            if (got != notes[k].note)
+                Fail("T62 page note %s: %d, expected %d", notes[k].what, got, notes[k].note);
+        }
+    }
+
+    // 14. The white the shown primaries and secondaries are judged against:
+    // the list's gray at the level HCFR's own run measures its white at (100%,
+    // 50.22831% under HDR10), matched by PrimarySetLevelCode.
+    static bool WhiteAt(const std::vector<CsvPatchRow>& rows, const std::vector<CColor>& readings, double level, CColor* out)
+    {
+        return BuildListWhiteAtLevel(rows.empty() ? NULL : &rows[0], (int)rows.size(),
+                                     readings.empty() ? NULL : &readings[0], (int)readings.size(), level, out);
+    }
+
+    static void CheckShownWhite()
+    {
+        // The chooser: the list's white only with the prime white unmeasured, a
+        // group shown from the list and a white in the list.
+        for (int pm = 0; pm <= 1; pm++)
+            for (int any = 0; any <= 1; any++)
+                for (int has = 0; has <= 1; has++)
+                {
+                    const int got = (int)ChooseShownWhite(pm != 0, any != 0, has != 0);
+                    const int expected = (!pm && any && has) ? SHOWN_WHITE_LIST : SHOWN_WHITE_CALLER;
+                    if (got != expected)
+                        Fail("T62 white chooser: prime measured %d, list group %d, list white %d gives %d, expected %d",
+                             pm, any, has, got, expected);
+                }
+
+        // 100%: in every grid the 100% grays are averaged, the 50% gray and a
+        // 100% red are not taken, and the white is the gray ramp's white bit for
+        // bit.
+        for (int g = 0; g < 4; g++)
+        {
+            const Grid& G = kGrids[g];
+            const int mid = (G.black + G.white) / 2;
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Row(mid, mid, mid, G.bits, G.range));                 readings.push_back(CColor(40.0, 42.0, 44.0));
+            rows.push_back(Row(G.white, G.white, G.white, G.bits, G.range));     readings.push_back(CColor(90.0, 100.0, 110.0));
+            rows.push_back(ColorRow(PATCH_COLOR_RED, G.white, G.black, G.bits, G.range)); readings.push_back(CColor(50.0, 25.0, 5.0));
+            rows.push_back(Row(G.white, G.white, G.white, G.bits, G.range));     readings.push_back(CColor(92.0, 102.0, 112.0));
+            CColor w = noDataColor;
+            if (!WhiteAt(rows, readings, 100.0, &w) || !SameXYZ(w, CColor(91.0, 101.0, 111.0)))
+                Fail("T62 white %s at 100%%: Y %.17g, expected the average 101", G.name, w.GetY());
+            GrayRamp ramp;
+            BuildListGrayRamp(&rows[0], (int)rows.size(), &readings[0], (int)readings.size(), &ramp);
+            const CColor rw = GrayRampWhite(ramp, noDataColor);
+            if (!SameXYZ(w, rw) || w.GetX() != rw.GetX() || w.GetY() != rw.GetY() || w.GetZ() != rw.GetZ())
+                Fail("T62 white %s at 100%%: Y %.17g, the gray ramp's white Y %.17g, expected identical", G.name, w.GetY(), rw.GetY());
+        }
+
+        // HDR10: the gray on the run level's code, in every grid (10-bit legal
+        // 504, 8-bit legal 126, 8-bit full 128, 10-bit full 514); the 100% gray
+        // of the same list is not taken, and is still the white at 100%.
+        struct { int bits, range, code; const char* name; } hdr[4] = {
+            { 10, CSV_RANGE_LEGAL, 504, "10-bit legal 504" }, { 8, CSV_RANGE_LEGAL, 126, "8-bit legal 126" },
+            { 8,  CSV_RANGE_FULL,  128, "8-bit full 128" },   { 10, CSV_RANGE_FULL, 514, "10-bit full 514" },
+        };
+        for (int k = 0; k < 4; k++)
+        {
+            const int top = (hdr[k].bits == 8) ? (hdr[k].range == CSV_RANGE_LEGAL ? 235 : 255) : (hdr[k].range == CSV_RANGE_LEGAL ? 940 : 1023);
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Row(top, top, top, hdr[k].bits, hdr[k].range));                         readings.push_back(CColor(570.0, 600.0, 650.0));
+            rows.push_back(Row(hdr[k].code, hdr[k].code, hdr[k].code, hdr[k].bits, hdr[k].range)); readings.push_back(CColor(89.0, 94.0, 102.0));
+            CColor w = noDataColor;
+            if (!WhiteAt(rows, readings, kHdr10Run, &w) || !SameXYZ(w, CColor(89.0, 94.0, 102.0)))
+                Fail("T62 white %s at the HDR10 run level: Y %.17g, expected 94", hdr[k].name, w.GetY());
+            if (!WhiteAt(rows, readings, 100.0, &w) || !SameXYZ(w, CColor(570.0, 600.0, 650.0)))
+                Fail("T62 white %s at 100%%: Y %.17g, expected 600", hdr[k].name, w.GetY());
+        }
+
+        // Repeats at the run level are averaged, across grids on the same code.
+        {
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            rows.push_back(Row(504, 504, 504, 10, CSV_RANGE_LEGAL)); readings.push_back(CColor(88.0, 93.0, 101.0));
+            rows.push_back(Row(126, 126, 126, 8, CSV_RANGE_LEGAL));  readings.push_back(CColor(90.0, 95.0, 103.0));
+            CColor w = noDataColor;
+            if (!WhiteAt(rows, readings, kHdr10Run, &w) || !SameXYZ(w, CColor(89.0, 94.0, 102.0)))
+                Fail("T62 white run-level repeats: Y %.17g, expected the average 94", w.GetY());
+        }
+
+        // Nothing at the level: the neighbors 503 and 505, a red on 504, a
+        // skipped role, an invalid reading, a zero luminance. FALSE, and the
+        // white handed in is untouched.
+        {
+            struct { CsvPatchRow row; CColor reading; const char* what; } none[6] = {
+                { Row(503, 503, 503, 10, CSV_RANGE_LEGAL), CColor(89.0, 94.0, 102.0), "gray 503" },
+                { Row(505, 505, 505, 10, CSV_RANGE_LEGAL), CColor(89.0, 94.0, 102.0), "gray 505" },
+                { ColorRow(PATCH_COLOR_RED, 504, 64, 10, CSV_RANGE_LEGAL), CColor(40.0, 20.0, 2.0), "red 504" },
+                { Row(504, 504, 504, 10, CSV_RANGE_LEGAL, PROVENANCE_ROLE_ANCHOR), CColor(89.0, 94.0, 102.0), "anchor gray 504" },
+                { Row(504, 504, 504, 10, CSV_RANGE_LEGAL), noDataColor, "gray 504 without a reading" },
+                { Row(504, 504, 504, 10, CSV_RANGE_LEGAL), CColor(0.0, 0.0, 0.0), "gray 504 reading zero" },
+            };
+            for (int k = 0; k < 6; k++)
+            {
+                std::vector<CsvPatchRow> rows(1, none[k].row);
+                std::vector<CColor> readings(1, none[k].reading);
+                CColor w(1.0, 2.0, 3.0);
+                if (WhiteAt(rows, readings, kHdr10Run, &w) || !SameXYZ(w, CColor(1.0, 2.0, 3.0)))
+                    Fail("T62 white: %s gives a white at the HDR10 run level (Y %.17g), expected none", none[k].what, w.GetY());
+            }
+            std::vector<CsvPatchRow> rows;
+            std::vector<CColor> readings;
+            CColor w(1.0, 2.0, 3.0);
+            if (WhiteAt(rows, readings, 100.0, &w) || !SameXYZ(w, CColor(1.0, 2.0, 3.0)))
+                Fail("T62 white: an empty list gives a white");
+        }
+
+        // The page's white column: the list's white makes column 6 a read-only
+        // list column; without it the three-argument rule, unchanged.
+        const PrimarySetChoice listSdr = ChoosePrimarySetShown(false, false, true, 100.0, true);
+        const PrimarySetChoice ded = ChoosePrimarySetShown(true, true, true, 100.0, true);
+        for (int col = -1; col < 9; col++)
+        {
+            const int plain = (int)PrimaryPageColumnSource(col, listSdr, listSdr);
+            const int off = (int)PrimaryPageColumnSource(col, listSdr, listSdr, false);
+            const int on = (int)PrimaryPageColumnSource(col, listSdr, listSdr, true);
+            const int expectedOn = (col == 6) ? PRIMARY_PAGE_LIST : plain;
+            if (off != plain || on != expectedOn)
+                Fail("T62 page white column %d: without the list white %d (expected %d), with it %d (expected %d)",
+                     col, off, plain, on, expectedOn);
+            if (PrimaryPageColumnWritesDedicated(col, listSdr, listSdr, true) != (expectedOn == PRIMARY_PAGE_DEDICATED)
+                || PrimaryPageColumnWritesDedicated(col, ded, ded, false) != PrimaryPageColumnWritesDedicated(col, ded, ded))
+                Fail("T62 page white column %d: the write rule disagrees with the column it reads", col);
+        }
+        if (PrimaryPageColumnSource(6, listSdr, listSdr, true) != PRIMARY_PAGE_LIST || PrimaryPageColumnWritesDedicated(6, listSdr, listSdr, true)
+            || PrimaryPageColumnSource(7, listSdr, listSdr, true) != PRIMARY_PAGE_DEDICATED || !PrimaryPageColumnWritesDedicated(7, listSdr, listSdr, true))
+            Fail("T62 page: with the list's white, the white column must read the list read-only and the black stay dedicated");
+    }
+
+    // 15. A list without a white: the prime white unmeasured, a group from the
+    // list, no gray at the run's white level, and the caller's own chain on no
+    // measured white. No stand-in white, no dE.
+    static void CheckNoWhite()
+    {
+        // The chooser, all sixteen cases.
+        for (int pm = 0; pm <= 1; pm++)
+            for (int any = 0; any <= 1; any++)
+                for (int has = 0; has <= 1; has++)
+                    for (int cm = 0; cm <= 1; cm++)
+                    {
+                        const int got = (int)ChooseShownWhite(pm != 0, any != 0, has != 0, cm != 0);
+                        int expected = SHOWN_WHITE_CALLER;
+                        if (!pm && any && has)
+                            expected = SHOWN_WHITE_LIST;
+                        else if (!pm && any && !has && !cm)
+                            expected = SHOWN_WHITE_NONE;
+                        if (got != expected)
+                            Fail("T62 no white: chooser prime %d list group %d list white %d caller measured %d gives %d, expected %d",
+                                 pm, any, has, cm, got, expected);
+                        if (cm && got != (int)ChooseShownWhite(pm != 0, any != 0, has != 0))
+                            Fail("T62 no white: the three-argument chooser differs from a measured caller white (%d %d %d)", pm, any, has);
+                    }
+
+        // The caller's chain: its first white when valid, else its fallback.
+        for (int pv = 0; pv <= 1; pv++)
+            for (int pmz = 0; pmz <= 1; pmz++)
+                for (int fv = 0; fv <= 1; fv++)
+                    for (int fm = 0; fm <= 1; fm++)
+                    {
+                        const bool expected = pv ? (pmz != 0) : (fv && fm);
+                        if (CallerWhiteIsMeasured(pv != 0, pmz != 0, fv != 0, fm != 0) != expected)
+                            Fail("T62 no white: caller chain prime valid %d measured %d fallback valid %d measured %d, expected %d",
+                                 pv, pmz, fv, fm, (int)expected);
+                    }
+
+        // The page's columns.
+        const int D = PRIMARY_PAGE_DEDICATED, N = PRIMARY_PAGE_LIST_NO_REF, X = PRIMARY_PAGE_LIST_NO_WHITE, Z = PRIMARY_PAGE_WHITE_NONE;
+        const PrimarySetChoice listSdr = ChoosePrimarySetShown(false, false, true, 100.0, true);
+        const PrimarySetChoice ded = ChoosePrimarySetShown(true, true, true, 100.0, true);
+        const PrimarySetChoice runHdr = ChoosePrimarySetShown(false, true, true, kHdr10Run, true);
+        const PrimarySetChoice fullHdr = ChoosePrimarySetShown(false, false, true, kHdr10Run, true);
+        struct { const PrimarySetChoice* p; const PrimarySetChoice* s; int cols[8]; const char* what; } pages[4] = {
+            { &listSdr, &listSdr, { X, X, X, X, X, X, Z, D }, "list, SDR" },
+            { &ded,     &listSdr, { D, D, D, X, X, X, Z, D }, "dedicated primaries, list secondaries" },
+            { &runHdr,  &fullHdr, { X, X, X, N, N, N, Z, D }, "HDR10 groups" },
+            { &ded,     &ded,     { D, D, D, D, D, D, Z, D }, "dedicated (not a case the chooser gives)" },
+        };
+        for (int k = 0; k < 4; k++)
+            for (int col = 0; col < 8; col++)
+            {
+                const int got = (int)PrimaryPageColumnSource(col, *pages[k].p, *pages[k].s, false, true);
+                if (got != pages[k].cols[col])
+                    Fail("T62 no white page %s: column %d reads %d, expected %d", pages[k].what, col, got, pages[k].cols[col]);
+                if (PrimaryPageColumnWritesDedicated(col, *pages[k].p, *pages[k].s, false, true) != (pages[k].cols[col] == D))
+                    Fail("T62 no white page %s: column %d write rule disagrees", pages[k].what, col);
+                // The list's white wins over no white; without either, the plain rule.
+                if (PrimaryPageColumnSource(col, *pages[k].p, *pages[k].s, true, true) != PrimaryPageColumnSource(col, *pages[k].p, *pages[k].s, true)
+                    || PrimaryPageColumnSource(col, *pages[k].p, *pages[k].s, false, false) != PrimaryPageColumnSource(col, *pages[k].p, *pages[k].s))
+                    Fail("T62 no white page %s: column %d, the white flags do not reduce to the earlier rules", pages[k].what, col);
+            }
+
+        // The rows the white makes, without and with a data reference document.
+        const bool noRef[10] = { false, false, false, true, false, true, true, false, false, false };
+        const bool withRef[10] = { false, false, false, true, false, true, false, true, true, false };
+        for (int comp = 0; comp < 10; comp++)
+        {
+            if (PrimaryPageRowUsesWhite(comp, false) != noRef[comp] || PrimaryPageRowUsesWhite(comp, true) != withRef[comp])
+                Fail("T62 no white: row %d uses the white %d / %d (data reference), expected %d / %d", comp,
+                     (int)PrimaryPageRowUsesWhite(comp, false), (int)PrimaryPageRowUsesWhite(comp, true), (int)noRef[comp], (int)withRef[comp]);
+            for (int dr = 0; dr <= 1; dr++)
+            {
+                const bool hd = dr != 0;
+                const bool shown[5] = { true, true, !PrimaryPageRowUsesReference(comp, hd), !(hd ? withRef[comp] : noRef[comp]), false };
+                for (int r = 0; r < 5; r++)
+                    if (PrimaryPageRowShown((PrimaryPageColumnRead)r, comp, hd) != shown[r])
+                        Fail("T62 no white: column kind %d row %d (data reference %d) shown %d, expected %d",
+                             r, comp, dr, (int)PrimaryPageRowShown((PrimaryPageColumnRead)r, comp, hd), (int)shown[r]);
+            }
+        }
+        // The xy error (4) stays in a no-white column; the dE (3) does not.
+        if (!PrimaryPageRowShown(PRIMARY_PAGE_LIST_NO_WHITE, 4, false) || PrimaryPageRowShown(PRIMARY_PAGE_LIST_NO_WHITE, 3, false))
+            Fail("T62 no white: a no-white column must keep its xy error and drop its dE");
+    }
+
+    // 16. Whether a shown group has a white: only a group from the list with
+    // no white has none; a dedicated group always has one.
+    static void CheckGroupWhite()
+    {
+        const PrimarySetChoice listSdr = ChoosePrimarySetShown(false, false, true, 100.0, true);
+        const PrimarySetChoice fullHdr = ChoosePrimarySetShown(false, false, true, kHdr10Run, true);
+        const PrimarySetChoice runHdr = ChoosePrimarySetShown(false, true, true, kHdr10Run, true);
+        const PrimarySetChoice ded = ChoosePrimarySetShown(true, true, true, 100.0, true);
+        struct { const PrimarySetChoice* c; const char* what; bool list; } groups[4] = {
+            { &listSdr, "list, SDR", true }, { &fullHdr, "list, HDR10 100% rows (no references)", true },
+            { &runHdr, "list, HDR10 run level", true }, { &ded, "dedicated", false },
+        };
+        const ShownWhiteSource ws[3] = { SHOWN_WHITE_CALLER, SHOWN_WHITE_LIST, SHOWN_WHITE_NONE };
+        for (int g = 0; g < 4; g++)
+            for (int w = 0; w < 3; w++)
+            {
+                const bool expected = !(groups[g].list && ws[w] == SHOWN_WHITE_NONE);
+                if (PrimarySetHasWhite(*groups[g].c, ws[w]) != expected)
+                    Fail("T62 group white: %s with white choice %d has a white %d, expected %d",
+                         groups[g].what, (int)ws[w], (int)PrimarySetHasWhite(*groups[g].c, ws[w]), (int)expected);
+            }
+        // The HDR10 no-reference group keeps its white whenever one exists:
+        // only the references are missing there.
+        if (!PrimarySetHasWhite(fullHdr, SHOWN_WHITE_LIST) || !PrimarySetHasWhite(fullHdr, SHOWN_WHITE_CALLER) || fullHdr.referenceApplies)
+            Fail("T62 group white: the HDR10 100%% rows must keep a white and lack the references");
+    }
+
+    // 17. The one white rule every view of the shown groups takes
+    // (ChooseShownPrimaryWhite, CMeasure::GetShownPrimaryWhiteSource). With a
+    // measured prime white, or no group from the list: the caller's own white.
+    // Otherwise the list's white; else, when the run measures its white at
+    // 100%, a white the document measured - the gray scale's 100% first, then
+    // the on/off white; else none. A placeholder is never "measured": the
+    // caller says so through the two flags. All 64 cases.
+    static void CheckWhiteRule()
+    {
+        for (int k = 0; k < 64; k++)
+        {
+            const bool pm = (k & 1) != 0, any = (k & 2) != 0, has = (k & 4) != 0;
+            const bool full = (k & 8) != 0, gray = (k & 16) != 0, onoff = (k & 32) != 0;
+            ShownWhiteSource expected;
+            if (pm || !any)
+                expected = SHOWN_WHITE_CALLER;
+            else if (has)
+                expected = SHOWN_WHITE_LIST;
+            else if (full && gray)
+                expected = SHOWN_WHITE_GRAY_SCALE;
+            else if (full && onoff)
+                expected = SHOWN_WHITE_ON_OFF;
+            else
+                expected = SHOWN_WHITE_NONE;
+            const ShownWhiteSource got = ChooseShownPrimaryWhite(pm, any, has, full, gray, onoff);
+            if (got != expected)
+                Fail("T62 white rule: prime measured %d, list group %d, list white %d, white level 100%% %d, gray scale %d,"
+                     " on/off %d gives %d, expected %d", (int)pm, (int)any, (int)has, (int)full, (int)gray, (int)onoff,
+                     (int)got, (int)expected);
+        }
+        // Which choices put a white of their own in place of the caller's.
+        const ShownWhiteSource all[5] = { SHOWN_WHITE_CALLER, SHOWN_WHITE_LIST, SHOWN_WHITE_NONE, SHOWN_WHITE_GRAY_SCALE, SHOWN_WHITE_ON_OFF };
+        const bool chosen[5] = { false, true, false, true, true };
+        for (int w = 0; w < 5; w++)
+            if (ShownWhiteIsChosen(all[w]) != chosen[w])
+                Fail("T62 white rule: choice %d chosen %d, expected %d", (int)all[w], (int)ShownWhiteIsChosen(all[w]), (int)chosen[w]);
+        // A group from the list has a white under every choice but none.
+        const PrimarySetChoice listSdr = ChoosePrimarySetShown(false, false, true, 100.0, true);
+        if (!PrimarySetHasWhite(listSdr, SHOWN_WHITE_GRAY_SCALE) || !PrimarySetHasWhite(listSdr, SHOWN_WHITE_ON_OFF))
+            Fail("T62 white rule: a list group judged against the gray scale or on/off white has no white");
+        // A chosen white is the white column's, read-only, as the list's is.
+        const PrimarySetChoice ded = ChoosePrimarySetShown(true, true, true, 100.0, true);
+        for (int w = 3; w < 5; w++)
+        {
+            const bool c = ShownWhiteIsChosen(all[w]);
+            if (PrimaryPageColumnSource(6, listSdr, ded, c, all[w] == SHOWN_WHITE_NONE) != PRIMARY_PAGE_LIST
+                || PrimaryPageColumnWritesDedicated(6, listSdr, ded, c, all[w] == SHOWN_WHITE_NONE))
+                Fail("T62 white rule: choice %d does not make the white column the chosen white, read-only", (int)all[w]);
+        }
+    }
+
+    // 18. A column of a list's 100% readings shown without references (HDR10)
+    // beside a data reference document: the rows comparing it with the other
+    // document (its dE and xy error, components 5 and 6) are empty too - they
+    // would set the list's 100% readings against that document's run-level
+    // primaries. Every other column kind keeps exactly PrimaryPageRowShown.
+    static void CheckDataRefRows()
+    {
+        for (int r = 0; r < 5; r++)
+            for (int comp = 0; comp < 10; comp++)
+                for (int dr = 0; dr <= 1; dr++)
+                {
+                    const PrimaryPageColumnRead read = (PrimaryPageColumnRead)r;
+                    const bool hd = dr != 0;
+                    bool expected = PrimaryPageRowShown(read, comp, hd);
+                    if (read == PRIMARY_PAGE_LIST_NO_REF && hd && (comp == 5 || comp == 6))
+                        expected = false;
+                    if (PrimaryPageCellShown(read, comp, hd) != expected)
+                        Fail("T62 data reference rows: column kind %d row %d (data reference %d) shown %d, expected %d",
+                             r, comp, dr, (int)PrimaryPageCellShown(read, comp, hd), (int)expected);
+                }
+        // Spelled out for the HDR10 100% column with a data reference: the
+        // values and nothing else.
+        const bool want[10] = { true, true, true, false, false, false, false, false, false, true };
+        for (int comp = 0; comp < 10; comp++)
+            if (PrimaryPageCellShown(PRIMARY_PAGE_LIST_NO_REF, comp, true) != want[comp])
+                Fail("T62 data reference rows: HDR10 100%% column row %d shown %d, expected %d",
+                     comp, (int)PrimaryPageCellShown(PRIMARY_PAGE_LIST_NO_REF, comp, true), (int)want[comp]);
+    }
+
+    // 19. The white a user list's own points are judged against
+    // (ChooseListPointWhite): not a user list, or a special 75% standard, keeps
+    // the caller's white; else exactly the shown primaries' rule with a group
+    // from the list - a measured prime white keeps the caller's, then the
+    // list's own white, then (white level 100% only) the gray scale's measured
+    // 100%, then a measured on/off white, else none. All 128 cases, the
+    // expectation spelled out independently of ChooseShownPrimaryWhite.
+    static void CheckListPointWhite()
+    {
+        for (int k = 0; k < 128; k++)
+        {
+            const bool user = (k & 1) != 0, special = (k & 2) != 0, pm = (k & 4) != 0, has = (k & 8) != 0;
+            const bool full = (k & 16) != 0, gray = (k & 32) != 0, onoff = (k & 64) != 0;
+            ShownWhiteSource expected;
+            if (!user || special || pm)
+                expected = SHOWN_WHITE_CALLER;
+            else if (has)
+                expected = SHOWN_WHITE_LIST;
+            else if (full && gray)
+                expected = SHOWN_WHITE_GRAY_SCALE;
+            else if (full && onoff)
+                expected = SHOWN_WHITE_ON_OFF;
+            else
+                expected = SHOWN_WHITE_NONE;
+            const ShownWhiteSource got = ChooseListPointWhite(user, special, pm, has, full, gray, onoff);
+            if (got != expected)
+                Fail("T62 list point white: user list %d, special %d, prime measured %d, list white %d, white level 100%% %d,"
+                     " gray scale %d, on/off %d gives %d, expected %d", (int)user, (int)special, (int)pm, (int)has,
+                     (int)full, (int)gray, (int)onoff, (int)got, (int)expected);
+            // The same white as the shown primaries whenever a group is shown
+            // from the list (the agreement the views rely on).
+            if (user && !special && got != ChooseShownPrimaryWhite(pm, true, has, full, gray, onoff))
+                Fail("T62 list point white: case %d differs from the shown primaries' white", k);
+        }
+        // The field case: SDR, a user list with its own 100% white, no
+        // primaries run: the list's white, as the primary markers get.
+        if (ChooseListPointWhite(true, false, false, true, true, false, false) != SHOWN_WHITE_LIST)
+            Fail("T62 list point white: SDR list with its own white does not get it");
+        // HDR10 (white level 50.22831%): no list white at that level, a
+        // measured gray scale and on/off white: none - they are 100% whites.
+        if (ChooseListPointWhite(true, false, false, false, false, true, true) != SHOWN_WHITE_NONE)
+            Fail("T62 list point white: HDR10 list without a run-level white falls back to a 100%% white");
+        // A built-in color checker set keeps the caller's white even with a list white.
+        if (ChooseListPointWhite(false, false, false, true, true, true, true) != SHOWN_WHITE_CALLER)
+            Fail("T62 list point white: a built-in set does not keep the caller's white");
+    }
+
+    // 20. The rows of the patch-list page the list point's white makes
+    // (PatchListRowUsesWhite), spelled out for every layout: the dE always,
+    // the data reference dE (5 with one), the luminance rows unless HDR10's
+    // absolute ones. Relative luminance is exactly the primaries page's
+    // PrimaryPageRowUsesWhite.
+    static void CheckListPointRows()
+    {
+        const bool want[4][10] = {
+            { false, false, false, true, false, true,  true,  false, false, false },	// no data ref, relative
+            { false, false, false, true, false, false, false, false, false, false },	// no data ref, HDR10
+            { false, false, false, true, false, true,  false, true,  true,  false },	// data ref, relative
+            { false, false, false, true, false, true,  false, false, false, false },	// data ref, HDR10
+        };
+        for (int v = 0; v < 4; v++)
+        {
+            const bool hd = (v & 2) != 0, abs = (v & 1) != 0;
+            for (int comp = 0; comp < 10; comp++)
+            {
+                const bool got = PatchListRowUsesWhite(comp, hd, abs);
+                if (got != want[v][comp])
+                    Fail("T62 list point rows: row %d (data reference %d, HDR10 %d) uses the white %d, expected %d",
+                         comp, (int)hd, (int)abs, (int)got, (int)want[v][comp]);
+                if (!abs && got != PrimaryPageRowUsesWhite(comp, hd))
+                    Fail("T62 list point rows: row %d (data reference %d) differs from the primaries page", comp, (int)hd);
+            }
+        }
+        // The RGB levels widget: empty only with no white, and not under HDR10.
+        const ShownWhiteSource all[5] = { SHOWN_WHITE_CALLER, SHOWN_WHITE_LIST, SHOWN_WHITE_NONE, SHOWN_WHITE_GRAY_SCALE, SHOWN_WHITE_ON_OFF };
+        for (int w = 0; w < 5; w++)
+            for (int a = 0; a <= 1; a++)
+            {
+                const bool expected = (all[w] == SHOWN_WHITE_NONE) && a == 0;
+                if (PatchListLevelsHidden(all[w], a != 0) != expected)
+                    Fail("T62 list point levels: choice %d (HDR10 %d) hidden %d, expected %d",
+                         (int)all[w], a, (int)PatchListLevelsHidden(all[w], a != 0), (int)expected);
+            }
+    }
+
+    // 21. The list point white while a run of the list is in progress
+    // (ChooseListPointWhiteBand / BuildListPointWhite): this run's live
+    // readings once they hold a white at the level, else the stored readings
+    // (the previous run), else none; outside a run the live readings are never
+    // used. The chooser for all 8 cases, then the builder on a first run and a
+    // re-run of one list, patch by patch.
+    static void CheckListPointWhiteBand()
+    {
+        for (int k = 0; k < 8; k++)
+        {
+            const bool run = (k & 1) != 0, live = (k & 2) != 0, master = (k & 4) != 0;
+            ListPointWhiteBand expected;
+            if (run && live)
+                expected = LIST_WHITE_BAND_LIVE;
+            else if (master)
+                expected = LIST_WHITE_BAND_MASTER;
+            else
+                expected = LIST_WHITE_BAND_NONE;
+            const ListPointWhiteBand got = ChooseListPointWhiteBand(run, live, master);
+            if (got != expected)
+                Fail("T62 list white band: run %d, live white %d, stored white %d gives %d, expected %d",
+                     (int)run, (int)live, (int)master, (int)got, (int)expected);
+        }
+
+        // A 10-bit legal list: 50% gray, 100% white, 100% red, 100% white.
+        std::vector<CsvPatchRow> rows;
+        rows.push_back(Row(502, 502, 502, 10, CSV_RANGE_LEGAL));
+        rows.push_back(Row(940, 940, 940, 10, CSV_RANGE_LEGAL));
+        rows.push_back(ColorRow(PATCH_COLOR_RED, 940, 64, 10, CSV_RANGE_LEGAL));
+        rows.push_back(Row(940, 940, 940, 10, CSV_RANGE_LEGAL));
+        const int n = (int)rows.size();
+        const CColor kMid(20.0, 21.0, 22.0), kRed(41.0, 21.0, 2.0);
+        const CColor kW1(95.0, 100.0, 108.0), kW2(97.0, 102.0, 110.0);
+        const CColor kOld(80.0, 84.0, 90.0);
+        const CColor kSentinel(1.0, 2.0, 3.0);
+        struct Step { int filled; bool run; int band; const CColor* white; const char* what; };
+
+        // First run in a new document: nothing stored. The live readings fill
+        // in list order; the white is there from the first 100% gray read.
+        {
+            std::vector<CColor> master(n, noDataColor), live(n, noDataColor);
+            const CColor fill[4] = { kMid, kW1, kRed, kW2 };
+            const CColor avg(96.0, 101.0, 109.0);
+            const Step steps[] = {
+                { 0, true,  LIST_WHITE_BAND_NONE, NULL,  "first run, nothing read" },
+                { 1, true,  LIST_WHITE_BAND_NONE, NULL,  "first run, the 50% gray read" },
+                { 2, true,  LIST_WHITE_BAND_LIVE, &kW1,  "first run, the first white read" },
+                { 3, true,  LIST_WHITE_BAND_LIVE, &kW1,  "first run, the red read" },
+                { 4, true,  LIST_WHITE_BAND_LIVE, &avg,  "first run, both whites read" },
+                { 4, false, LIST_WHITE_BAND_NONE, NULL,  "first run's live readings outside a run" },
+            };
+            for (int s = 0; s < (int)(sizeof(steps) / sizeof(steps[0])); s++)
+            {
+                for (int i = 0; i < n; i++)
+                    live[i] = (i < steps[s].filled) ? fill[i] : noDataColor;
+                CColor w = kSentinel;
+                const int got = (int)BuildListPointWhite(&rows[0], n, &live[0], n, &master[0], n, steps[s].run, 100.0, &w);
+                if (got != steps[s].band)
+                    Fail("T62 list white band: %s gives band %d, expected %d", steps[s].what, got, steps[s].band);
+                const CColor& want = steps[s].white ? *steps[s].white : kSentinel;
+                if (!SameXYZ(w, want))
+                    Fail("T62 list white band: %s gives Y %.17g, expected %.17g", steps[s].what, w.GetY(), want.GetY());
+            }
+        }
+
+        // A re-run: the stored readings are the previous run's (white kOld).
+        // Until this run reads a white the stored one stands; once it does,
+        // this run's; outside a run the stored one, whatever the live array holds.
+        {
+            std::vector<CColor> master(n, noDataColor), live(n, noDataColor);
+            master[0] = kMid; master[1] = kOld; master[2] = kRed; master[3] = kOld;
+            const CColor fill[4] = { kMid, kW1, kRed, kW2 };
+            const Step steps[] = {
+                { 0, true,  LIST_WHITE_BAND_MASTER, &kOld, "re-run, nothing read" },
+                { 1, true,  LIST_WHITE_BAND_MASTER, &kOld, "re-run, the 50% gray read" },
+                { 2, true,  LIST_WHITE_BAND_LIVE,   &kW1,  "re-run, the first white read" },
+                { 2, false, LIST_WHITE_BAND_MASTER, &kOld, "re-run's live readings outside a run" },
+            };
+            for (int s = 0; s < (int)(sizeof(steps) / sizeof(steps[0])); s++)
+            {
+                for (int i = 0; i < n; i++)
+                    live[i] = (i < steps[s].filled) ? fill[i] : noDataColor;
+                CColor w = kSentinel;
+                const int got = (int)BuildListPointWhite(&rows[0], n, &live[0], n, &master[0], n, steps[s].run, 100.0, &w);
+                if (got != steps[s].band)
+                    Fail("T62 list white band: %s gives band %d, expected %d", steps[s].what, got, steps[s].band);
+                if (!SameXYZ(w, *steps[s].white))
+                    Fail("T62 list white band: %s gives Y %.17g, expected %.17g", steps[s].what, w.GetY(), steps[s].white->GetY());
+            }
+            // The live white is BuildListWhiteAtLevel's on the live readings, bit for bit.
+            for (int i = 0; i < n; i++)
+                live[i] = fill[i];
+            CColor viaBand = noDataColor, direct = noDataColor;
+            BuildListPointWhite(&rows[0], n, &live[0], n, &master[0], n, true, 100.0, &viaBand);
+            WhiteAt(rows, live, 100.0, &direct);
+            if (viaBand.GetX() != direct.GetX() || viaBand.GetY() != direct.GetY() || viaBand.GetZ() != direct.GetZ())
+                Fail("T62 list white band: the live white Y %.17g is not BuildListWhiteAtLevel's %.17g", viaBand.GetY(), direct.GetY());
+        }
+
+        // No live array (NULL) during a run: the stored white.
+        {
+            std::vector<CColor> master(n, noDataColor);
+            master[1] = kOld;
+            CColor w = kSentinel;
+            if (BuildListPointWhite(&rows[0], n, NULL, 0, &master[0], n, true, 100.0, &w) != LIST_WHITE_BAND_MASTER || !SameXYZ(w, kOld))
+                Fail("T62 list white band: no live readings during a run does not give the stored white");
+        }
+    }
+
+    // 22. When the patch-list page must take a full pass because the list
+    // point white moved (ListPointWhiteChanged): a different source always;
+    // the same chosen source only when X, Y or Z differ; never for two
+    // sources that choose no white, whatever whites they carry.
+    static void CheckListPointWhiteChanged()
+    {
+        const CColor a(95.0, 100.0, 108.0), b(95.0, 100.000001, 108.0), c(95.0, 100.0, 108.5), d(95.5, 100.0, 108.0);
+        const ShownWhiteSource all[5] = { SHOWN_WHITE_CALLER, SHOWN_WHITE_LIST, SHOWN_WHITE_NONE, SHOWN_WHITE_GRAY_SCALE, SHOWN_WHITE_ON_OFF };
+        for (int p = 0; p < 5; p++)
+            for (int q = 0; q < 5; q++)
+            {
+                const bool chosen = all[q] == SHOWN_WHITE_LIST || all[q] == SHOWN_WHITE_GRAY_SCALE || all[q] == SHOWN_WHITE_ON_OFF;
+                const CColor* others[4] = { &a, &b, &c, &d };
+                for (int o = 0; o < 4; o++)
+                {
+                    const bool expected = (p != q) || (chosen && o != 0);
+                    if (ListPointWhiteChanged(all[p], a, all[q], *others[o]) != expected)
+                        Fail("T62 list white changed: source %d -> %d, white %d: %d, expected %d",
+                             (int)all[p], (int)all[q], o, (int)!expected, (int)expected);
+                }
+            }
+        // No white before and after (noDataColor both sides): unchanged.
+        if (ListPointWhiteChanged(SHOWN_WHITE_NONE, noDataColor, SHOWN_WHITE_NONE, noDataColor))
+            Fail("T62 list white changed: none to none reports a change");
+    }
+
+    // 24. The comparator's Driven codes for a column with no reference
+    // (DrivenCodesFromStimulus): every code of every grid a list declares
+    // (8 / 10 bit, full / legal / extended, and a legacy range -1 as legal)
+    // comes back from its own stimulus (CsvCodeToPercent) exactly; a full-range
+    // code is not read on the legal grid; other bit depths give nothing.
+    static void CheckDrivenCodes()
+    {
+        const int ranges[4] = { CSV_RANGE_FULL, CSV_RANGE_LEGAL, CSV_RANGE_EXTENDED, -1 };
+        for (int bi = 0; bi < 2; bi++)
+        {
+            const int bits = bi ? 10 : 8, maxCode = (1 << bits) - 1, k = 1 << (bits - 8);
+            for (int ri = 0; ri < 4; ri++)
+            {
+                const int range = ranges[ri];
+                // Legal and legacy grids clamp the stimulus to 0..100%, so only
+                // their 16..235 codes come back; full and extended take every code.
+                const int lo = (range == CSV_RANGE_LEGAL || range == -1) ? 16 * k : 0;
+                const int hi = (range == CSV_RANGE_LEGAL || range == -1) ? 235 * k : maxCode;
+                int bad = 0;
+                for (int c = lo; c <= hi; c++)
+                {
+                    const double s[3] = { CsvCodeToPercent(c, bits, range), CsvCodeToPercent(hi - (c - lo), bits, range), CsvCodeToPercent(lo, bits, range) };
+                    int out[3] = { -7, -7, -7 };
+                    if (!DrivenCodesFromStimulus(s, bits, range, out) || out[0] != c || out[1] != hi - (c - lo) || out[2] != lo)
+                    {
+                        if (bad++ < 3)
+                            Fail("T62 driven codes: %d-bit range %d code %d gives %d,%d,%d", bits, range, c, out[0], out[1], out[2]);
+                    }
+                }
+            }
+        }
+        // 8-bit full 128 is 50.196%: on the legal grid that would be 126, not 128.
+        const double half[3] = { CsvCodeToPercent(128, 8, CSV_RANGE_FULL), 0.0, 100.0 };
+        int out[3] = { 0, 0, 0 };
+        if (!DrivenCodesFromStimulus(half, 8, CSV_RANGE_FULL, out) || out[0] != 128 || out[1] != 0 || out[2] != 255)
+            Fail("T62 driven codes: 8-bit full 128,0,255 gives %d,%d,%d", out[0], out[1], out[2]);
+        // An extended 8-bit super-white (109.1%) is 255 on the legal slope.
+        const double wtw[3] = { CsvCodeToPercent(255, 8, CSV_RANGE_EXTENDED), 100.0, 0.0 };
+        if (!DrivenCodesFromStimulus(wtw, 8, CSV_RANGE_EXTENDED, out) || out[0] != 255 || out[1] != 235 || out[2] != 16)
+            Fail("T62 driven codes: 8-bit extended 255,235,16 gives %d,%d,%d", out[0], out[1], out[2]);
+        // Unknown or other bit depths: nothing, codes untouched.
+        const int badBits[3] = { 0, 12, 16 };
+        for (int b = 0; b < 3; b++)
+        {
+            int keep[3] = { -1, -2, -3 };
+            if (DrivenCodesFromStimulus(half, badBits[b], CSV_RANGE_FULL, keep) || keep[0] != -1 || keep[1] != -2 || keep[2] != -3)
+                Fail("T62 driven codes: %d-bit gives codes", badBits[b]);
+        }
+    }
+
+    // 23. The RGB levels widget's dE alone empty (PatchListLevelsDEHidden):
+    // only with no white under HDR10, where the bars are absolute; never
+    // together with the whole widget empty (PatchListLevelsHidden), and with
+    // no white exactly one of the two holds.
+    static void CheckListPointLevelsDE()
+    {
+        const ShownWhiteSource all[5] = { SHOWN_WHITE_CALLER, SHOWN_WHITE_LIST, SHOWN_WHITE_NONE, SHOWN_WHITE_GRAY_SCALE, SHOWN_WHITE_ON_OFF };
+        for (int w = 0; w < 5; w++)
+            for (int a = 0; a <= 1; a++)
+            {
+                const bool expected = (all[w] == SHOWN_WHITE_NONE) && a == 1;
+                const bool got = PatchListLevelsDEHidden(all[w], a != 0);
+                if (got != expected)
+                    Fail("T62 list point levels dE: choice %d (HDR10 %d) dE hidden %d, expected %d",
+                         (int)all[w], a, (int)got, (int)expected);
+                const bool whole = PatchListLevelsHidden(all[w], a != 0);
+                if (got && whole)
+                    Fail("T62 list point levels dE: choice %d (HDR10 %d) hides the dE and the whole widget", (int)all[w], a);
+                if (all[w] == SHOWN_WHITE_NONE && got == whole)
+                    Fail("T62 list point levels dE: no white (HDR10 %d) gives dE hidden %d and widget hidden %d", a, (int)got, (int)whole);
+            }
+    }
+
+    // 25. The white a user list point's dE is normalized by outside the main
+    // grid - the 3D viewer, the PDF report and the CSV/XLS sheet
+    // (ListPointDEWhiteY). SHOWN_WHITE_CALLER: the caller's own white, bit for
+    // bit, whatever the chosen white holds; a chosen white: its Y, whatever the
+    // caller's; no white, or a chosen white with no positive Y: FALSE and the
+    // white untouched. Every built-in set and a measured prime white reach
+    // SHOWN_WHITE_CALLER through ChooseListPointWhite, so keep their white.
+    static void CheckListPointDEWhite()
+    {
+        const double kUntouched = -12345.678;
+        const CColor listWhite(95.25, 87.5, 101.75);
+        const double callers[4] = { 101.3, 0.0, -1.0, 1e-300 };
+        for (int c = 0; c < 4; c++)
+        {
+            double y = kUntouched;
+            if (!ListPointDEWhiteY(SHOWN_WHITE_CALLER, listWhite, callers[c], &y) || y != callers[c])
+                Fail("T62 list point dE white: caller white %.17g gives %.17g, expected it unchanged", callers[c], y);
+            const ShownWhiteSource chosen[3] = { SHOWN_WHITE_LIST, SHOWN_WHITE_GRAY_SCALE, SHOWN_WHITE_ON_OFF };
+            for (int w = 0; w < 3; w++)
+            {
+                y = kUntouched;
+                if (!ListPointDEWhiteY(chosen[w], listWhite, callers[c], &y) || y != 87.5)
+                    Fail("T62 list point dE white: choice %d (caller %.17g) gives %.17g, expected the chosen 87.5", (int)chosen[w], callers[c], y);
+                const CColor noY[2] = { CColor(95.0, 0.0, 108.0), noDataColor };
+                for (int z = 0; z < 2; z++)
+                {
+                    y = kUntouched;
+                    if (ListPointDEWhiteY(chosen[w], noY[z], callers[c], &y) || y != kUntouched)
+                        Fail("T62 list point dE white: choice %d with a white of no Y (%d) gives a white %.17g", (int)chosen[w], z, y);
+                }
+            }
+            y = kUntouched;
+            if (ListPointDEWhiteY(SHOWN_WHITE_NONE, listWhite, callers[c], &y) || y != kUntouched)
+                Fail("T62 list point dE white: no white (caller %.17g) gives a white %.17g", callers[c], y);
+        }
+        // Built-in sets and HDTVa/HDTVb (not a user list, or special), and a
+        // measured prime white: the caller's white, for every other fact.
+        for (int f = 0; f < 64; f++)
+        {
+            const bool has = (f & 1) != 0, full = (f & 2) != 0, gray = (f & 4) != 0, onoff = (f & 8) != 0;
+            const bool fixedCases[3][3] = { { false, false, (f & 16) != 0 }, { true, true, (f & 16) != 0 }, { true, (f & 32) != 0, true } };
+            for (int k = 0; k < 3; k++)
+            {
+                const ShownWhiteSource ws = ChooseListPointWhite(fixedCases[k][0], fixedCases[k][1], fixedCases[k][2], has, full, gray, onoff);
+                double y = kUntouched;
+                if (!ListPointDEWhiteY(ws, listWhite, 101.3, &y) || y != 101.3)
+                    Fail("T62 list point dE white: case %d facts %d gives %.17g, expected the caller's 101.3", k, f, y);
+            }
+        }
+    }
+
+    // 26. Which readings the list's views read (ChooseListReadings) and what
+    // the gray ramp and the primary set built from them hold during a re-run
+    // of one list, patch by patch (BuildShownListGrayRamp, BuildListPrimarySet):
+    // during the run this run's readings only - a row it has not read has
+    // nothing, never the previous run's reading - and the white alone the
+    // previous run's until this run reads one, carried, never a point; outside
+    // a run the stored readings, with nothing carried.
+    static void CheckListReadings()
+    {
+        const CColor a(1.0, 2.0, 3.0), b(4.0, 5.0, 6.0);
+        const CColor live[2] = { a, a }, stored[3] = { b, b, b };
+        struct Case { bool run; const CColor* live; int nLive; bool wantRun; const char* what; };
+        const Case cases[] = {
+            { true,  live, 2, true,  "a run with live readings" },
+            { true,  live, 0, false, "a run with no live readings" },
+            { true,  NULL, 2, false, "a run with no live array" },
+            { false, live, 2, false, "outside a run" },
+        };
+        for (int c = 0; c < (int)(sizeof(cases) / sizeof(cases[0])); c++)
+        {
+            const ListReadings r = ChooseListReadings(cases[c].run, cases[c].live, cases[c].nLive, stored, 3);
+            const CColor* want = cases[c].wantRun ? live : stored;
+            const int wantN = cases[c].wantRun ? 2 : 3;
+            if (r.run != cases[c].wantRun || r.readings != want || r.count != wantN)
+                Fail("T62 list readings: %s gives run %d count %d (%s), expected run %d count %d (%s)", cases[c].what,
+                     (int)r.run, r.count, r.readings == live ? "live" : r.readings == stored ? "stored" : "other",
+                     (int)cases[c].wantRun, wantN, cases[c].wantRun ? "live" : "stored");
+        }
+        {
+            const ListReadings r = ChooseListReadings(false, NULL, 0, NULL, 0);
+            if (r.run || r.readings != NULL || r.count != 0)
+                Fail("T62 list readings: nothing stored outside a run gives readings");
+        }
+
+        // A 10-bit legal list: black, 50% gray, white, red, green.
+        std::vector<CsvPatchRow> rows;
+        rows.push_back(Row(64, 64, 64, 10, CSV_RANGE_LEGAL));
+        rows.push_back(Row(502, 502, 502, 10, CSV_RANGE_LEGAL));
+        rows.push_back(Row(940, 940, 940, 10, CSV_RANGE_LEGAL));
+        rows.push_back(ColorRow(PATCH_COLOR_RED, 940, 64, 10, CSV_RANGE_LEGAL));
+        rows.push_back(ColorRow(PATCH_COLOR_GREEN, 940, 64, 10, CSV_RANGE_LEGAL));
+        const int n = (int)rows.size();
+        const CColor oldRow[5] = { CColor(0.05, 0.06, 0.07), CColor(20.0, 21.0, 22.0), CColor(80.0, 84.0, 90.0), CColor(35.0, 18.0, 1.5), CColor(30.0, 60.0, 9.0) };
+        const CColor newRow[5] = { CColor(0.08, 0.09, 0.1), CColor(22.0, 23.0, 24.0), CColor(95.0, 100.0, 108.0), CColor(41.0, 21.0, 2.0), CColor(36.0, 72.0, 12.0) };
+        const CColor kSentinel(7.0, 8.0, 9.0);
+        for (int prior = 0; prior <= 1; prior++)
+        {
+            std::vector<CColor> st(n, noDataColor), lv(n, noDataColor);
+            if (prior)
+                for (int i = 0; i < n; i++)
+                    st[i] = oldRow[i];
+            for (int filled = 0; filled <= n + 1; filled++)
+            {
+                const bool run = filled <= n;	// filled n + 1: the same readings outside a run
+                for (int i = 0; i < n; i++)
+                    lv[i] = (i < filled) ? newRow[i] : noDataColor;
+                const ListReadings shown = ChooseListReadings(run, &lv[0], n, &st[0], n);
+                // What the views read, row by row.
+                for (int i = 0; i < n; i++)
+                {
+                    const CColor& want = run ? ((i < filled) ? newRow[i] : noDataColor) : st[i];
+                    if (shown.readings[i].isValid() != want.isValid() || (want.isValid() && !SameXYZ(shown.readings[i], want)))
+                        Fail("T62 list readings: prior %d, %d read (run %d), row %d is Y %.17g (valid %d), expected Y %.17g (valid %d)",
+                             prior, filled, (int)run, i, shown.readings[i].GetY(), (int)shown.readings[i].isValid(), want.GetY(), (int)want.isValid());
+                }
+                // The gray ramp: this run's grays only; the white this run's once
+                // read, else the stored one carried (re-run), else none.
+                GrayRamp ramp;
+                BuildShownListGrayRamp(&rows[0], n, shown, &st[0], n, &ramp);
+                const int readGrays = run ? (filled < 3 ? filled : 3) : (prior ? 3 : 0);
+                if ((int)ramp.points.size() != readGrays)
+                    Fail("T62 list readings: prior %d, %d read (run %d), %d gray points, expected %d", prior, filled, (int)run, (int)ramp.points.size(), readGrays);
+                for (int p = 0; p < (int)ramp.points.size(); p++)
+                {
+                    const CColor& want = run ? newRow[ramp.points[p].firstRow] : st[ramp.points[p].firstRow];
+                    if (!SameXYZ(ramp.points[p].reading, want))
+                        Fail("T62 list readings: prior %d, %d read (run %d), gray point %d is Y %.17g, expected Y %.17g",
+                             prior, filled, (int)run, p, ramp.points[p].reading.GetY(), want.GetY());
+                }
+                const bool runWhite = run && filled >= 3;
+                const CColor* wantWhite = runWhite ? &newRow[2] : (prior ? &oldRow[2] : NULL);
+                const CColor white = GrayRampWhite(ramp, kSentinel);
+                if (!SameXYZ(white, wantWhite ? *wantWhite : kSentinel))
+                    Fail("T62 list readings: prior %d, %d read (run %d), gray white Y %.17g, expected %.17g",
+                         prior, filled, (int)run, white.GetY(), wantWhite ? wantWhite->GetY() : kSentinel.GetY());
+                const bool wantCarried = run && !runWhite && prior;
+                if (ramp.carriedWhite.isValid() != wantCarried || (wantCarried && !SameXYZ(ramp.carriedWhite, oldRow[2])))
+                    Fail("T62 list readings: prior %d, %d read (run %d), carried white valid %d, expected %d",
+                         prior, filled, (int)run, (int)ramp.carriedWhite.isValid(), (int)wantCarried);
+                // The primary set: this run's red and green once read, never the
+                // previous run's while the run is in progress.
+                ListPrimarySet set;
+                BuildListPrimarySet(&rows[0], n, shown.readings, shown.count, &set);
+                for (int c = 0; c < 2; c++)
+                {
+                    const int row = 3 + c;
+                    const bool has = run ? (filled > row) : (prior != 0);
+                    const CColor& want = run ? newRow[row] : oldRow[row];
+                    if (set.entries[c].present != has || (has && !SameXYZ(set.entries[c].reading, want)))
+                        Fail("T62 list readings: prior %d, %d read (run %d), %s present %d Y %.17g, expected present %d Y %.17g",
+                             prior, filled, (int)run, kColor[c], (int)set.entries[c].present, set.entries[c].reading.GetY(), (int)has, has ? want.GetY() : 0.0);
+                }
+            }
+        }
+        // A stored white without light is never carried.
+        {
+            std::vector<CColor> st(n, noDataColor), lv(n, noDataColor);
+            st[2] = CColor(80.0, 0.0, 90.0);
+            lv[1] = newRow[1];
+            GrayRamp ramp;
+            BuildShownListGrayRamp(&rows[0], n, ChooseListReadings(true, &lv[0], n, &st[0], n), &st[0], n, &ramp);
+            if (ramp.carriedWhite.isValid() || !SameXYZ(GrayRampWhite(ramp, kSentinel), kSentinel))
+                Fail("T62 list readings: a stored white with Y 0 was carried");
+        }
+    }
+
+    // 27. When the CIE chart's realtime pass during a run must be a full render
+    // (ShownPrimaryStateChanged): a group's source key, a color's validity or
+    // (both valid) any of its X, Y, Z bit for bit, or the white as
+    // ListPointWhiteChanged judges it; two invalid colors are the same.
+    static void CheckShownPrimaryState()
+    {
+        ShownPrimaryState base;
+        base.primKey = 1; base.secKey = 2;
+        for (int i = 0; i < 3; i++)
+        {
+            base.primaries[i] = CColor(40.0 + i, 20.0 + i, 2.0 + i);
+            base.secondaries[i] = CColor(70.0 + i, 80.0 + i, 10.0 + i);
+        }
+        base.whiteSource = SHOWN_WHITE_LIST;
+        base.white = CColor(95.0, 100.0, 108.0);
+        if (ShownPrimaryStateChanged(base, base))
+            Fail("T62 shown state: an identical state changed");
+        {
+            ShownPrimaryState s = base; s.primKey = 3;
+            if (!ShownPrimaryStateChanged(base, s)) Fail("T62 shown state: a primaries key change not seen");
+            s = base; s.secKey = 0;
+            if (!ShownPrimaryStateChanged(base, s)) Fail("T62 shown state: a secondaries key change not seen");
+        }
+        for (int g = 0; g < 2; g++)
+            for (int i = 0; i < 3; i++)
+                for (int k = 0; k < 4; k++)
+                {
+                    ShownPrimaryState s = base;
+                    CColor& c = g ? s.secondaries[i] : s.primaries[i];
+                    if (k == 0) c.SetX(c.GetX() * (1.0 + 1e-15));
+                    else if (k == 1) c.SetY(c.GetY() * (1.0 + 1e-15));
+                    else if (k == 2) c.SetZ(c.GetZ() * (1.0 + 1e-15));
+                    else c = noDataColor;
+                    if (!ShownPrimaryStateChanged(base, s))
+                        Fail("T62 shown state: %s %d change %d not seen", g ? "secondary" : "primary", i, k);
+                    if (!ShownPrimaryStateChanged(s, base))
+                        Fail("T62 shown state: %s %d change %d not seen backward", g ? "secondary" : "primary", i, k);
+                }
+        {
+            ShownPrimaryState a = base, b = base;
+            a.primaries[1] = noDataColor; b.primaries[1] = noDataColor;
+            if (ShownPrimaryStateChanged(a, b)) Fail("T62 shown state: two missing colors compared as different");
+        }
+        // The white: as ListPointWhiteChanged, for every pair of sources.
+        const ShownWhiteSource all[5] = { SHOWN_WHITE_CALLER, SHOWN_WHITE_LIST, SHOWN_WHITE_NONE, SHOWN_WHITE_GRAY_SCALE, SHOWN_WHITE_ON_OFF };
+        const CColor w2(95.0, 100.5, 108.0);
+        for (int p = 0; p < 5; p++)
+            for (int q = 0; q < 5; q++)
+                for (int o = 0; o < 2; o++)
+                {
+                    ShownPrimaryState a = base, b = base;
+                    a.whiteSource = all[p]; b.whiteSource = all[q];
+                    if (o) b.white = w2;
+                    const bool want = ListPointWhiteChanged(all[p], a.white, all[q], b.white);
+                    if (ShownPrimaryStateChanged(a, b) != want)
+                        Fail("T62 shown state: white %d -> %d (white moved %d) gives %d, expected %d", (int)all[p], (int)all[q], o, (int)!want, (int)want);
+                }
+        // The same pairs against expectations written out, not derived:
+        // [before][after] for an unmoved white, then for a moved one.
+        // Order: CALLER, LIST, NONE, GRAY_SCALE, ON_OFF.
+        const int sameWhite[5][5] = {
+            { 0, 1, 1, 1, 1 },
+            { 1, 0, 1, 1, 1 },
+            { 1, 1, 0, 1, 1 },
+            { 1, 1, 1, 0, 1 },
+            { 1, 1, 1, 1, 0 },
+        };
+        const int movedWhite[5][5] = {
+            { 0, 1, 1, 1, 1 },
+            { 1, 1, 1, 1, 1 },
+            { 1, 1, 0, 1, 1 },
+            { 1, 1, 1, 1, 1 },
+            { 1, 1, 1, 1, 1 },
+        };
+        for (int p = 0; p < 5; p++)
+            for (int q = 0; q < 5; q++)
+                for (int o = 0; o < 2; o++)
+                {
+                    ShownPrimaryState a = base, b = base;
+                    a.whiteSource = all[p]; b.whiteSource = all[q];
+                    if (o) b.white = w2;
+                    const bool want = (o ? movedWhite[p][q] : sameWhite[p][q]) != 0;
+                    if (ShownPrimaryStateChanged(a, b) != want)
+                        Fail("T62 shown state (table): white %d -> %d (white moved %d) gives %d, expected %d", (int)all[p], (int)all[q], o, (int)!want, (int)want);
+                }
+        // A default state differs from one with a key, so a run's first pass is full.
+        ShownPrimaryState fresh;
+        if (!ShownPrimaryStateChanged(fresh, base))
+            Fail("T62 shown state: a default state equals a shown one");
+    }
+
+    // 28. When a view that followed a run of the list redraws on an update it
+    // would skip (ListRunViewStale): it drew during a run and none is in
+    // progress now; never during a run, never for a view that did not draw one.
+    static void CheckListRunViewStale()
+    {
+        for (int k = 0; k < 4; k++)
+        {
+            const bool drew = (k & 1) != 0, run = (k & 2) != 0;
+            if (ListRunViewStale(drew, run) != (drew && !run))
+                Fail("T62 list run stale: drew %d, run %d gives %d", (int)drew, (int)run, (int)ListRunViewStale(drew, run));
+        }
+        // Written out: { drewDuringRun, runInProgress, stale }.
+        const int table[4][3] = {
+            { 0, 0, 0 },
+            { 0, 1, 0 },
+            { 1, 0, 1 },
+            { 1, 1, 0 },
+        };
+        for (int k = 0; k < 4; k++)
+            if ((int)ListRunViewStale(table[k][0] != 0, table[k][1] != 0) != table[k][2])
+                Fail("T62 list run stale (table): drew %d, run %d gives %d, expected %d",
+                     table[k][0], table[k][1], (int)ListRunViewStale(table[k][0] != 0, table[k][1] != 0), table[k][2]);
+    }
+
+    // 29. Which ramp the gray graphs draw (ChooseShownGrayRampSource, and the
+    // whole choice of CMeasure::GetGrayGraphRamp, BuildGrayGraphRamp). The
+    // chooser over all 16 facts, written out; then a re-run of a list whose
+    // grays come last, patch by patch: before any gray is read the ramp is
+    // still the list's, with no point and the previous run's white, so the
+    // gray graphs and the Summary keep that white as the list's points and the
+    // shown primaries do; a first run with nothing read gives the sweep.
+    static void CheckGrayGraphSource()
+    {
+        // [sweepHolds][listHasPoint][carriedUsable][run]: 1 = the list
+        const int want[2][2][2][2] = {
+            { { { 0, 0 }, { 0, 1 } }, { { 1, 1 }, { 1, 1 } } },
+            { { { 0, 0 }, { 0, 0 } }, { { 0, 0 }, { 0, 0 } } },
+        };
+        std::vector<CsvPatchRow> one;
+        one.push_back(Row(502, 502, 502, 10, CSV_RANGE_LEGAL));
+        std::vector<CColor> oneReading(1, CColor(20.0, 21.0, 22.0));
+        for (int k = 0; k < 16; k++)
+        {
+            const int sw = (k >> 3) & 1, pt = (k >> 2) & 1, ca = (k >> 1) & 1, run = k & 1;
+            GrayRamp list;
+            if (pt)
+                BuildListGrayRamp(&one[0], 1, &oneReading[0], 1, &list);
+            else
+                list.source = GRAY_RAMP_LIST;
+            list.carriedWhite = ca ? CColor(80.0, 84.0, 90.0) : noDataColor;
+            const GrayRampSource got = ChooseShownGrayRampSource(sw != 0, list, run != 0);
+            const GrayRampSource expect = want[sw][pt][ca][run] ? GRAY_RAMP_LIST : GRAY_RAMP_SWEEP;
+            if (got != expect)
+                Fail("T62 gray graph source: sweep %d, point %d, carried %d, run %d gives %d, expected %d", sw, pt, ca, run, (int)got, (int)expect);
+            // Outside a run, exactly ChooseGrayRampSource.
+            if (!run && got != ChooseGrayRampSource(sw != 0, pt != 0))
+                Fail("T62 gray graph source: outside a run, facts %d differ from ChooseGrayRampSource", k);
+        }
+        {
+            // A carried white with no light is not a white to keep.
+            GrayRamp list;
+            list.source = GRAY_RAMP_LIST;
+            list.carriedWhite = CColor(80.0, 0.0, 90.0);
+            if (ChooseShownGrayRampSource(false, list, true) != GRAY_RAMP_SWEEP)
+                Fail("T62 gray graph source: a dark carried white kept the empty list ramp");
+        }
+
+        // The list: red, green, then black, 50% gray, white (grays last).
+        std::vector<CsvPatchRow> rows;
+        rows.push_back(ColorRow(PATCH_COLOR_RED, 940, 64, 10, CSV_RANGE_LEGAL));
+        rows.push_back(ColorRow(PATCH_COLOR_GREEN, 940, 64, 10, CSV_RANGE_LEGAL));
+        rows.push_back(Row(64, 64, 64, 10, CSV_RANGE_LEGAL));
+        rows.push_back(Row(502, 502, 502, 10, CSV_RANGE_LEGAL));
+        rows.push_back(Row(940, 940, 940, 10, CSV_RANGE_LEGAL));
+        const int n = (int)rows.size();
+        const CColor oldRow[5] = { CColor(35.0, 18.0, 1.5), CColor(30.0, 60.0, 9.0), CColor(0.05, 0.06, 0.07), CColor(20.0, 21.0, 22.0), CColor(80.0, 84.0, 90.0) };
+        const CColor newRow[5] = { CColor(41.0, 21.0, 2.0), CColor(36.0, 72.0, 12.0), CColor(0.08, 0.09, 0.1), CColor(22.0, 23.0, 24.0), CColor(95.0, 100.0, 108.0) };
+        // A sweep ramp that holds nothing (a document without a gray scale):
+        // three placeholder slots, as a new document's.
+        GrayRamp sweep;
+        sweep.source = GRAY_RAMP_SWEEP;
+        sweep.points.resize(3);
+        struct Step { int prior; int filled; int run; int listSource; int points; double whiteY; int carried; const char* what; };
+        const Step steps[] = {
+            { 1, 0, 1, 1, 0, 84.0,  1, "re-run, nothing read" },
+            { 1, 2, 1, 1, 0, 84.0,  1, "re-run, red and green read" },
+            { 1, 3, 1, 1, 1, 84.0,  1, "re-run, the black read" },
+            { 1, 5, 1, 1, 3, 100.0, 0, "re-run, all read" },
+            { 1, 2, 0, 1, 3, 84.0,  0, "re-run's readings outside a run" },
+            { 0, 0, 1, 0, 3, -1.0,  0, "first run, nothing read" },
+            { 0, 2, 1, 0, 3, -1.0,  0, "first run, red and green read" },
+            { 0, 3, 1, 1, 1, -1.0,  0, "first run, the black read" },
+            { 0, 2, 0, 0, 3, -1.0,  0, "first run's readings outside a run" },
+        };
+        for (int s = 0; s < (int)(sizeof(steps) / sizeof(steps[0])); s++)
+        {
+            std::vector<CColor> st(n, noDataColor), lv(n, noDataColor);
+            if (steps[s].prior)
+                for (int i = 0; i < n; i++)
+                    st[i] = oldRow[i];
+            for (int i = 0; i < steps[s].filled; i++)
+                lv[i] = newRow[i];
+            const ListReadings shown = ChooseListReadings(steps[s].run != 0, &lv[0], n, &st[0], n);
+            GrayRamp ramp;
+            BuildGrayGraphRamp(sweep, false, true, &rows[0], n, shown, &st[0], n, &ramp);
+            const GrayRampSource expect = steps[s].listSource ? GRAY_RAMP_LIST : GRAY_RAMP_SWEEP;
+            if (ramp.source != expect)
+                Fail("T62 gray graph ramp: %s gives source %d, expected %d", steps[s].what, (int)ramp.source, (int)expect);
+            if ((int)ramp.points.size() != steps[s].points)
+                Fail("T62 gray graph ramp: %s gives %d points, expected %d", steps[s].what, (int)ramp.points.size(), steps[s].points);
+            if (steps[s].whiteY >= 0.0 && GrayRampWhite(ramp, noDataColor).GetY() != steps[s].whiteY)
+                Fail("T62 gray graph ramp: %s gives white Y %.17g, expected %.17g", steps[s].what, GrayRampWhite(ramp, noDataColor).GetY(), steps[s].whiteY);
+            if ((int)GrayRampWhiteIsCarried(ramp) != steps[s].carried)
+                Fail("T62 gray graph ramp: %s gives carried %d, expected %d", steps[s].what, (int)GrayRampWhiteIsCarried(ramp), steps[s].carried);
+        }
+        // The sweep when it holds a reading, or without an active band, whatever the list holds.
+        {
+            std::vector<CColor> st(oldRow, oldRow + n), lv(n, noDataColor);
+            const ListReadings shown = ChooseListReadings(true, &lv[0], n, &st[0], n);
+            for (int c = 0; c < 2; c++)
+            {
+                GrayRamp ramp;
+                BuildGrayGraphRamp(sweep, c == 0, c == 1 ? false : true, &rows[0], n, shown, &st[0], n, &ramp);
+                if (ramp.source != GRAY_RAMP_SWEEP || ramp.points.size() != 3 || ramp.carriedWhite.isValid())
+                    Fail("T62 gray graph ramp: %s does not give the sweep", c == 0 ? "a sweep holding a reading" : "no active band");
+            }
+        }
+    }
+}
+
+static void RunT62()
+{
+    printf("T62 primaries and secondaries from a patch list...\n");
+    T62Prim::CheckSixAtFull();
+    T62Prim::CheckLowerLevels();
+    T62Prim::CheckRepeats();
+    T62Prim::CheckShuffled();
+    T62Prim::CheckInvalid();
+    T62Prim::CheckRoles();
+    T62Prim::CheckExtended();
+    T62Prim::CheckChooser();
+    T62Prim::CheckLevelCode();
+    T62Prim::CheckBothLevels();
+    T62Prim::CheckShownChoice();
+    T62Prim::CheckHdr10Groups();
+    T62Prim::CheckPrimaryPage();
+    T62Prim::CheckShownWhite();
+    T62Prim::CheckNoWhite();
+    T62Prim::CheckGroupWhite();
+    T62Prim::CheckWhiteRule();
+    T62Prim::CheckDataRefRows();
+    T62Prim::CheckListPointWhite();
+    T62Prim::CheckListPointRows();
+    T62Prim::CheckListPointWhiteBand();
+    T62Prim::CheckListPointWhiteChanged();
+    T62Prim::CheckListPointLevelsDE();
+    T62Prim::CheckDrivenCodes();
+    T62Prim::CheckListPointDEWhite();
+    T62Prim::CheckListReadings();
+    T62Prim::CheckShownPrimaryState();
+    T62Prim::CheckListRunViewStale();
+    T62Prim::CheckGrayGraphSource();
+}
+
+//////////////////////////////////////////////////////////////////////////
+// T63: what a libharu error during the PDF report export tells the user
+// (libHCFR/PdfErrorRule.h, called by Export.cpp's error_handler). A box that
+// guessed "File already open?" for every error, shown for a missing logo
+// (error 1017, detail 0002), is what this replaces.
+//   (a) the libharu codes (libharu/include/hpdf_error.h) and the C errno
+//       values the mapping is built on, exact;
+//   (b) Classify on every row the export can reach, exact.
+//////////////////////////////////////////////////////////////////////////
+#include "../../libHCFR/PdfErrorRule.h"
+
+namespace T63Pdf
+{
+    static void CheckConstants()
+    {
+        struct { const char * name; long got, expect; } rows[] = {
+            { "HPDF_FAILD_TO_ALLOC_MEM", HPDF_FAILD_TO_ALLOC_MEM, 0x1015 },
+            { "HPDF_FILE_IO_ERROR",      HPDF_FILE_IO_ERROR,      0x1016 },
+            { "HPDF_FILE_OPEN_ERROR",    HPDF_FILE_OPEN_ERROR,    0x1017 },
+            { "ENOENT",                  ENOENT,                  2 },
+            { "EACCES",                  EACCES,                  13 },
+        };
+        for (auto & r : rows)
+            if (r.got != r.expect)
+                Fail("T63(a) %s = 0x%lX, expected 0x%lX", r.name, r.got, r.expect);
+    }
+
+    static void CheckClassify()
+    {
+        using namespace PdfErrorRule;
+        struct { const char * what; unsigned long errorNo, detailNo; bool saving; Cause expect; } rows[] = {
+            { "report open in a PDF viewer (sharing violation)", 0x1017, 13, true,  OutputInUse },
+            { "report folder does not exist",                    0x1017, 2,  true,  OutputFolderMissing },
+            { "report name refused (EINVAL)",                    0x1017, 22, true,  OutputCannotOpen },
+            { "report open failed, no errno",                    0x1017, 0,  true,  OutputCannotOpen },
+            { "write to the report failed (ferror flag)",        0x1016, 1,  true,  OutputWriteFailed },
+            { "write to the report failed, flag 0",              0x1016, 0,  true,  OutputWriteFailed },
+            { "open error outside the save (the old box)",       0x1017, 2,  false, Other },
+            { "access error outside the save",                   0x1017, 13, false, Other },
+            { "read error outside the save",                     0x1016, 1,  false, Other },
+            { "out of memory while building",                    0x1015, 0,  false, OutOfMemory },
+            { "out of memory while saving",                      0x1015, 0,  true,  OutOfMemory },
+            { "invalid document while saving",                   0x1025, 0,  true,  Other },
+            { "damaged PNG",                                     0x103B, 0,  false, Other },
+        };
+        for (auto & r : rows)
+        {
+            Cause got = Classify(r.errorNo, r.detailNo, r.saving);
+            if (got != r.expect)
+                Fail("T63(b) %s: Classify(0x%04lX, 0x%04lX, saving=%d) = %d, expected %d",
+                     r.what, r.errorNo, r.detailNo, r.saving, (int)got, (int)r.expect);
+        }
+    }
+}
+
+static void RunT63()
+{
+    printf("T63 PDF export error causes...\n");
+    T63Pdf::CheckConstants();
+    T63Pdf::CheckClassify();
+}
+
+//////////////////////////////////////////////////////////////////////////
+// T64 - dE ITP per ITU-R BT.2124-0 (libHCFR/DeltaEITP.h).
+// Pure assertions, no golden file. The expected values come from the
+// Recommendation's printed worked example (Annex 4) where our arithmetic
+// agrees with that print, and otherwise from literal constants produced by an
+// independent implementation of the same text (bench de-itp-2026-11-28,
+// itp_spec.py), printed with %.17g. It also pins HCFR's EXISTING dE form 6
+// ("dICtCp", ColorXYZ::GetDeltaE case 6), which is a different metric and must
+// not move.
+//
+// The Annex 4 worked example does not reproduce at full precision, and this
+// oracle does not pretend it does:
+//  - Step 2 prints the normalized codes rounded to 4 digits,
+//    [0.2893, 0.1964, 0.5689] (201/1023 = 0.19648 is printed as 0.1964), and
+//    step 3's linear RGB [8.753, 2.291, 181.3] is the PQ EOTF of THOSE rounded
+//    values. From the exact codes 296/1023, 201/1023, 582/1023 the EOTF gives
+//    [8.7582, 2.2942, 181.32]. Both are asserted below, each against its own
+//    input.
+//  - Step 4 prints the reference ITP as [0.3554, 0.1346, -0.1613]. Only T
+//    reproduces. I gives 0.35572 (0.3557) from the exact codes and 0.35570
+//    from the printed linear RGB; P gives -0.161395 (-0.1614) from the exact
+//    codes and -0.16142 from the printed linear RGB. The printed I and P are
+//    treated as unconfirmed, and nothing here is tuned toward them.
+//  - The measured ITP [0.3568, 0.1321, -0.1629] reproduces to every printed
+//    digit.
+//  - So the printed result 2.363 is exactly the step-5 formula applied to the
+//    two PRINTED triplets (asserted as such), while the full-precision
+//    end-to-end value for the same inputs is 2.2819 (asserted against the
+//    independent implementation's literal).
+//////////////////////////////////////////////////////////////////////////
+namespace T64Itp
+{
+    // Annex 4: the measured color, X, Y, Z in cd/m2.
+    static const double kMeasXYZ[3] = { 36.0, 15.0, 190.0 };
+    // Annex 4: the 58% PQ BT.709 blue of BT.2111, 10-bit full range codes.
+    static const double kCodes[3] = { 296.0, 201.0, 582.0 };
+    // The reference as X, Y, Z in cd/m2: the PQ EOTF of the exact codes taken
+    // through the inverse of the Annex 2 conversion 1 matrix (itp_spec.py).
+    static const double kRefXYZ[3] = { 36.531539890130624, 14.608682149256083, 192.44016031704678 };
+
+    static bool Near(double got, double want, double tol) { return fabs(got - want) <= tol; }
+
+    static void CheckTriplet(const char* what, const double got[3], const double want[3], double tol)
+    {
+        for (int k = 0; k < 3; ++k)
+            if (!Near(got[k], want[k], tol))
+                Fail("T64%s[%d] = %.17g, expected %.17g (tol %g)", what, k, got[k], want[k], tol);
+    }
+
+    // (a) Annex 2 conversion 3 / Annex 4 step 3: the PQ EOTF.
+    static void CheckLinearRGB()
+    {
+        // The spec's own step-2 values reproduce its step-3 print to every
+        // printed digit (tolerance = half a unit of the last printed digit).
+        static const double printedNorm[3] = { 0.2893, 0.1964, 0.5689 };
+        static const double printedLin[3]  = { 8.753, 2.291, 181.3 };
+        static const double printedTol[3]  = { 0.0005, 0.0005, 0.05 };
+        for (int k = 0; k < 3; ++k)
+        {
+            double v = ItpPQEOTF(printedNorm[k]);
+            if (!Near(v, printedLin[k], printedTol[k]))
+                Fail("T64(a) PQ EOTF(%.4f) = %.17g, spec prints %.4g (tol %g)", printedNorm[k], v, printedLin[k], printedTol[k]);
+        }
+        // From the exact codes: literals from itp_spec.py, tol 1e-9 cd/m2.
+        static const double exactLin[3] = { 8.7581821143652814, 2.2941560775375138, 181.31806454725231 };
+        double lin[3];
+        for (int k = 0; k < 3; ++k)
+            lin[k] = ItpPQEOTF(kCodes[k] / 1023.0);
+        CheckTriplet("(a) PQ EOTF of the exact codes", lin, exactLin, 1e-9);
+        // Round trip through the sign-preserving inverse, tol 1e-12 (signal).
+        for (int k = 0; k < 3; ++k)
+        {
+            double back = ItpPQInverseEOTF(lin[k]);
+            if (!Near(back, kCodes[k] / 1023.0, 1e-12))
+                Fail("T64(a) PQ round trip code %g: %.17g, expected %.17g (tol 1e-12)", kCodes[k], back, kCodes[k] / 1023.0);
+        }
+    }
+
+    // (b) Annex 4 section 2: the measured ITP.
+    static void CheckMeasuredITP()
+    {
+        double itp[3];
+        XYZNitsToITP(kMeasXYZ[0], kMeasXYZ[1], kMeasXYZ[2], itp[0], itp[1], itp[2]);
+        static const double printed[3] = { 0.3568, 0.1321, -0.1629 };
+        CheckTriplet("(b) measured ITP vs the spec's print", itp, printed, 0.00005);
+        static const double exact[3] = { 0.35680193959044193, 0.13209011716295027, -0.16292453794217707 };
+        CheckTriplet("(b) measured ITP vs literal", itp, exact, 1e-12);
+    }
+
+    // (c) Annex 4 step 4: the reference ITP from the exact codes. Only T
+    // agrees with the print; I (0.35572) and P (-0.161395, which rounds to
+    // -0.1614) are asserted against the calculation, not the printed 0.3554
+    // and -0.1613.
+    static void CheckReferenceITP()
+    {
+        double lin[3], itp[3];
+        for (int k = 0; k < 3; ++k)
+            lin[k] = ItpPQEOTF(kCodes[k] / 1023.0);
+        ItpBT2100RGBToITP(lin[0], lin[1], lin[2], itp[0], itp[1], itp[2]);
+        if (!Near(itp[1], 0.1346, 0.00005))
+            Fail("T64(c) reference T = %.17g, spec prints 0.1346 (tol 0.00005)", itp[1]);
+        static const double exact[3] = { 0.35572052505405283, 0.13464668734492197, -0.16139506957522345 };
+        CheckTriplet("(c) reference ITP from codes vs literal", itp, exact, 1e-12);
+        // The same reference entered as X, Y, Z (the form the app will pass)
+        // lands on the same ITP: the literal kRefXYZ and Annex 2 agree.
+        double itp2[3];
+        XYZNitsToITP(kRefXYZ[0], kRefXYZ[1], kRefXYZ[2], itp2[0], itp2[1], itp2[2]);
+        CheckTriplet("(c) reference ITP from XYZ vs literal", itp2, exact, 1e-12);
+    }
+
+    // (d) Annex 1 step 5 on the two PRINTED triplets: the printed 2.363.
+    static void CheckFormulaStep()
+    {
+        static const double ref[3] = { 0.3554, 0.1346, -0.1613 };
+        static const double mea[3] = { 0.3568, 0.1321, -0.1629 };
+        double dE = DeltaEITPFromITP(ref, mea);
+        if (!Near(dE, 2.363, 0.0005))
+            Fail("T64(d) dE ITP of the printed triplets = %.17g, spec prints 2.363 (tol 0.0005)", dE);
+        if (!Near(dE, 2.362872827724761, 1e-12))
+            Fail("T64(d) dE ITP of the printed triplets = %.17g, expected 2.362872827724761 (tol 1e-12)", dE);
+    }
+
+    // (e) End to end at full precision: 2.2819, not 2.363 (see the header).
+    static void CheckEndToEnd()
+    {
+        double dE = DeltaEITP(kMeasXYZ, kRefXYZ);
+        if (!Near(dE, 2.2819322905434656, 1e-9))
+            Fail("T64(e) dE ITP Annex 4 pair end to end = %.17g, expected 2.2819322905434656 (tol 1e-9)", dE);
+    }
+
+    // (f) identity and (g) symmetry, exact (no tolerance).
+    static void CheckIdentityAndSymmetry()
+    {
+        static const double colors[4][3] = {
+            { 36.0, 15.0, 190.0 },
+            { 36.531539890130624, 14.608682149256083, 192.44016031704678 },
+            { 95.047, 100.0, 108.883 },
+            { -0.02, 0.001, 0.004 },
+        };
+        for (int a = 0; a < 4; ++a)
+        {
+            double self = DeltaEITP(colors[a], colors[a]);
+            if (self != 0.0)
+                Fail("T64(f) dE ITP of color %d with itself = %.17g, expected exactly 0", a, self);
+            for (int b = 0; b < 4; ++b)
+            {
+                double ab = DeltaEITP(colors[a], colors[b]);
+                double ba = DeltaEITP(colors[b], colors[a]);
+                if (ab != ba)
+                    Fail("T64(g) dE ITP(%d,%d) = %.17g but (%d,%d) = %.17g, expected identical", a, b, ab, b, a, ba);
+            }
+        }
+    }
+
+    // (h) Annex 4 section 2: out of the BT.2100 gamut, nothing clamps. A
+    // near-black meter reading with a negative X gives L < 0 (R = -0.0357,
+    // L = -0.00663, M and S positive). Literals from itp_spec.py; the clamped
+    // triplet is the same calculation with L, M, S clamped at 0 before the PQ.
+    static void CheckNoClamp()
+    {
+        static const double oog[3] = { -0.02, 0.001, 0.004 };
+        double itp[3];
+        XYZNitsToITP(oog[0], oog[1], oog[2], itp[0], itp[1], itp[2]);
+        for (int k = 0; k < 3; ++k)
+            if (!std::isfinite(itp[k]))
+                Fail("T64(h) out-of-gamut ITP[%d] = %.17g, expected finite", k, itp[k]);
+        static const double exact[3] = { -0.00099652201911498185, -0.029394718558715352, -0.14360850371275666 };
+        CheckTriplet("(h) out-of-gamut ITP vs unclamped literal", itp, exact, 1e-12);
+        static const double clamped[3] = { 0.0077275638464219054, -0.015316054600903144, -0.067217374891139006 };
+        double dE = DeltaEITPFromITP(itp, clamped);
+        if (!(dE > 50.0) || !Near(dE, 56.279517511452589, 1e-9))
+            Fail("T64(h) dE ITP unclamped vs clamped = %.17g, expected 56.279517511452589 (tol 1e-9; must not be ~0)", dE);
+    }
+
+    // (i) Annex 1 step 5 weights: a pure I, T or P difference d gives 720 d.
+    static void CheckPureAxes()
+    {
+        static const double base[3] = { 0.30, 0.01, -0.02 };
+        static const char* axis[3] = { "I", "T", "P" };
+        for (int k = 0; k < 3; ++k)
+        {
+            double other[3] = { base[0], base[1], base[2] };
+            other[k] += 0.001;
+            double dE = DeltaEITPFromITP(base, other);
+            if (!Near(dE, 0.72, 1e-12))
+                Fail("T64(i) pure %s difference 0.001: dE ITP = %.17g, expected 0.72 (tol 1e-12)", axis[k], dE);
+        }
+    }
+
+    // (j) Absolute level matters: the same pair scaled by 1.07 (both sides)
+    // gives a different value. Literal from itp_spec.py.
+    static void CheckAbsoluteLevel()
+    {
+        const double k = 1.07;
+        double m[3], r[3];
+        for (int i = 0; i < 3; ++i) { m[i] = kMeasXYZ[i] * k; r[i] = kRefXYZ[i] * k; }
+        double scaled = DeltaEITP(m, r);
+        double base = DeltaEITP(kMeasXYZ, kRefXYZ);
+        if (!Near(scaled, 2.2956178362714037, 1e-9))
+            Fail("T64(j) dE ITP of the pair x1.07 = %.17g, expected 2.2956178362714037 (tol 1e-9)", scaled);
+        if (!(fabs(scaled - base) > 0.01))
+            Fail("T64(j) dE ITP x1.07 = %.17g vs x1 = %.17g: expected them to differ by > 0.01", scaled, base);
+    }
+
+    // (k) Pin of the EXISTING dE form 6 ("dICtCp") on the Annex 4 pair. In
+    // GetDeltaE case 6 the measured side is scaled by YWhiteRef and the
+    // reference side by YWhite; passing 1.0 for both makes each side enter
+    // ColorICtCp in true cd/m2. BT.2020 color reference (UHDTV2), isGS false,
+    // no gray-world weight. The value is the one observed from the code as it
+    // stands (and agrees with a Python re-reading of case 6 to 1e-15); it is a
+    // pin, not a claim of correctness: form 6 is not BT.2124.
+    static void CheckForm6Pin()
+    {
+        CColorReference bt2020(UHDTV2);
+        ColorXYZ meas(kMeasXYZ[0], kMeasXYZ[1], kMeasXYZ[2]);
+        ColorXYZ ref(kRefXYZ[0], kRefXYZ[1], kRefXYZ[2]);
+        const double pinned = 0.88263122266434491;
+        double dE6 = meas.GetDeltaE(1.0, ref, 1.0, bt2020, 6, false, 0);
+        if (!Near(dE6, pinned, 1e-9))
+            Fail("T64(k) form 6 (dICtCp) on the Annex 4 pair = %.17g, pinned %.17g (tol 1e-9)", dE6, pinned);
+    }
+
+    // (l) Forms 0-6 frozen bit for bit. ColorXYZ::GetDeltaE and GetDeltaLCH
+    // (dE, dL, dC, dH) over a fixed table - 3 color pairs x 3 color standards
+    // (HDTV, UHDTV2, HDTVa) x gray-world weight 0..3 x isGS off/on x forms 0..6
+    // = 504 rows - were recorded with %.17g on 83b5fc13, BEFORE form 7 was
+    // added to Color.cpp, and are compared here with == (no tolerance): adding
+    // form 7 must not move any of them.
+    struct FrozenPair { double m[3]; double r[3]; double yWhite; double yWhiteRef; };
+    static const FrozenPair kFrozenPairs[3] = {
+        { { 36.0, 15.0, 190.0 }, { 0.36531539890130624, 0.14608682149256083, 1.9244016031704678 }, 100.0, 1.0 },
+        { { 47.5, 50.0, 54.4 },  { 0.4277, 0.45, 0.49 },                                        100.0, 1.0 },
+        { { 20.0, 10.0, 5.0 },   { 0.0021, 0.0010, 0.0004 },                                   95.0, 0.87 },
+    };
+    static const ColorStandard kFrozenStd[3] = { HDTV, UHDTV2, HDTVa };
+    static const double kFrozen[] = { 1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        4.577991716452912, 0.54069753313886082, 4.1023803153889418, 1.9586041155573923,
+        0.94021177516348742, 0.54069753313886082, 0.46327186308387525, 0.61402242686112207,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.4116528062365588, 0.52553748772679698, 0.99950754210109283, 0.8470883470054289,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.3305615057252669, 1.0729592516710174, 0.78350962982474126, 0.072560490236468489,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        4.577991716452912, 0.54069753313886082, 4.1023803153889418, 1.9586041155573923,
+        0.94021177516348742, 0.54069753313886082, 0.46327186308387525, 0.61402242686112207,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.4116528062365588, 0.52553748772679698, 0.99950754210109283, 0.8470883470054289,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        1.3305615057252669, 1.0729592516710174, 0.78350962982474126, 0.072560490236468489,
+        3.7538159541156055, 1.0176317188215336, 3.0785959143955708, 1.8915092117375707,
+        8.6161102902023341, 1.0176317188215336, 7.7209753619067669, 3.6862340781083844,
+        1.3328448686058243, 1.0176317188215336, 0.48991275359712644, 0.70773344027259966,
+        1.2386178241816477, 0.5850625727630987, 0.49537327280502608, 1.0906826957348634,
+        2.2643363058120589, 0.6892529377570894, 1.6454380094993601, 1.3945189315698112,
+        1.2386178241816477, 0.5850625727630987, 0.49537327280502608, 1.0906826957348634,
+        1.0292757917548463, 0.78672752379452149, 0.64257883118256087, 0.16601477197153436,
+        3.7538159541156055, 1.0176317188215336, 3.0785959143955708, 1.8915092117375707,
+        8.6161102902023341, 1.0176317188215336, 7.7209753619067669, 3.6862340781083844,
+        1.3328448686058243, 1.0176317188215336, 0.48991275359712644, 0.70773344027259966,
+        1.2386178241816477, 0.5850625727630987, 0.49537327280502608, 1.0906826957348634,
+        2.2643363058120589, 0.6892529377570894, 1.6454380094993601, 1.3945189315698112,
+        3.7538159541156055, 1.0176317188215336, 3.0785959143955708, 1.8915092117375707,
+        1.0292757917548463, 0.78672752379452149, 0.64257883118256087, 0.16601477197153436,
+        5.7960248341993701, 1.4676789092015383, 4.6369668652685334, 3.1525165802169113,
+        12.42658136376537, 1.4676789092015383, 11.135573398063912, 5.3164695152043464,
+        1.7212129663105435, 1.4676789092015383, 0.49990641098962307, 0.74738629578819327,
+        1.318713612255433, 0.5854283067672017, 0.5055932707330465, 1.1878011585176009,
+        3.0767777691524159, 0.87126166336613253, 2.251129887736234, 1.9078466351464545,
+        1.318713612255433, 0.5854283067672017, 0.5055932707330465, 1.1878011585176009,
+        0.83958989267777873, 0.61597276991931516, 0.53955139616503445, 0.18539963727303377,
+        5.7960248341993701, 1.4676789092015383, 4.6369668652685334, 3.1525165802169113,
+        12.42658136376537, 1.4676789092015383, 11.135573398063912, 5.3164695152043464,
+        1.7212129663105435, 1.4676789092015383, 0.49990641098962307, 0.74738629578819327,
+        1.318713612255433, 0.5854283067672017, 0.5055932707330465, 1.1878011585176009,
+        3.0767777691524159, 0.87126166336613253, 2.251129887736234, 1.9078466351464545,
+        5.7960248341993701, 1.4676789092015383, 4.6369668652685334, 3.1525165802169113,
+        0.83958989267777873, 0.61597276991931516, 0.53955139616503445, 0.18539963727303377,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        4.577991716452912, 0.54069753313886082, 4.1023803153889418, 1.9586041155573923,
+        0.94021177516348742, 0.54069753313886082, 0.46327186308387525, 0.61402242686112207,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.4116528062365588, 0.52553748772679698, 0.99950754210109283, 0.8470883470054289,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.3305615057252669, 1.0729592516710174, 0.78350962982474126, 0.072560490236468489,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        4.577991716452912, 0.54069753313886082, 4.1023803153889418, 1.9586041155573923,
+        0.94021177516348742, 0.54069753313886082, 0.46327186308387525, 0.61402242686112207,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.4116528062365588, 0.52553748772679698, 0.99950754210109283, 0.8470883470054289,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        1.3305615057252669, 1.0729592516710174, 0.78350962982474126, 0.072560490236468489,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        4.577991716452912, 0.54069753313886082, 4.1023803153889418, 1.9586041155573923,
+        0.94021177516348742, 0.54069753313886082, 0.46327186308387525, 0.61402242686112207,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.4116528062365588, 0.52553748772679698, 0.99950754210109283, 0.8470883470054289,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        0.88263122266434491, 0.51824125334453797, 0.61312207275247221, 0.36680403822415997,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        4.577991716452912, 0.54069753313886082, 4.1023803153889418, 1.9586041155573923,
+        0.94021177516348742, 0.54069753313886082, 0.46327186308387525, 0.61402242686112207,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.4116528062365588, 0.52553748772679698, 0.99950754210109283, 0.8470883470054289,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        0.88263122266434491, 0.51824125334453797, 0.61312207275247221, 0.36680403822415997,
+        3.7538159541156055, 1.0176317188215336, 3.0785959143955708, 1.8915092117375707,
+        8.6161102902023341, 1.0176317188215336, 7.7209753619067669, 3.6862340781083844,
+        1.3328448686058243, 1.0176317188215336, 0.48991275359712644, 0.70773344027259966,
+        1.2386178241816477, 0.5850625727630987, 0.49537327280502608, 1.0906826957348634,
+        2.2643363058120589, 0.6892529377570894, 1.6454380094993601, 1.3945189315698112,
+        1.2386178241816477, 0.5850625727630987, 0.49537327280502608, 1.0906826957348634,
+        0.69079134360023964, 0.38729106163635674, 0.49280049919461, 0.29042379717087785,
+        3.7538159541156055, 1.0176317188215336, 3.0785959143955708, 1.8915092117375707,
+        8.6161102902023341, 1.0176317188215336, 7.7209753619067669, 3.6862340781083844,
+        1.3328448686058243, 1.0176317188215336, 0.48991275359712644, 0.70773344027259966,
+        1.2386178241816477, 0.5850625727630987, 0.49537327280502608, 1.0906826957348634,
+        2.2643363058120589, 0.6892529377570894, 1.6454380094993601, 1.3945189315698112,
+        3.7538159541156055, 1.0176317188215336, 3.0785959143955708, 1.8915092117375707,
+        0.69079134360023964, 0.38729106163635674, 0.49280049919461, 0.29042379717087785,
+        5.7960248341993701, 1.4676789092015383, 4.6369668652685334, 3.1525165802169113,
+        12.42658136376537, 1.4676789092015383, 11.135573398063912, 5.3164695152043464,
+        1.7212129663105435, 1.4676789092015383, 0.49990641098962307, 0.74738629578819327,
+        1.318713612255433, 0.5854283067672017, 0.5055932707330465, 1.1878011585176009,
+        3.0767777691524159, 0.87126166336613253, 2.251129887736234, 1.9078466351464545,
+        1.318713612255433, 0.5854283067672017, 0.5055932707330465, 1.1878011585176009,
+        0.56444233446504877, 0.30673159495515634, 0.40977491604745175, 0.2378978683614541,
+        5.7960248341993701, 1.4676789092015383, 4.6369668652685334, 3.1525165802169113,
+        12.42658136376537, 1.4676789092015383, 11.135573398063912, 5.3164695152043464,
+        1.7212129663105435, 1.4676789092015383, 0.49990641098962307, 0.74738629578819327,
+        1.318713612255433, 0.5854283067672017, 0.5055932707330465, 1.1878011585176009,
+        3.0767777691524159, 0.87126166336613253, 2.251129887736234, 1.9078466351464545,
+        5.7960248341993701, 1.4676789092015383, 4.6369668652685334, 3.1525165802169113,
+        0.56444233446504877, 0.30673159495515634, 0.40977491604745175, 0.2378978683614541,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        4.577991716452912, 0.54069753313886082, 4.1023803153889418, 1.9586041155573923,
+        0.94021177516348742, 0.54069753313886082, 0.46327186308387525, 0.61402242686112207,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.4116528062365588, 0.52553748772679698, 0.99950754210109283, 0.8470883470054289,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        0.88263122266434491, 0.51824125334453797, 0.61312207275247221, 0.36680403822415997,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        4.577991716452912, 0.54069753313886082, 4.1023803153889418, 1.9586041155573923,
+        0.94021177516348742, 0.54069753313886082, 0.46327186308387525, 0.61402242686112207,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.4116528062365588, 0.52553748772679698, 0.99950754210109283, 0.8470883470054289,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        0.88263122266434491, 0.51824125334453797, 0.61312207275247221, 0.36680403822415997,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        4.577991716452912, 0.54069753313886082, 4.1023803153889418, 1.9586041155573923,
+        0.94021177516348742, 0.54069753313886082, 0.46327186308387525, 0.61402242686112207,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.4116528062365588, 0.52553748772679698, 0.99950754210109283, 0.8470883470054289,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.3305615057252669, 1.0729592516710174, 0.78350962982474126, 0.072560490236468489,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        4.577991716452912, 0.54069753313886082, 4.1023803153889418, 1.9586041155573923,
+        0.94021177516348742, 0.54069753313886082, 0.46327186308387525, 0.61402242686112207,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.4116528062365588, 0.52553748772679698, 0.99950754210109283, 0.8470883470054289,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        1.3305615057252669, 1.0729592516710174, 0.78350962982474126, 0.072560490236468489,
+        3.7538159541156055, 1.0176317188215336, 3.0785959143955708, 1.8915092117375707,
+        8.6161102902023341, 1.0176317188215336, 7.7209753619067669, 3.6862340781083844,
+        1.3328448686058243, 1.0176317188215336, 0.48991275359712644, 0.70773344027259966,
+        1.2386178241816477, 0.5850625727630987, 0.49537327280502608, 1.0906826957348634,
+        2.2643363058120589, 0.6892529377570894, 1.6454380094993601, 1.3945189315698112,
+        1.2386178241816477, 0.5850625727630987, 0.49537327280502608, 1.0906826957348634,
+        1.0292757917548463, 0.78672752379452149, 0.64257883118256087, 0.16601477197153436,
+        3.7538159541156055, 1.0176317188215336, 3.0785959143955708, 1.8915092117375707,
+        8.6161102902023341, 1.0176317188215336, 7.7209753619067669, 3.6862340781083844,
+        1.3328448686058243, 1.0176317188215336, 0.48991275359712644, 0.70773344027259966,
+        1.2386178241816477, 0.5850625727630987, 0.49537327280502608, 1.0906826957348634,
+        2.2643363058120589, 0.6892529377570894, 1.6454380094993601, 1.3945189315698112,
+        3.7538159541156055, 1.0176317188215336, 3.0785959143955708, 1.8915092117375707,
+        1.0292757917548463, 0.78672752379452149, 0.64257883118256087, 0.16601477197153436,
+        5.7960248341993701, 1.4676789092015383, 4.6369668652685334, 3.1525165802169113,
+        12.42658136376537, 1.4676789092015383, 11.135573398063912, 5.3164695152043464,
+        1.7212129663105435, 1.4676789092015383, 0.49990641098962307, 0.74738629578819327,
+        1.318713612255433, 0.5854283067672017, 0.5055932707330465, 1.1878011585176009,
+        3.0767777691524159, 0.87126166336613253, 2.251129887736234, 1.9078466351464545,
+        1.318713612255433, 0.5854283067672017, 0.5055932707330465, 1.1878011585176009,
+        0.83958989267777873, 0.61597276991931516, 0.53955139616503445, 0.18539963727303377,
+        5.7960248341993701, 1.4676789092015383, 4.6369668652685334, 3.1525165802169113,
+        12.42658136376537, 1.4676789092015383, 11.135573398063912, 5.3164695152043464,
+        1.7212129663105435, 1.4676789092015383, 0.49990641098962307, 0.74738629578819327,
+        1.318713612255433, 0.5854283067672017, 0.5055932707330465, 1.1878011585176009,
+        3.0767777691524159, 0.87126166336613253, 2.251129887736234, 1.9078466351464545,
+        5.7960248341993701, 1.4676789092015383, 4.6369668652685334, 3.1525165802169113,
+        0.83958989267777873, 0.61597276991931516, 0.53955139616503445, 0.18539963727303377,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        4.577991716452912, 0.54069753313886082, 4.1023803153889418, 1.9586041155573923,
+        0.94021177516348742, 0.54069753313886082, 0.46327186308387525, 0.61402242686112207,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.4116528062365588, 0.52553748772679698, 0.99950754210109283, 0.8470883470054289,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.3305615057252669, 1.0729592516710174, 0.78350962982474126, 0.072560490236468489,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        4.577991716452912, 0.54069753313886082, 4.1023803153889418, 1.9586041155573923,
+        0.94021177516348742, 0.54069753313886082, 0.46327186308387525, 0.61402242686112207,
+        1.0382701564245049, 0.51492492810064883, 0.46815180556666941, 0.88300165009937315,
+        1.4116528062365588, 0.52553748772679698, 0.99950754210109283, 0.8470883470054289,
+        1.6239598036159895, 0.54069753313886082, 1.4271238102845718, 0.55516596756004333,
+        1.3305615057252669, 1.0729592516710174, 0.78350962982474126, 0.072560490236468489,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        3.1782669808111343, 3.1773668565034114, 0.061986480438369629, 0.043342089829834229,
+        3.1782665705537454, 3.1773668565034114, 0.075478740051788271, 0.0046057022580381444,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        2.4353590250581685, 2.4324747064491721, 0.11827220658191376, 0.0072158552876781541,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        4.8807142456653825, 4.8650223270978543, 0.1552217760204444, 0.3589366307991404,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        3.1782669808111343, 3.1773668565034114, 0.061986480438369629, 0.043342089829834229,
+        3.1782665705537454, 3.1773668565034114, 0.075478740051788271, 0.0046057022580381444,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        2.4353590250581685, 2.4324747064491721, 0.11827220658191376, 0.0072158552876781541,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        4.8807142456653825, 4.8650223270978543, 0.1552217760204444, 0.3589366307991404,
+        5.9833387494745374, 5.9800333778843253, 0.12387183093503426, 0.15556079150517246,
+        5.9817274766924031, 5.9800333778843253, 0.11666302279211838, 0.081572936193730072,
+        5.9817260239194301, 5.9800333778843253, 0.14202779984629074, 0.0086676810720127083,
+        2.3411792937369937, 2.3332816655367234, 0.19187734673083268, 0.010011918125808227,
+        3.5475029787984598, 3.5404926363454114, 0.22249720095885309, 0.013574687228106163,
+        2.3411792937369937, 2.3332816655367234, 0.19187734673083268, 0.010011918125808227,
+        3.9406107325031892, 3.9028206240353214, 0.20855857174721271, 0.50289903944492842,
+        5.9833387494745374, 5.9800333778843253, 0.12387183093503426, 0.15556079150517246,
+        5.9817274766924031, 5.9800333778843253, 0.11666302279211838, 0.081572936193730072,
+        5.9817260239194301, 5.9800333778843253, 0.14202779984629074, 0.0086676810720127083,
+        2.3411792937369937, 2.3332816655367234, 0.19187734673083268, 0.010011918125808227,
+        3.5475029787984598, 3.5404926363454114, 0.22249720095885309, 0.013574687228106163,
+        5.9833387494745374, 5.9800333778843253, 0.12387183093503426, 0.15556079150517246,
+        3.9406107325031892, 3.9028206240353214, 0.20855857174721271, 0.50289903944492842,
+        8.6297689095787593, 8.6247005696776284, 0.18421864774361507, 0.2313331060571861,
+        8.6271438829556359, 8.6247005696776284, 0.16825719449253818, 0.11764853217410831,
+        8.6271408619268968, 8.6247005696776284, 0.20480058779989588, 0.012500166717864551,
+        2.3516085559622355, 2.3352943722238977, 0.27614290262048274, 0.014425424309799369,
+        4.6604805784637779, 4.649387979989938, 0.32076105643217762, 0.019569834942276782,
+        2.3516085559622355, 2.3352943722238977, 0.27614290262048274, 0.014425424309799369,
+        3.2865397638219851, 3.2356864018620657, 0.21826463050301337, 0.53295185435400128,
+        8.6297689095787593, 8.6247005696776284, 0.18421864774361507, 0.2313331060571861,
+        8.6271438829556359, 8.6247005696776284, 0.16825719449253818, 0.11764853217410831,
+        8.6271408619268968, 8.6247005696776284, 0.20480058779989588, 0.012500166717864551,
+        2.3516085559622355, 2.3352943722238977, 0.27614290262048274, 0.014425424309799369,
+        4.6604805784637779, 4.649387979989938, 0.32076105643217762, 0.019569834942276782,
+        8.6297689095787593, 8.6247005696776284, 0.18421864774361507, 0.2313331060571861,
+        3.2865397638219851, 3.2356864018620657, 0.21826463050301337, 0.53295185435400128,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        3.1782669808111343, 3.1773668565034114, 0.061986480438369629, 0.043342089829834229,
+        3.1782665705537454, 3.1773668565034114, 0.075478740051788271, 0.0046057022580381444,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        2.4353590250581685, 2.4324747064491721, 0.11827220658191376, 0.0072158552876781541,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        4.8807142456653825, 4.8650223270978543, 0.1552217760204444, 0.3589366307991404,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        3.1782669808111343, 3.1773668565034114, 0.061986480438369629, 0.043342089829834229,
+        3.1782665705537454, 3.1773668565034114, 0.075478740051788271, 0.0046057022580381444,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        2.4353590250581685, 2.4324747064491721, 0.11827220658191376, 0.0072158552876781541,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        4.8807142456653825, 4.8650223270978543, 0.1552217760204444, 0.3589366307991404,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        3.1782669808111343, 3.1773668565034114, 0.061986480438369629, 0.043342089829834229,
+        3.1782665705537454, 3.1773668565034114, 0.075478740051788271, 0.0046057022580381444,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        2.4353590250581685, 2.4324747064491721, 0.11827220658191376, 0.0072158552876781541,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        4.7823568169091875, 4.782308446449175, 0.017724063167348092, 0.012186256336136347,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        3.1782669808111343, 3.1773668565034114, 0.061986480438369629, 0.043342089829834229,
+        3.1782665705537454, 3.1773668565034114, 0.075478740051788271, 0.0046057022580381444,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        2.4353590250581685, 2.4324747064491721, 0.11827220658191376, 0.0072158552876781541,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        4.7823568169091875, 4.782308446449175, 0.017724063167348092, 0.012186256336136347,
+        5.9833387494745374, 5.9800333778843253, 0.12387183093503426, 0.15556079150517246,
+        5.9817274766924031, 5.9800333778843253, 0.11666302279211838, 0.081572936193730072,
+        5.9817260239194301, 5.9800333778843253, 0.14202779984629074, 0.0086676810720127083,
+        2.3411792937369937, 2.3332816655367234, 0.19187734673083268, 0.010011918125808227,
+        3.5475029787984598, 3.5404926363454114, 0.22249720095885309, 0.013574687228106163,
+        2.3411792937369937, 2.3332816655367234, 0.19187734673083268, 0.010011918125808227,
+        3.785857576439521, 3.7858191580753875, 0.014072825730531147, 0.0096357153259413186,
+        5.9833387494745374, 5.9800333778843253, 0.12387183093503426, 0.15556079150517246,
+        5.9817274766924031, 5.9800333778843253, 0.11666302279211838, 0.081572936193730072,
+        5.9817260239194301, 5.9800333778843253, 0.14202779984629074, 0.0086676810720127083,
+        2.3411792937369937, 2.3332816655367234, 0.19187734673083268, 0.010011918125808227,
+        3.5475029787984598, 3.5404926363454114, 0.22249720095885309, 0.013574687228106163,
+        5.9833387494745374, 5.9800333778843253, 0.12387183093503426, 0.15556079150517246,
+        3.785857576439521, 3.7858191580753875, 0.014072825730531147, 0.0096357153259413186,
+        8.6297689095787593, 8.6247005696776284, 0.18421864774361507, 0.2313331060571861,
+        8.6271438829556359, 8.6247005696776284, 0.16825719449253818, 0.11764853217410831,
+        8.6271408619268968, 8.6247005696776284, 0.20480058779989588, 0.012500166717864551,
+        2.3516085559622355, 2.3352943722238977, 0.27614290262048274, 0.014425424309799369,
+        4.6604805784637779, 4.649387979989938, 0.32076105643217762, 0.019569834942276782,
+        2.3516085559622355, 2.3352943722238977, 0.27614290262048274, 0.014425424309799369,
+        3.1113807915436524, 3.1113491494682943, 0.011588077187811852, 0.0079130624171405706,
+        8.6297689095787593, 8.6247005696776284, 0.18421864774361507, 0.2313331060571861,
+        8.6271438829556359, 8.6247005696776284, 0.16825719449253818, 0.11764853217410831,
+        8.6271408619268968, 8.6247005696776284, 0.20480058779989588, 0.012500166717864551,
+        2.3516085559622355, 2.3352943722238977, 0.27614290262048274, 0.014425424309799369,
+        4.6604805784637779, 4.649387979989938, 0.32076105643217762, 0.019569834942276782,
+        8.6297689095787593, 8.6247005696776284, 0.18421864774361507, 0.2313331060571861,
+        3.1113807915436524, 3.1113491494682943, 0.011588077187811852, 0.0079130624171405706,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        3.1782669808111343, 3.1773668565034114, 0.061986480438369629, 0.043342089829834229,
+        3.1782665705537454, 3.1773668565034114, 0.075478740051788271, 0.0046057022580381444,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        2.4353590250581685, 2.4324747064491721, 0.11827220658191376, 0.0072158552876781541,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        4.7823568169091875, 4.782308446449175, 0.017724063167348092, 0.012186256336136347,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        3.1782669808111343, 3.1773668565034114, 0.061986480438369629, 0.043342089829834229,
+        3.1782665705537454, 3.1773668565034114, 0.075478740051788271, 0.0046057022580381444,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        2.4353590250581685, 2.4324747064491721, 0.11827220658191376, 0.0072158552876781541,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        4.7823568169091875, 4.782308446449175, 0.017724063167348092, 0.012186256336136347,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        3.1782669808111343, 3.1773668565034114, 0.061986480438369629, 0.043342089829834229,
+        3.1782665705537454, 3.1773668565034114, 0.075478740051788271, 0.0046057022580381444,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        2.4353590250581685, 2.4324747064491721, 0.11827220658191376, 0.0072158552876781541,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        4.8807142456653825, 4.8650223270978543, 0.1552217760204444, 0.3589366307991404,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        3.1782669808111343, 3.1773668565034114, 0.061986480438369629, 0.043342089829834229,
+        3.1782665705537454, 3.1773668565034114, 0.075478740051788271, 0.0046057022580381444,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        2.4353590250581685, 2.4324747064491721, 0.11827220658191376, 0.0072158552876781541,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        4.8807142456653825, 4.8650223270978543, 0.1552217760204444, 0.3589366307991404,
+        5.9833387494745374, 5.9800333778843253, 0.12387183093503426, 0.15556079150517246,
+        5.9817274766924031, 5.9800333778843253, 0.11666302279211838, 0.081572936193730072,
+        5.9817260239194301, 5.9800333778843253, 0.14202779984629074, 0.0086676810720127083,
+        2.3411792937369937, 2.3332816655367234, 0.19187734673083268, 0.010011918125808227,
+        3.5475029787984598, 3.5404926363454114, 0.22249720095885309, 0.013574687228106163,
+        2.3411792937369937, 2.3332816655367234, 0.19187734673083268, 0.010011918125808227,
+        3.9406107325031892, 3.9028206240353214, 0.20855857174721271, 0.50289903944492842,
+        5.9833387494745374, 5.9800333778843253, 0.12387183093503426, 0.15556079150517246,
+        5.9817274766924031, 5.9800333778843253, 0.11666302279211838, 0.081572936193730072,
+        5.9817260239194301, 5.9800333778843253, 0.14202779984629074, 0.0086676810720127083,
+        2.3411792937369937, 2.3332816655367234, 0.19187734673083268, 0.010011918125808227,
+        3.5475029787984598, 3.5404926363454114, 0.22249720095885309, 0.013574687228106163,
+        5.9833387494745374, 5.9800333778843253, 0.12387183093503426, 0.15556079150517246,
+        3.9406107325031892, 3.9028206240353214, 0.20855857174721271, 0.50289903944492842,
+        8.6297689095787593, 8.6247005696776284, 0.18421864774361507, 0.2313331060571861,
+        8.6271438829556359, 8.6247005696776284, 0.16825719449253818, 0.11764853217410831,
+        8.6271408619268968, 8.6247005696776284, 0.20480058779989588, 0.012500166717864551,
+        2.3516085559622355, 2.3352943722238977, 0.27614290262048274, 0.014425424309799369,
+        4.6604805784637779, 4.649387979989938, 0.32076105643217762, 0.019569834942276782,
+        2.3516085559622355, 2.3352943722238977, 0.27614290262048274, 0.014425424309799369,
+        3.2865397638219851, 3.2356864018620657, 0.21826463050301337, 0.53295185435400128,
+        8.6297689095787593, 8.6247005696776284, 0.18421864774361507, 0.2313331060571861,
+        8.6271438829556359, 8.6247005696776284, 0.16825719449253818, 0.11764853217410831,
+        8.6271408619268968, 8.6247005696776284, 0.20480058779989588, 0.012500166717864551,
+        2.3516085559622355, 2.3352943722238977, 0.27614290262048274, 0.014425424309799369,
+        4.6604805784637779, 4.649387979989938, 0.32076105643217762, 0.019569834942276782,
+        8.6297689095787593, 8.6247005696776284, 0.18421864774361507, 0.2313331060571861,
+        3.2865397638219851, 3.2356864018620657, 0.21826463050301337, 0.53295185435400128,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        3.1782669808111343, 3.1773668565034114, 0.061986480438369629, 0.043342089829834229,
+        3.1782665705537454, 3.1773668565034114, 0.075478740051788271, 0.0046057022580381444,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        2.4353590250581685, 2.4324747064491721, 0.11827220658191376, 0.0072158552876781541,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        4.8807142456653825, 4.8650223270978543, 0.1552217760204444, 0.3589366307991404,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        3.1782669808111343, 3.1773668565034114, 0.061986480438369629, 0.043342089829834229,
+        3.1782665705537454, 3.1773668565034114, 0.075478740051788271, 0.0046057022580381444,
+        2.3364286879746534, 2.3341871057393107, 0.10218224695709303, 0.0053252040430174013,
+        2.4353590250581685, 2.4324747064491721, 0.11827220658191376, 0.0072158552876781541,
+        3.1788228686642626, 3.1773668565034114, 0.059919737580470742, 0.075261640859123805,
+        4.8807142456653825, 4.8650223270978543, 0.1552217760204444, 0.3589366307991404,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        74.608914465755262, 37.732659097269007, 61.029531990447978, 20.44829528920577,
+        63.882493160461124, 37.732659097269007, 51.511127514553166, 1.9552779917669476,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        99.428037556175454, 73.840820151211361, 66.526518984260207, 2.7731216175207356,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        117.21754917578933, 116.54623114146338, 7.8556869829323386, 9.7579723060361481,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        74.608914465755262, 37.732659097269007, 61.029531990447978, 20.44829528920577,
+        63.882493160461124, 37.732659097269007, 51.511127514553166, 1.9552779917669476,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        99.428037556175454, 73.840820151211361, 66.526518984260207, 2.7731216175207356,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        117.21754917578933, 116.54623114146338, 7.8556869829323386, 9.7579723060361481,
+        255.67315575236827, 80.161027552657799, 242.07994718147651, 18.446446993671966,
+        128.96502877138241, 80.161027552657799, 95.461047827630381, 33.066246466092771,
+        90.782065735988468, 80.161027552657799, 42.518369461367293, 2.7895123842775713,
+        81.186328455992424, 78.203129593384176, 21.730298280648309, 1.812342848000331,
+        164.59848280034612, 156.87089540637533, 49.737053563669328, 3.226176898835281,
+        81.186328455992424, 78.203129593384176, 21.730298280648309, 1.812342848000331,
+        73.156773249164246, 72.366775311928464, 6.250662884049933, 8.7116311154946349,
+        255.67315575236827, 80.161027552657799, 242.07994718147651, 18.446446993671966,
+        128.96502877138241, 80.161027552657799, 95.461047827630381, 33.066246466092771,
+        90.782065735988468, 80.161027552657799, 42.518369461367293, 2.7895123842775713,
+        81.186328455992424, 78.203129593384176, 21.730298280648309, 1.812342848000331,
+        164.59848280034612, 156.87089540637533, 49.737053563669328, 3.226176898835281,
+        255.67315575236827, 80.161027552657799, 242.07994718147651, 18.446446993671966,
+        73.156773249164246, 72.366775311928464, 6.250662884049933, 8.7116311154946349,
+        366.66319460962922, 115.68781851991797, 346.95102277671293, 26.138376415419582,
+        184.53007178832988, 115.68781851991797, 137.35274582818039, 42.448783890330489,
+        124.84252071644016, 115.68781851991797, 46.85985908006365, 2.4773437254231596,
+        87.6919752177715, 84.659299298712526, 22.81011859620461, 1.5440367457886057,
+        223.80612182789227, 216.07621994045769, 58.239869319845695, 2.8922250070837294,
+        87.6919752177715, 84.659299298712526, 22.81011859620461, 1.5440367457886057,
+        52.136538153156245, 51.386302211945583, 4.9514736121180327, 7.2903679362986704,
+        366.66319460962922, 115.68781851991797, 346.95102277671293, 26.138376415419582,
+        184.53007178832988, 115.68781851991797, 137.35274582818039, 42.448783890330489,
+        124.84252071644016, 115.68781851991797, 46.85985908006365, 2.4773437254231596,
+        87.6919752177715, 84.659299298712526, 22.81011859620461, 1.5440367457886057,
+        223.80612182789227, 216.07621994045769, 58.239869319845695, 2.8922250070837294,
+        366.66319460962922, 115.68781851991797, 346.95102277671293, 26.138376415419582,
+        52.136538153156245, 51.386302211945583, 4.9514736121180327, 7.2903679362986704,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        74.608914465755262, 37.732659097269007, 61.029531990447978, 20.44829528920577,
+        63.882493160461124, 37.732659097269007, 51.511127514553166, 1.9552779917669476,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        99.428037556175454, 73.840820151211361, 66.526518984260207, 2.7731216175207356,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        117.21754917578933, 116.54623114146338, 7.8556869829323386, 9.7579723060361481,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        74.608914465755262, 37.732659097269007, 61.029531990447978, 20.44829528920577,
+        63.882493160461124, 37.732659097269007, 51.511127514553166, 1.9552779917669476,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        99.428037556175454, 73.840820151211361, 66.526518984260207, 2.7731216175207356,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        117.21754917578933, 116.54623114146338, 7.8556869829323386, 9.7579723060361481,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        74.608914465755262, 37.732659097269007, 61.029531990447978, 20.44829528920577,
+        63.882493160461124, 37.732659097269007, 51.511127514553166, 1.9552779917669476,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        99.428037556175454, 73.840820151211361, 66.526518984260207, 2.7731216175207356,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        114.69880276153762, 110.0755426432504, 2.4067691468223922, 32.146504148942412,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        74.608914465755262, 37.732659097269007, 61.029531990447978, 20.44829528920577,
+        63.882493160461124, 37.732659097269007, 51.511127514553166, 1.9552779917669476,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        99.428037556175454, 73.840820151211361, 66.526518984260207, 2.7731216175207356,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        114.69880276153762, 110.0755426432504, 2.4067691468223922, 32.146504148942412,
+        255.67315575236827, 80.161027552657799, 242.07994718147651, 18.446446993671966,
+        128.96502877138241, 80.161027552657799, 95.461047827630381, 33.066246466092771,
+        90.782065735988468, 80.161027552657799, 42.518369461367293, 2.7895123842775713,
+        81.186328455992424, 78.203129593384176, 21.730298280648309, 1.812342848000331,
+        164.59848280034612, 156.87089540637533, 49.737053563669328, 3.226176898835281,
+        81.186328455992424, 78.203129593384176, 21.730298280648309, 1.812342848000331,
+        72.25040731887114, 67.084593717301161, 2.0402511491728403, 26.751000332244104,
+        255.67315575236827, 80.161027552657799, 242.07994718147651, 18.446446993671966,
+        128.96502877138241, 80.161027552657799, 95.461047827630381, 33.066246466092771,
+        90.782065735988468, 80.161027552657799, 42.518369461367293, 2.7895123842775713,
+        81.186328455992424, 78.203129593384176, 21.730298280648309, 1.812342848000331,
+        164.59848280034612, 156.87089540637533, 49.737053563669328, 3.226176898835281,
+        255.67315575236827, 80.161027552657799, 242.07994718147651, 18.446446993671966,
+        72.25040731887114, 67.084593717301161, 2.0402511491728403, 26.751000332244104,
+        366.66319460962922, 115.68781851991797, 346.95102277671293, 26.138376415419582,
+        184.53007178832988, 115.68781851991797, 137.35274582818039, 42.448783890330489,
+        124.84252071644016, 115.68781851991797, 46.85985908006365, 2.4773437254231596,
+        87.6919752177715, 84.659299298712526, 22.81011859620461, 1.5440367457886057,
+        223.80612182789227, 216.07621994045769, 58.239869319845695, 2.8922250070837294,
+        87.6919752177715, 84.659299298712526, 22.81011859620461, 1.5440367457886057,
+        51.930376953445816, 47.120779748964353, 1.6994860592176704, 21.760236981960755,
+        366.66319460962922, 115.68781851991797, 346.95102277671293, 26.138376415419582,
+        184.53007178832988, 115.68781851991797, 137.35274582818039, 42.448783890330489,
+        124.84252071644016, 115.68781851991797, 46.85985908006365, 2.4773437254231596,
+        87.6919752177715, 84.659299298712526, 22.81011859620461, 1.5440367457886057,
+        223.80612182789227, 216.07621994045769, 58.239869319845695, 2.8922250070837294,
+        366.66319460962922, 115.68781851991797, 346.95102277671293, 26.138376415419582,
+        51.930376953445816, 47.120779748964353, 1.6994860592176704, 21.760236981960755,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        74.608914465755262, 37.732659097269007, 61.029531990447978, 20.44829528920577,
+        63.882493160461124, 37.732659097269007, 51.511127514553166, 1.9552779917669476,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        99.428037556175454, 73.840820151211361, 66.526518984260207, 2.7731216175207356,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        114.69880276153762, 110.0755426432504, 2.4067691468223922, 32.146504148942412,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        74.608914465755262, 37.732659097269007, 61.029531990447978, 20.44829528920577,
+        63.882493160461124, 37.732659097269007, 51.511127514553166, 1.9552779917669476,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        99.428037556175454, 73.840820151211361, 66.526518984260207, 2.7731216175207356,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        114.69880276153762, 110.0755426432504, 2.4067691468223922, 32.146504148942412,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        74.608914465755262, 37.732659097269007, 61.029531990447978, 20.44829528920577,
+        63.882493160461124, 37.732659097269007, 51.511127514553166, 1.9552779917669476,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        99.428037556175454, 73.840820151211361, 66.526518984260207, 2.7731216175207356,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        117.21754917578933, 116.54623114146338, 7.8556869829323386, 9.7579723060361481,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        74.608914465755262, 37.732659097269007, 61.029531990447978, 20.44829528920577,
+        63.882493160461124, 37.732659097269007, 51.511127514553166, 1.9552779917669476,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        99.428037556175454, 73.840820151211361, 66.526518984260207, 2.7731216175207356,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        117.21754917578933, 116.54623114146338, 7.8556869829323386, 9.7579723060361481,
+        255.67315575236827, 80.161027552657799, 242.07994718147651, 18.446446993671966,
+        128.96502877138241, 80.161027552657799, 95.461047827630381, 33.066246466092771,
+        90.782065735988468, 80.161027552657799, 42.518369461367293, 2.7895123842775713,
+        81.186328455992424, 78.203129593384176, 21.730298280648309, 1.812342848000331,
+        164.59848280034612, 156.87089540637533, 49.737053563669328, 3.226176898835281,
+        81.186328455992424, 78.203129593384176, 21.730298280648309, 1.812342848000331,
+        73.156773249164246, 72.366775311928464, 6.250662884049933, 8.7116311154946349,
+        255.67315575236827, 80.161027552657799, 242.07994718147651, 18.446446993671966,
+        128.96502877138241, 80.161027552657799, 95.461047827630381, 33.066246466092771,
+        90.782065735988468, 80.161027552657799, 42.518369461367293, 2.7895123842775713,
+        81.186328455992424, 78.203129593384176, 21.730298280648309, 1.812342848000331,
+        164.59848280034612, 156.87089540637533, 49.737053563669328, 3.226176898835281,
+        255.67315575236827, 80.161027552657799, 242.07994718147651, 18.446446993671966,
+        73.156773249164246, 72.366775311928464, 6.250662884049933, 8.7116311154946349,
+        366.66319460962922, 115.68781851991797, 346.95102277671293, 26.138376415419582,
+        184.53007178832988, 115.68781851991797, 137.35274582818039, 42.448783890330489,
+        124.84252071644016, 115.68781851991797, 46.85985908006365, 2.4773437254231596,
+        87.6919752177715, 84.659299298712526, 22.81011859620461, 1.5440367457886057,
+        223.80612182789227, 216.07621994045769, 58.239869319845695, 2.8922250070837294,
+        87.6919752177715, 84.659299298712526, 22.81011859620461, 1.5440367457886057,
+        52.136538153156245, 51.386302211945583, 4.9514736121180327, 7.2903679362986704,
+        366.66319460962922, 115.68781851991797, 346.95102277671293, 26.138376415419582,
+        184.53007178832988, 115.68781851991797, 137.35274582818039, 42.448783890330489,
+        124.84252071644016, 115.68781851991797, 46.85985908006365, 2.4773437254231596,
+        87.6919752177715, 84.659299298712526, 22.81011859620461, 1.5440367457886057,
+        223.80612182789227, 216.07621994045769, 58.239869319845695, 2.8922250070837294,
+        366.66319460962922, 115.68781851991797, 346.95102277671293, 26.138376415419582,
+        52.136538153156245, 51.386302211945583, 4.9514736121180327, 7.2903679362986704,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        74.608914465755262, 37.732659097269007, 61.029531990447978, 20.44829528920577,
+        63.882493160461124, 37.732659097269007, 51.511127514553166, 1.9552779917669476,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        99.428037556175454, 73.840820151211361, 66.526518984260207, 2.7731216175207356,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        117.21754917578933, 116.54623114146338, 7.8556869829323386, 9.7579723060361481,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        74.608914465755262, 37.732659097269007, 61.029531990447978, 20.44829528920577,
+        63.882493160461124, 37.732659097269007, 51.511127514553166, 1.9552779917669476,
+        35.446564020488971, 26.084985626280595, 23.96415760502034, 1.3234711999524549,
+        99.428037556175454, 73.840820151211361, 66.526518984260207, 2.7731216175207356,
+        121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
+        117.21754917578933, 116.54623114146338, 7.8556869829323386, 9.7579723060361481 };
+
+    static void CheckForms0to6Frozen()
+    {
+        const int nRows = 3 * 3 * 4 * 2 * 7;
+        const bool record = ( sizeof(kFrozen) / sizeof(kFrozen[0]) ) != (size_t)( nRows * 4 );
+        if (record)
+            Fail("T64(l) frozen table has %d values, expected %d: recording", (int)( sizeof(kFrozen) / sizeof(kFrozen[0]) ), nRows * 4);
+        int row = 0;
+        for (int p = 0; p < 3; ++p)
+            for (int s = 0; s < 3; ++s)
+            {
+                CColorReference cref(kFrozenStd[s]);
+                const FrozenPair & fp = kFrozenPairs[p];
+                ColorXYZ meas(fp.m[0], fp.m[1], fp.m[2]);
+                ColorXYZ ref(fp.r[0], fp.r[1], fp.r[2]);
+                for (int gw = 0; gw <= 3; ++gw)
+                    for (int gs = 0; gs <= 1; ++gs)
+                        for (int form = 0; form <= 6; ++form, ++row)
+                        {
+                            double dC = 0.0, dH = 0.0;
+                            double dE = meas.GetDeltaE(fp.yWhite, ref, fp.yWhiteRef, cref, form, gs != 0, gw);
+                            double dL = meas.GetDeltaLCH(fp.yWhite, ref, fp.yWhiteRef, cref, form, gs != 0, gw, dC, dH);
+                            if (record)
+                            {
+                                printf("T64REC %.17g, %.17g, %.17g, %.17g,\n", dE, dL, dC, dH);
+                                continue;
+                            }
+                            const double * want = &kFrozen[row * 4];
+                            if (dE != want[0] || dL != want[1] || dC != want[2] || dH != want[3])
+                                Fail("T64(l) pair %d std %d gw %d isGS %d form %d: (%.17g, %.17g, %.17g, %.17g), recorded (%.17g, %.17g, %.17g, %.17g)",
+                                     p, s, gw, gs, form, dE, dL, dC, dH, want[0], want[1], want[2], want[3]);
+                        }
+            }
+    }
+
+    // ------------------------------------------------------------------
+    // Formula 7 (dE ITP) as wired into the app.
+    // ------------------------------------------------------------------
+
+    // (m) The real ColorXYZ::GetDeltaE( ..., 7, ... ) equals DeltaEITP on the
+    // true-nits pair, in each spelling the app's dE sites use. The spellings are
+    // written out here from the formulas of CMeasure::GetColorDENorm and
+    // GetPrimaryDENorm (Measure.cpp; CMeasure is app code, not linked here):
+    //   SDR:      reference relative to white = 1, YWhite = measured white,
+    //             YWhiteRef = 1.0 (every family).
+    //   HDR10:    raw reference 1.0 = 10000 cd/m2, tone-mapped diffuse white tm,
+    //             measured white W:
+    //             grid / RGB levels / exports / SatLumShift (markScale form):
+    //               ref * 10000/tm, YWhite = W, YWhiteRef = W * (10000/tm) / 10000
+    //             3D viewer (deScale form): ref * 10000/W, YWhite = W, YWhiteRef = 1
+    //             primaries, diffuse-anchored (GetPrimaryDENorm): the reference is
+    //               diffuse-white relative (raw * 10000/tm, as GetRefPrimary builds
+    //               it for UHDTV3/4), YWhite = W, YWhiteRef = W / tm.
+    // Every one must land on the Annex 4 pair in true cd/m2: (e)'s 2.2819.
+    static double Form7(double yWhite, const double ref[3], double yWhiteRef, ColorStandard st, bool isGS, int gw)
+    {
+        CColorReference cref(st);
+        ColorXYZ meas(kMeasXYZ[0], kMeasXYZ[1], kMeasXYZ[2]);
+        ColorXYZ r(ref[0], ref[1], ref[2]);
+        return meas.GetDeltaE(yWhite, r, yWhiteRef, cref, DE_FORM_ITP, isGS, gw);
+    }
+
+    struct Spelling { const char* name; double ref[3]; double yWhite; double yWhiteRef; };
+
+    static int MakeSpellings(Spelling out[4])
+    {
+        const double tm = 94.37844, W = 203.0, ms = 10000.0 / tm;
+        out[0].name = "SDR (relative reference, YWhite 100)";
+        out[1].name = "HDR10 grid markScale form";
+        out[2].name = "HDR10 3D viewer deScale form";
+        out[3].name = "HDR10 primaries GetPrimaryDENorm form";
+        for (int k = 0; k < 3; ++k)
+        {
+            const double raw = kRefXYZ[k] / 10000.0;
+            out[0].ref[k] = kRefXYZ[k] / 100.0;
+            out[1].ref[k] = raw * ms;
+            out[2].ref[k] = raw * ( 10000.0 / W );
+            out[3].ref[k] = raw * ms;
+        }
+        out[0].yWhite = 100.0; out[0].yWhiteRef = 1.0;
+        out[1].yWhite = W;     out[1].yWhiteRef = W * ms / 10000.0;
+        out[2].yWhite = W;     out[2].yWhiteRef = 1.0;
+        out[3].yWhite = W;     out[3].yWhiteRef = W / tm;
+        return 4;
+    }
+
+    static void CheckForm7GetDeltaE()
+    {
+        Spelling sp[4];
+        const int n = MakeSpellings(sp);
+        double v[4];
+        for (int i = 0; i < n; ++i)
+        {
+            v[i] = Form7(sp[i].yWhite, sp[i].ref, sp[i].yWhiteRef, UHDTV2, false, 0);
+            // the same pair through the pure functions directly
+            double refN[3], measN[3];
+            DeltaEITPNitsFromDEArgs(kMeasXYZ, sp[i].ref, sp[i].yWhite, sp[i].yWhiteRef, measN, refN);
+            double direct = DeltaEITP(measN, refN);
+            if (v[i] != direct)
+                Fail("T64(m) %s: GetDeltaE form 7 = %.17g, DeltaEITP on its nits = %.17g, expected identical", sp[i].name, v[i], direct);
+            if (!Near(v[i], 2.2819322905434656, 1e-9))
+                Fail("T64(m) %s: GetDeltaE form 7 = %.17g, expected the true-nits 2.2819322905434656 (tol 1e-9)", sp[i].name, v[i]);
+        }
+        // the grid and the 3D viewer cannot disagree (they did under form 6)
+        if (!Near(v[1], v[2], 1e-12))
+            Fail("T64(m) HDR10 grid form %.17g vs 3D viewer form %.17g, expected equal (tol 1e-12)", v[1], v[2]);
+    }
+
+    // (n) Gray-world weighting is ignored by formula 7: gw 0..3 identical.
+    // (o) isGS and the color standard do not enter formula 7: identical.
+    static void CheckForm7Invariance()
+    {
+        Spelling sp[4];
+        const int n = MakeSpellings(sp);
+        static const ColorStandard stds[3] = { HDTV, UHDTV2, HDTVa };
+        for (int i = 0; i < n; ++i)
+        {
+            const double base = Form7(sp[i].yWhite, sp[i].ref, sp[i].yWhiteRef, UHDTV2, false, 0);
+            for (int gw = 1; gw <= 3; ++gw)
+            {
+                double v = Form7(sp[i].yWhite, sp[i].ref, sp[i].yWhiteRef, UHDTV2, false, gw);
+                if (v != base)
+                    Fail("T64(n) %s: form 7 with gw %d = %.17g, gw 0 = %.17g, expected identical", sp[i].name, gw, v, base);
+            }
+            for (int s = 0; s < 3; ++s)
+                for (int gs = 0; gs <= 1; ++gs)
+                {
+                    double v = Form7(sp[i].yWhite, sp[i].ref, sp[i].yWhiteRef, stds[s], gs != 0, 0);
+                    if (v != base)
+                        Fail("T64(o) %s: form 7 with std %d isGS %d = %.17g, expected %.17g", sp[i].name, s, gs, v, base);
+                }
+        }
+    }
+
+    // (p) GetDeltaLCH form 7: 720 |dI|, 720 |dT|, 720 |dP| (literals from
+    // itp_spec.py on the Annex 4 pair), whose root sum of squares is the dE.
+    static void CheckForm7Components()
+    {
+        Spelling sp[4];
+        MakeSpellings(sp);
+        CColorReference cref(UHDTV2);
+        ColorXYZ meas(kMeasXYZ[0], kMeasXYZ[1], kMeasXYZ[2]);
+        for (int i = 0; i < 4; ++i)
+        {
+            ColorXYZ r(sp[i].ref[0], sp[i].ref[1], sp[i].ref[2]);
+            double dC = -1.0, dH = -1.0;
+            double dL = meas.GetDeltaLCH(sp[i].yWhite, r, sp[i].yWhiteRef, cref, DE_FORM_ITP, false, 0, dC, dH);
+            const double got[3] = { dL, dC, dH };
+            static const double want[3] = { 0.77861846620015385, 1.8407305310196209, 1.101217224206601 };
+            CheckTriplet("(p) form 7 components", got, want, 1e-9);
+            double dE = meas.GetDeltaE(sp[i].yWhite, r, sp[i].yWhiteRef, cref, DE_FORM_ITP, false, 0);
+            if (!Near(sqrt(dL * dL + dC * dC + dH * dH), dE, 1e-12))
+                Fail("T64(p) %s: components (%.17g, %.17g, %.17g) do not sum to dE %.17g (tol 1e-12)", sp[i].name, dL, dC, dH, dE);
+        }
+    }
+
+    // (q) An index past the list still falls back to CIE2000, as before.
+    static void CheckFormRange()
+    {
+        CColorReference cref(HDTV);
+        ColorXYZ meas(47.5, 50.0, 54.4), ref(0.4277, 0.45, 0.49);
+        const double cie2000 = meas.GetDeltaE(100.0, ref, 1.0, cref, 3, false, 0);
+        static const int bad[3] = { -1, 8, 99 };
+        for (int b = 0; b < 3; ++b)
+        {
+            double v = meas.GetDeltaE(100.0, ref, 1.0, cref, bad[b], false, 0);
+            double dC, dH, dCref, dHref;
+            double l = meas.GetDeltaLCH(100.0, ref, 1.0, cref, bad[b], false, 0, dC, dH);
+            double lref = meas.GetDeltaLCH(100.0, ref, 1.0, cref, 3, false, 0, dCref, dHref);
+            if (v != cie2000 || l != lref || dC != dCref || dH != dHref)
+                Fail("T64(q) dE form %d = %.17g (LCH %.17g), expected CIE2000's %.17g (LCH %.17g)", bad[b], v, l, cie2000, lref);
+        }
+        const double f7 = meas.GetDeltaE(100.0, ref, 1.0, cref, DE_FORM_ITP, false, 0);
+        if (f7 == cie2000)
+            Fail("T64(q) form 7 = %.17g equals CIE2000: formula 7 is not reached", f7);
+    }
+
+    // (r) The pure site functions (DeltaEITP.h), literal expectations.
+    static void CheckSiteFunctions()
+    {
+        // DeltaEITPNitsFromDEArgs: measured unchanged, reference * YWhite / YWhiteRef
+        static const double m[3] = { 1.0, 2.0, 3.0 }, r[3] = { 0.1, 0.2, 0.4 };
+        double mN[3], rN[3];
+        DeltaEITPNitsFromDEArgs(m, r, 150.0, 0.75, mN, rN);
+        static const double wantR[3] = { 20.0, 40.0, 80.0 };
+        CheckTriplet("(r) DeltaEITPNitsFromDEArgs measured", mN, m, 0.0);
+        CheckTriplet("(r) DeltaEITPNitsFromDEArgs reference", rN, wantR, 1e-12);
+
+        // DEItpPairWhite: 1.0 under formula 7 only
+        for (int form = 0; form <= 8; ++form)
+        {
+            double w = DEItpPairWhite(form, 123.4);
+            double want = ( form == 7 ) ? 1.0 : 123.4;
+            if (w != want)
+                Fail("T64(r) DEItpPairWhite(%d, 123.4) = %.17g, expected %.17g", form, w, want);
+        }
+
+        // DEItpKindForDisplayMode, modes -1..14
+        static const int wantKind[16] = {
+            DEITP_REF_FREE_MATCH,                                            // -1
+            DEITP_REF_GRAY, DEITP_REF_PRIMARY, DEITP_REF_FREE_MATCH,         // 0 1 2
+            DEITP_REF_GRAY, DEITP_REF_GRAY,                                  // 3 4
+            DEITP_REF_SAT, DEITP_REF_SAT, DEITP_REF_SAT,                     // 5 6 7
+            DEITP_REF_SAT, DEITP_REF_SAT, DEITP_REF_SAT,                     // 8 9 10
+            DEITP_REF_CC, DEITP_REF_FREE_MATCH, DEITP_REF_PROFILE,           // 11 12 13
+            DEITP_REF_FREE_MATCH };                                          // 14
+        for (int mode = -1; mode <= 14; ++mode)
+        {
+            int k = DEItpKindForDisplayMode(mode, false);
+            if (k != wantKind[mode + 1])
+                Fail("T64(r) DEItpKindForDisplayMode(%d, false) = %d, expected %d", mode, k, wantKind[mode + 1]);
+            k = DEItpKindForDisplayMode(mode, true);
+            if (k != DEITP_REF_GRAY)
+                Fail("T64(r) DEItpKindForDisplayMode(%d, true) = %d, expected gray (%d)", mode, k, (int)DEITP_REF_GRAY);
+        }
+
+        // DEItpReferenceKnown truth table. Index bits: 8 = PQ HDR10, 4 = manual
+        // generator convention, 2 = Mascior HDR CC set, 1 = diffuse-anchored
+        // primary. Strings from an independent re-statement of the rule
+        // (literals2.py), one per kind in DEItpRefKind order.
+        static const char * table[6] = {
+            "1111111111111111",   // GRAY
+            "1111111101010000",   // PRIMARY
+            "1111111111110000",   // SAT
+            "1111111111000000",   // CC
+            "1111111111111111",   // PROFILE
+            "1111111100000000" }; // FREE_MATCH
+        for (int kind = 0; kind < 6; ++kind)
+            for (int idx = 0; idx < 16; ++idx)
+            {
+                const bool pq = ( idx & 8 ) != 0, man = ( idx & 4 ) != 0, mas = ( idx & 2 ) != 0, anc = ( idx & 1 ) != 0;
+                const bool want = table[kind][idx] == '1';
+                if (DEItpReferenceKnown(kind, pq, man, mas, anc) != want)
+                    Fail("T64(r) DEItpReferenceKnown(kind %d, pq %d, manual %d, mascior %d, anchored %d) = %d, expected %d",
+                         kind, pq, man, mas, anc, !want, want);
+                for (int form = 0; form <= 8; ++form)
+                {
+                    const bool wantShown = ( form == 7 ) ? want : true;
+                    if (DEFigureShownFor(form, kind, pq, man, mas, anc) != wantShown)
+                        Fail("T64(r) DEFigureShownFor(form %d, kind %d, pq %d, manual %d, mascior %d, anchored %d) = %d, expected %d",
+                             form, kind, pq, man, mas, anc, !wantShown, wantShown);
+                }
+            }
+        if (DE_FORM_ITP != 7)
+            Fail("T64(r) DE_FORM_ITP = %d, expected 7 (the combo's last item in all five satellites)", DE_FORM_ITP);
+    }
+
+    // ------------------------------------------------------------------
+    // No measured white under dE ITP in PQ HDR10 (DeltaEITP.h, stage 3).
+    // ------------------------------------------------------------------
+
+    // (s) Shown or not, by (form, PQ, white present), literal tables from an
+    // independent restatement (literals3.py). Per kind, 24 characters: forms
+    // 0,3,5,6,7,8 x PQ off/on x white absent/present. Formulas 0-6 (and an
+    // out-of-range 8) follow the site's white rule; dE ITP is shown without a
+    // white only in PQ, for an established reference that is not the gray scale.
+    static void CheckWhiteFreeTables()
+    {
+        static const int forms[6] = { 0, 3, 5, 6, 7, 8 };
+        struct Facts { bool man, mas, anc; const char * table[6]; };
+        static const Facts facts[2] = {
+            { false, false, true, {
+                "010101010101010101010101",   // GRAY
+                "010101010101010101110101",   // PRIMARY
+                "010101010101010101110101",   // SAT
+                "010101010101010101110101",   // CC
+                "010101010101010101110101",   // PROFILE
+                "010101010101010101000101" } },// FREE_MATCH
+            { true, true, false, {
+                "010101010101010101010101",   // GRAY
+                "010101010101010101000101",   // PRIMARY
+                "010101010101010101000101",   // SAT
+                "010101010101010101000101",   // CC
+                "010101010101010101110101",   // PROFILE
+                "010101010101010101000101" } },// FREE_MATCH
+        };
+        for (int f = 0; f < 2; ++f)
+            for (int kind = 0; kind < 6; ++kind)
+                for (int fi = 0; fi < 6; ++fi)
+                    for (int pq = 0; pq <= 1; ++pq)
+                        for (int white = 0; white <= 1; ++white)
+                        {
+                            const int idx = fi * 4 + pq * 2 + white;
+                            const bool want = facts[f].table[kind][idx] == '1';
+                            const bool got = DEFigureShownWithWhite(forms[fi], kind, pq != 0, facts[f].man, facts[f].mas, facts[f].anc, white != 0);
+                            if (got != want)
+                                Fail("T64(s) DEFigureShownWithWhite(form %d, kind %d, pq %d, manual %d, mascior %d, anchored %d, white %d) = %d, expected %d",
+                                     forms[fi], kind, pq, facts[f].man, facts[f].mas, facts[f].anc, white, got, want);
+                            // white-free = shown without a white under dE ITP, nothing else
+                            const bool wantFree = ( forms[fi] == 7 ) && ( white == 0 ) && want;
+                            if (white == 0 && DEItpWhiteFree(forms[fi], kind, pq != 0, facts[f].man, facts[f].mas, facts[f].anc) != wantFree)
+                                Fail("T64(s) DEItpWhiteFree(form %d, kind %d, pq %d, manual %d, mascior %d, anchored %d) = %d, expected %d",
+                                     forms[fi], kind, pq, facts[f].man, facts[f].mas, facts[f].anc, !wantFree, wantFree);
+                        }
+        // the dE rows of the grid
+        for (int c = 0; c <= 8; ++c)
+            for (int dr = 0; dr <= 1; ++dr)
+            {
+                const bool want = ( c == 3 ) || ( dr == 1 && c == 5 );
+                if (DEItpRowIsDE(c, dr != 0) != want)
+                    Fail("T64(s) DEItpRowIsDE(%d, dataRef %d) = %d, expected %d", c, dr, !want, want);
+            }
+    }
+
+    // (t) White independence through the real GetDeltaE. Each site family's
+    // whites as the site computes them in PQ HDR10 (tm = 94.37844, raw
+    // reference 1.0 = 10000 cd/m2, references carried at s = 10000/tm as every
+    // PQ site carries them) for a white of 203 cd/m2, the same white 7% high,
+    // and no white:
+    //   grid / levels / exports (markScale form): (W, W/tm); no white: the
+    //     chain's stand-in (1000, the target peak) -> (1000, 1000/tm)
+    //   ColorDENorm with whiteY <= 0 (viewer, SatLumShift): (0, 1.0), which
+    //     GetDeltaE turns into (120, 1.0)
+    //   GetPrimaryDENorm, diffuse-anchored: (W, W/tm); no white: (-1, -1/tm),
+    //     which GetDeltaE turns into (120, 1.0)
+    //   profile (ComputeProfileDEEx): (W, W/tm); no white: (0, 1.0)
+    // After DEItpSpendWhites(true, s) every state must give the SAME double,
+    // equal to the true-nits 2.2819322905434656 within 1e-9 (the reference lands
+    // on raw * 10000 to rounding: 1e-12 relative is asserted on it). Without the
+    // spend (the defect) the no-white state is off by more than 0.01.
+    // DEItpSpendWhites(false, ...) leaves the whites exactly as they were.
+    static void CheckWhiteIndependence()
+    {
+        const double tm = 94.37844, s = 10000.0 / tm, W = 203.0;
+        double ref[3], raw[3];
+        for (int k = 0; k < 3; ++k) { raw[k] = kRefXYZ[k] / 10000.0; ref[k] = raw[k] * s; }
+        struct State { double yw, ywr; };
+        // defect: the no-white spelling breaks the YWhite / YWhiteRef = tm ratio
+        // the white-present one keeps (the grid's stand-in keeps it, so the
+        // grid's number only moved by rounding; the others are off by far more).
+        struct Family { const char * name; State st[3]; bool defect; };
+        const Family fam[4] = {
+            { "grid markScale form",       { { W, W / tm }, { 1.07 * W, 1.07 * W / tm }, { 1000.0, 1000.0 / tm } }, false },
+            { "ColorDENorm, whiteY <= 0",  { { W, W / tm }, { 1.07 * W, 1.07 * W / tm }, { 0.0, 1.0 } },           true },
+            { "GetPrimaryDENorm anchored", { { W, W / tm }, { 1.07 * W, 1.07 * W / tm }, { -1.0, -1.0 / tm } },     true },
+            { "profile",                   { { W, W / tm }, { 1.07 * W, 1.07 * W / tm }, { 0.0, 1.0 } },           true },
+        };
+        static const char * stName[3] = { "white 203", "white 7% high", "no white" };
+        for (int f = 0; f < 4; ++f)
+        {
+            double v[3], raw7[3];
+            for (int i = 0; i < 3; ++i)
+            {
+                double yw = fam[f].st[i].yw, ywr = fam[f].st[i].ywr;
+                raw7[i] = Form7(yw, ref, ywr, UHDTV2, false, 0);
+                // the inline spelling the sites use must equal the in-place one
+                const double ywInline = DEItpSpendYWhite(true, s, yw), ywrInline = DEItpSpendYWhiteRef(true, s, ywr);
+                DEItpSpendWhites(true, s, yw, ywr);
+                if (ywInline != yw || ywrInline != ywr || yw != 10000.0 || ywr != s)
+                    Fail("T64(t) %s, %s: spent whites (%.17g, %.17g), inline (%.17g, %.17g), expected (10000, %.17g)",
+                         fam[f].name, stName[i], yw, ywr, ywInline, ywrInline, s);
+                v[i] = Form7(yw, ref, ywr, UHDTV2, false, 0);
+                double mN[3], rN[3];
+                DeltaEITPNitsFromDEArgs(kMeasXYZ, ref, yw, ywr, mN, rN);
+                for (int k = 0; k < 3; ++k)
+                    if (fabs(rN[k] - raw[k] * 10000.0) > 1e-12 * raw[k] * 10000.0)
+                        Fail("T64(t) %s, %s: reference[%d] = %.17g cd/m2, expected raw * 10000 = %.17g (1e-12 relative)",
+                             fam[f].name, stName[i], k, rN[k], raw[k] * 10000.0);
+                if (!Near(v[i], 2.2819322905434656, 1e-9))
+                    Fail("T64(t) %s, %s: form 7 = %.17g, expected the true-nits 2.2819322905434656 (tol 1e-9)", fam[f].name, stName[i], v[i]);
+            }
+            if (v[1] != v[0] || v[2] != v[0])
+                Fail("T64(t) %s: form 7 = %.17g / %.17g / %.17g for %s / %s / %s, expected bit-identical",
+                     fam[f].name, v[0], v[1], v[2], stName[0], stName[1], stName[2]);
+            if (fam[f].defect && !(fabs(raw7[2] - raw7[0]) > 0.01))
+                Fail("T64(t) %s: without the spend, no white %.17g vs white %.17g: expected the defect (> 0.01) to show",
+                     fam[f].name, raw7[2], raw7[0]);
+        }
+        // not white-free: untouched, bit for bit
+        double yw = 203.0, ywr = 203.0 / tm;
+        DEItpSpendWhites(false, s, yw, ywr);
+        if (yw != 203.0 || ywr != 203.0 / tm)
+            Fail("T64(t) DEItpSpendWhites(false) moved the whites to (%.17g, %.17g)", yw, ywr);
+        if (DEItpSpendYWhite(false, s, 203.0) != 203.0 || DEItpSpendYWhiteRef(false, s, 203.0 / tm) != 203.0 / tm)
+            Fail("T64(t) DEItpSpendYWhite/YWhiteRef(false) moved a white");
+        yw = 203.0; ywr = 1.0;
+        DEItpSpendWhites(true, 0.0, yw, ywr);
+        if (yw != 203.0 || ywr != 1.0)
+            Fail("T64(t) DEItpSpendWhites(true, refScale 0) moved the whites to (%.17g, %.17g)", yw, ywr);
+    }
+}
+
+static void RunT64()
+{
+    printf("T64 dE ITP (BT.2124)...\n");
+    T64Itp::CheckLinearRGB();
+    T64Itp::CheckMeasuredITP();
+    T64Itp::CheckReferenceITP();
+    T64Itp::CheckFormulaStep();
+    T64Itp::CheckEndToEnd();
+    T64Itp::CheckIdentityAndSymmetry();
+    T64Itp::CheckNoClamp();
+    T64Itp::CheckPureAxes();
+    T64Itp::CheckAbsoluteLevel();
+    T64Itp::CheckForm6Pin();
+    T64Itp::CheckForms0to6Frozen();
+    T64Itp::CheckForm7GetDeltaE();
+    T64Itp::CheckForm7Invariance();
+    T64Itp::CheckForm7Components();
+    T64Itp::CheckFormRange();
+    T64Itp::CheckSiteFunctions();
+    T64Itp::CheckWhiteFreeTables();
+    T64Itp::CheckWhiteIndependence();
+}
+
 int main(int argc, char* argv[])
 {
     const char* mode = (argc > 1) ? argv[1] : "verify";
@@ -7805,6 +12415,13 @@ int main(int argc, char* argv[])
     RunT52();
     RunT53();
     RunT54();
+    RunT58();
+    RunT59();
+    RunT60();
+    RunT61();
+    RunT62();
+    RunT63();
+    RunT64();
 
     if (g_failures)
     {

@@ -1022,21 +1022,27 @@ BOOL CGDIGenerator::DisplayRGBColorrPI( const ColorRGBDisplay& clr, bool first, 
 	int bgG = PiBackground8ToCode ( G1, !!m_b16_235, bits );
 	int bgB = PiBackground8ToCode ( B1, !!m_b16_235, bits );
 
-	// Under Dolby Vision the PGenerator renderer shows code 0 as a full red field (it is below
-	// DV black). Init refuses full range under DV (CGenerator::PGenDoviRangeOk), so in 16-235
-	// a patch reaches this guard only below 0% or when DV was switched on after Init. The
-	// codes are still kept at legal black for the screen's sake, but such a patch is not the
-	// stimulus it was asked for, so no wire record is left for it below: its readings carry no
-	// realDrive (WireSetup.h).
+	// Under Dolby Vision the PGenerator's signal declares video levels, and on a display that
+	// follows it code 0 is below black (a full red field on the rig).
+	// - 16 - 235: a patch's codes are raised to legal black (PGenBlackCode). A patch reaches
+	//   this only below 0%, or when DV was switched on after Init; such a patch is not the
+	//   stimulus it was asked for, so no wire record is left for it below: its readings carry
+	//   no realDrive (WireSetup.h).
+	// - 0 - 255: chosen for a display that reads Dolby Vision in full range (a note says so
+	//   once a session, CGenerator::PGenDoviFullRangeNote), so a measurement patch goes out
+	//   with its own codes: 0 stays 0, 255 stays 255.
+	// The surround (APL background) is HCFR's own, not the measured stimulus: under DV it stays
+	// at legal black or above in both ranges (PGenProtocol::LegalBlackCode).
 	bool patchRaised = false;
 	{
-		const int lo = CGenerator::PGenBlackCode(bits);   // 0 outside DV: no-op
+		const int bk = CGenerator::PGenBlackCode(bits);   // 0 outside DV: no-op
+		const int lo = m_b16_235 ? bk : 0;                // 0 - 255: the patch's own codes
 		if (r < lo) r = lo, patchRaised = true;
 		if (g < lo) g = lo, patchRaised = true;
 		if (b < lo) b = lo, patchRaised = true;
-		if (bgR < lo) bgR = lo;
-		if (bgG < lo) bgG = lo;
-		if (bgB < lo) bgB = lo;
+		if (bgR < bk) bgR = bk;
+		if (bgG < bk) bgG = bk;
+		if (bgB < bk) bgB = bk;
 	}
 
 	m_nPat++;
@@ -1059,7 +1065,7 @@ BOOL CGDIGenerator::DisplayRGBColorrPI( const ColorRGBDisplay& clr, bool first, 
 			abl = PiPercentToCode ( GetConfig()->m_ablLevel, !!m_b16_235, 10 );
 		else
 			abl = ColorRGBDisplay::ConvertPercentToCode ( GetConfig()->m_ablLevel, !!m_b16_235, 8 );
-		// same guard as above: code 0 is a red field under DV
+		// HCFR's own black: legal black under DV in both ranges (PGenProtocol::LegalBlackCode)
 		const int ablBg = CGenerator::PGenBlackCode(bits);
 		if (abl < ablBg) abl = ablBg;
 		sprintf_s(CPat,"RGB=%s;%d,%d;100;%d,%d,%d;%d,%d,%d;-1,-1", bits == 10 ? "RECTANGLE10bit" : "RECTANGLE", (int)(pow((double)(Cgen.m_rectSizePercent)/100.0,0.5) * rPi_xWidth),(int)(pow((double)(Cgen.m_rectSizePercent)/100.0,0.5) * rPi_yHeight),abl,abl,abl,ablBg,ablBg,ablBg);

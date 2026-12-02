@@ -297,6 +297,23 @@ void C3DColorView::ToModel(const ColorXYZ & xyz, double whiteY, CColorReference 
 
 // One measured colour -> one ScenePoint (model coordinate + display colours +
 // target/dE when a reference exists); silently drops no-data samples.
+// dE ITP in PQ HDR10 with no measured white entering (DEItpSpendWhites): the
+// dE of reading c against a raw (1.0 = 10000 cd/m2) reference, carried at
+// refScale (GetHDRRefScale) exactly as the measures grid carries it, so the
+// viewer and the grid give the same double. -1 (no override) without data.
+static double ViewerItpWhiteFreeDE ( const CColor & c, const CColor & rawRef, double refScale, const CColorReference & cref )
+{
+	if ( !c.isValid() || !rawRef.isValid() )
+		return -1.0;
+	CColor r = rawRef;
+	r.SetX( rawRef.GetX() * refScale );
+	r.SetY( rawRef.GetY() * refScale );
+	r.SetZ( rawRef.GetZ() * refScale );
+	double yw = 0.0, ywr = 1.0;
+	DEItpSpendWhites ( true, refScale, yw, ywr );
+	return c.GetDeltaE( yw, r, ywr, cref, GetConfig()->m_dE_form, false, 0 );
+}
+
 void C3DColorView::AppendMeasure(const CColor & c, double whiteY, CColorReference & ref,
 								 const CColor & dETarget, const CColor & markerTarget,
 								 bool isGS, double ywForDE, const wchar_t * label,
@@ -368,6 +385,28 @@ void C3DColorView::AppendMeasure(const CColor & c, double whiteY, CColorReferenc
 			dERef = ContainerTransportReference( dERef );
 		p.dE = ( dEOverride >= 0.0 ) ? (float)dEOverride
 									 : (float)c.GetDeltaE( ywForDE, dETarget, 1.0, dERef, GetConfig()->m_dE_form, isGS, gw );
+		// dE ITP (formula 7): no dE against a reference not established in cd/m2
+		// (CMeasure::IsDEFigureShown, as the grid): the point plots untargeted,
+		// as one with no usable dE. The primaries spend GetPrimaryDENorm (manual-
+		// generator branch); saturation and color checker the unified ColorDENorm.
+		if ( GetConfig()->m_dE_form == DE_FORM_ITP && GetDocument() && GetDocument()->GetMeasure() )
+		{
+			int kind = DEITP_REF_GRAY, nCol = 0;
+			bool manualConv = false;
+			switch ( srcType )
+			{
+				case SRC_PRIMARY:    kind = DEITP_REF_PRIMARY; nCol = srcA + 1; manualConv = true; break;
+				case SRC_SECONDARY:  kind = DEITP_REF_PRIMARY; nCol = srcA + 4; manualConv = true; break;
+				case SRC_PRIMEWHITE: kind = DEITP_REF_PRIMARY; nCol = 7; manualConv = true; break;
+				case SRC_SAT:        kind = DEITP_REF_SAT; break;
+				case SRC_CC24:       kind = DEITP_REF_CC; break;
+				case SRC_PROFILE:    kind = DEITP_REF_PROFILE; break;
+				case SRC_FREE:       kind = isGS ? DEITP_REF_GRAY : DEITP_REF_FREE_MATCH; break;
+				default:             kind = DEITP_REF_GRAY; break;
+			}
+			if ( ! GetDocument()->GetMeasure()->IsDEFigureShown ( kind, nCol, manualConv ) )
+				p.dE = -1.0f;
+		}
 		if ( !( p.dE == p.dE ) || p.dE < 0.0f )   // NaN / negative: no usable dE
 		{
 			m_points.push_back( p );
@@ -569,6 +608,11 @@ void C3DColorView::BuildScene()
 		CColor c = pMeasure->GetGray( i );
 		if ( !c.isValid() )
 			continue;
+		// A document with no gray-scale reading holds a placeholder white in the
+		// top gray (CMeasure::IsRawlessPlaceholder): nothing was measured, so it
+		// is not a point, and it stays out of the count and the dE figures.
+		if ( i == n - 1 && CMeasure::IsRawlessPlaceholder( c, false ) )
+			continue;
 		double measRatio = whiteY   > 0.0 ? c[1] / whiteY   : c[1];   // marker: scene white
 		double deRatio   = gsWhiteY > 0.0 ? c[1] / gsWhiteY : c[1];   // dE: grid gray white
 		double markRatio = measRatio;         // default: chroma-only target
@@ -655,6 +699,8 @@ void C3DColorView::BuildScene()
 	// Everywhere else the two coincide and this is the same number as before.
 	// PQ keeps the scene white: there SceneDiffuseWhiteY returns the tone-mapped
 	// diffuse white and GetRefPrimary already carries GetHDRRefScale internally.
+	// primWhiteY is the PLOT white of this block only (marker scale and the
+	// inspected Y ratio); the dE below takes the primaries page's own white.
 	double primWhiteY = whiteY;
 	if ( GetConfig()->m_GammaOffsetType != 5 )
 	{
@@ -662,18 +708,118 @@ void C3DColorView::BuildScene()
 		if ( pw.isValid() && pw.GetY() > 0.0 )
 			primWhiteY = pw.GetY();
 	}
+
+	// dE: exactly the primaries page's (UpdateGrid mode 1 + GetItemText), asked of
+	// CMeasure::GetPrimaryDENorm - the function the grid, the RGB levels pane and
+	// the exports call - rather than re-derived here. This used to grade every
+	// primary and secondary against the scene white, which in PQ is the
+	// THEORETICAL tone-mapped diffuse white, while the page grades them against
+	// the MEASURED prime white (and, for the standards that are not anchored at
+	// diffuse white, rescales the measurement by 94.37844 / tmWhite). The two read
+	// apart whenever the display's white misses its target: on a white 6.8% over
+	// target, Green 5.38 here against 5.26 on the page.
+	//
+	// The page's white is UpdateGrid's mode-1 chain: the prime white, else the
+	// on/off white, else m_TargetMaxL, replaced by the white the shown-white rule
+	// chose (CMeasure::GetShownPrimaryWhiteSource, as PrimaryPageWhite asks it)
+	// when there is one - never when the prime white was measured. In SDR and HLG
+	// GetPrimaryDENorm hands that white back with YWhiteRef 1.0 and the grid's
+	// gray-world weight, which is what the page uses there without calling it.
+	double pageWhiteY;
+	{
+		const CColor pw = pMeasure->GetPrimeWhite();
+		const CColor ow = pMeasure->GetOnOffWhite();
+		const double yOnOff = ow.isValid() ? ow[1] : -1.0;
+		pageWhiteY = pw.isValid() ? pw[1] : yOnOff;
+		if ( pageWhiteY == -1.0 )
+			pageWhiteY = GetConfig()->m_TargetMaxL;
+		CColor chosen;
+		if ( pMeasure->GetShownPrimaryChosenWhite( &chosen ) )
+			pageWhiteY = chosen[1];
+	}
+	// GetItemText's bRef for the primaries page. The dE is spent through
+	// AppendMeasure's dEOverride, so it is the page's call itself, including under
+	// dICtCp (dE_form 6), where the YWhiteRef = 1.0 respelling is not equivalent
+	// (see the ColorDENorm caveat in Measure.h).
+	const CColorReference pageDERef = ( active.m_standard == UHDTV3 || active.m_standard == UHDTV4 ) ? ContainerTransportReference( active )
+									: ( active.m_standard == HDTVa || active.m_standard == HDTVb ) ? CColorReference( HDTV )
+									: active;
 	const std::wstring primName[3] = { LoadResWide( IDS_REDPRIMARY ),
 	                                   LoadResWide( IDS_GREENPRIMARY ),
 	                                   LoadResWide( IDS_BLUEPRIMARY ) };
 	const std::wstring secName[3]  = { LoadResWide( IDS_YELLOWSECONDARY ),
 	                                   LoadResWide( IDS_CYANSECONDARY ),
 	                                   LoadResWide( IDS_MAGENTASECONDARY ) };
-	for ( i = 0; i < 3; i++ )
+	const std::wstring whiteName   = LoadResWide( IDS_WHITE );	// the page's white column header
+	for ( i = 0; i < 7; i++ )
 	{
-		CColor refP = pMeasure->GetRefPrimary( i );
-		AppendMeasure( pMeasure->GetPrimary( i ), primWhiteY, ref, refP, refP, false, primWhiteY, primName[i].c_str(), SRC_PRIMARY, i );
-		CColor refS = pMeasure->GetRefSecondary( i );
-		AppendMeasure( pMeasure->GetSecondary( i ), primWhiteY, ref, refS, refS, false, primWhiteY, secName[i].c_str(), SRC_SECONDARY, i );
+		// i 0..2 primaries, 3..5 secondaries, 6 the prime white: the page's
+		// columns 1..7 (nCol), the order GetPrimaryDENorm is indexed by.
+		CColor c, refC;
+		const int nCol = i + 1;
+		double yWhite = pageWhiteY;
+		const wchar_t * lbl;
+		int src, srcA;
+		if ( i < 3 )
+		{
+			c    = pMeasure->GetPrimary( i );
+			refC = pMeasure->GetRefPrimary( i );
+			lbl  = primName[i].c_str();
+			src  = SRC_PRIMARY;
+			srcA = i;
+		}
+		else if ( i < 6 )
+		{
+			c    = pMeasure->GetSecondary( i - 3 );
+			refC = pMeasure->GetRefSecondary( i - 3 );
+			lbl  = secName[i - 3].c_str();
+			src  = SRC_SECONDARY;
+			srcA = i - 3;
+		}
+		else
+		{
+			// The white column, only for a white the primaries run MEASURED:
+			// never the constructor's placeholder, never a stand-in. Its
+			// YWhite is the white itself, as on the page.
+			c = pMeasure->MeasuredPrimeWhite();
+			if ( !c.isValid() )
+				continue;
+			refC = active.GetWhite();
+			yWhite = c[1];
+			lbl  = whiteName.c_str();
+			src  = SRC_PRIMEWHITE;
+			srcA = 0;
+		}
+		if ( !c.isValid() || !refC.isValid() )
+		{
+			// AppendMeasure drops a no-data reading itself; a reading without a
+			// reference still plots, untargeted, as before.
+			AppendMeasure( c, primWhiteY, ref, refC, refC, false, primWhiteY, lbl, src, srcA );
+			continue;
+		}
+		const PrimaryDENorm pn = pMeasure->GetPrimaryDENorm( yWhite, nCol );
+		// dE ITP in PQ HDR10: no measured white enters (DEItpSpendYWhite)
+		const bool bItpWhiteFree = pMeasure->IsDEWhiteFree( DEITP_REF_PRIMARY, nCol, true );
+		const double dE = c.GetDeltaE( DEItpSpendYWhite ( bItpWhiteFree, pMeasure->GetHDRRefScale(), pn.yWhite ), refC,
+									   DEItpSpendYWhiteRef ( bItpWhiteFree, pMeasure->GetHDRRefScale(), pn.refWhite ), pageDERef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		// The same grading in the YWhiteRef = 1.0 form AppendMeasure plots by:
+		// the measurement over pn.yWhite against refDE = refC / refWhite. The
+		// marker is not free (see the saturation block below): an on-target patch
+		// draws no tail only when refMark * primWhiteY == refDE * pn.yWhite.
+		// GetDeltaE's own substitutions for a non-positive white are applied so
+		// the plotted target is the one graded.
+		const double refWhite = ( pn.refWhite > 0.0 ) ? pn.refWhite : 1.0;
+		const double deWhite  = ( pn.yWhite > 0.0 ) ? pn.yWhite : 120.;
+		const double deScale  = 1.0 / refWhite;
+		const double markScale = ( primWhiteY > 0.0 ) ? deScale * deWhite / primWhiteY : deScale;
+		CColor refDE = refC, refMark = refC;
+		refDE.SetX( refC.GetX() * deScale );
+		refDE.SetY( refC.GetY() * deScale );
+		refDE.SetZ( refC.GetZ() * deScale );
+		refMark.SetX( refC.GetX() * markScale );
+		refMark.SetY( refC.GetY() * markScale );
+		refMark.SetZ( refC.GetZ() * markScale );
+		AppendMeasure( c, primWhiteY, ref, refDE, refMark, false, deWhite, lbl, src, srcA, 0, 0, dE );
 	}
 
 	// Saturation sweeps: plot EVERY measured stimulus level from the store, not
@@ -705,6 +851,10 @@ void C3DColorView::BuildScene()
 	const ColorDENorm satNorm = pMeasure->GetColorDENorm( 5 );	// any saturation mode
 	const double satDEWhite = ( satNorm.whiteY > 0.0 ) ? satNorm.whiteY : whiteY;
 	const double satDEScale = satNorm.deScale;
+	// dE ITP in PQ HDR10: the saturation dE needs no measured white and is
+	// computed on the reference at GetHDRRefScale (ViewerItpWhiteFreeDE).
+	const bool satItpFree = pMeasure->IsDEWhiteFree( DEITP_REF_SAT, 0, false );
+	const double itpRefScale = pMeasure->GetHDRRefScale();
 	// Marker geometry, DERIVED from the dE scale rather than taken beside it.
 	// AppendMeasure plots the marker at refMark * whiteY, while GetDeltaE grades
 	// refDE against c / satDEWhite; a patch measuring exactly on target draws no
@@ -759,7 +909,8 @@ void C3DColorView::BuildScene()
 				}
 				wchar_t lbl[64];
 				swprintf( lbl, 64, L"%s %d%% sat @ %d%% stim", hueName[h], (int)( satRatio * 100.0 + 0.5 ), stimPct );
-				AppendMeasure( set.sat[h][i], whiteY, ref, refDE, refMark, false, satDEWhite, lbl, SRC_SAT, i, h, L );
+				const double satItpDE = satItpFree ? ViewerItpWhiteFreeDE( set.sat[h][i], refC, itpRefScale, ref ) : -1.0;
+				AppendMeasure( set.sat[h][i], whiteY, ref, refDE, refMark, false, satDEWhite, lbl, SRC_SAT, i, h, L, satItpDE );
 			}
 		}
 	}
@@ -777,7 +928,18 @@ void C3DColorView::BuildScene()
 	// genuinely different from the saturation one - the sub-90%-stimulus ON/OFF
 	// fallback is CC-only, and the Mascior-style HDR sets keep their own * 100
 	// convention against the grayscale top - hence the separate query.
-	const ColorDENorm ccNorm = pMeasure->GetColorDENorm( 11 );
+	// A user patch list's points are judged against the list point white the
+	// grid's patch-list page uses (CMeasure::GetListPointDENorm); with none
+	// (SHOWN_WHITE_NONE) they get no target and no dE, as the page shows no
+	// dE. Every built-in set, and a document whose prime white was measured,
+	// get GetColorDENorm( 11 ) exactly.
+	ColorDENorm ccNorm;
+	const bool ccHasWhite = pMeasure->GetListPointDENorm( &ccNorm );
+	// dE ITP in PQ HDR10: a list point's dE needs no white (IsDEWhiteFree), so
+	// it keeps its target with or without one, marked at GetHDRRefScale (the
+	// PQ marker scale) when there is no white to derive the marker from.
+	const bool ccItpFree = pMeasure->IsDEWhiteFree( DEITP_REF_CC, 0, false );
+	const double ccItpRefScale = pMeasure->GetHDRRefScale();
 	const double ccDEWhite   = ( ccNorm.whiteY > 0.0 ) ? ccNorm.whiteY : whiteY;
 	// Unconditional, like the saturation block: a bare 1.0 here would leave the
 	// dE reference unscaled while the marker still plots at * 100 for a Mascior
@@ -799,12 +961,15 @@ void C3DColorView::BuildScene()
 			continue;
 		CColor refC;
 		pMeasure->GetRefCC24Sat( i, refC );
+		if ( !ccHasWhite && !ccItpFree )
+			refC = noDataColor;	// no white: AppendMeasure gives no target, no dE
 		CColor refMark = refC, refDE = refC;
 		if ( refC.isValid() )
 		{
-			refMark.SetX( refC.GetX() * ccMarkScale );
-			refMark.SetY( refC.GetY() * ccMarkScale );
-			refMark.SetZ( refC.GetZ() * ccMarkScale );
+			const double markS = ( !ccHasWhite && ccItpFree ) ? ccItpRefScale : ccMarkScale;
+			refMark.SetX( refC.GetX() * markS );
+			refMark.SetY( refC.GetY() * markS );
+			refMark.SetZ( refC.GetZ() * markS );
 			refDE.SetX( refC.GetX() * ccDEScale );
 			refDE.SetY( refC.GetY() * ccDEScale );
 			refDE.SetZ( refC.GetZ() * ccDEScale );
@@ -815,7 +980,8 @@ void C3DColorView::BuildScene()
 			swprintf( lbl, 48, L"%S", ccName.c_str() );
 		else
 			swprintf( lbl, 48, L"Color checker #%d", i + 1 );
-		AppendMeasure( c, whiteY, ref, refDE, refMark, false, ccDEWhite, lbl, SRC_CC24, i );
+		const double ccItpDE = ccItpFree ? ViewerItpWhiteFreeDE( c, refC, ccItpRefScale, ref ) : -1.0;
+		AppendMeasure( c, whiteY, ref, refDE, refMark, false, ccDEWhite, lbl, SRC_CC24, i, 0, 0, ccItpDE );
 	}
 
 	// Free measures. Shared with the incremental UPD_FREEMEASUREAPPENDED path.
@@ -2426,6 +2592,7 @@ void C3DColorView::PushSelectionToMainView(const ScenePoint & S)
 		case SRC_NEARWHITE: nAvail = pM->GetNearWhiteScaleSize(); break;
 		case SRC_PRIMARY:
 		case SRC_SECONDARY: nAvail = 3;                           break;
+		case SRC_PRIMEWHITE: nAvail = 1;                          break;
 		case SRC_SAT:       nAvail = pM->GetSaturationSize();     break;
 		case SRC_CC24:      nAvail = MAX_USER_CC_PATCH_SIZE;      break;
 		case SRC_FREE:      nAvail = pM->GetMeasurementsSize();   break;
@@ -2442,6 +2609,7 @@ void C3DColorView::PushSelectionToMainView(const ScenePoint & S)
 		case SRC_NEARWHITE: sel = pM->GetNearWhite( S.srcA ); break;
 		case SRC_PRIMARY:   sel = pM->GetPrimary( S.srcA );   break;
 		case SRC_SECONDARY: sel = pM->GetSecondary( S.srcA ); break;
+		case SRC_PRIMEWHITE: sel = pM->MeasuredPrimeWhite();  break;	// noData once unmeasured
 		case SRC_CC24:      sel = pM->GetCC24Sat( S.srcA );   break;
 		case SRC_FREE:      sel = pM->GetMeasurement( S.srcA ); break;
 		case SRC_PROFILE:   sel = pM->GetProfileMeasure( S.srcA ); break;
@@ -2470,14 +2638,15 @@ void C3DColorView::PushSelectionToMainView(const ScenePoint & S)
 
 	// Map the point to the data grid's display mode + column (same layout as
 	// CMainView's grid selection handler: 0=gray, 1=primaries(1-3)+secondaries
-	// (4-6), 2=free measures, 3=near black, 4=near white, 5-10=R/G/B/Y/C/M sat,
-	// 11=color checker).
+	// (4-6)+white(7), 2=free measures, 3=near black, 4=near white, 5-10=R/G/B/Y/C/M
+	// sat, 11=color checker).
 	int mode = -1, col = -1;
 	switch ( S.srcType )
 	{
 		case SRC_GRAY:      mode = 0;            col = S.srcA + 1; break;
 		case SRC_PRIMARY:   mode = 1;            col = S.srcA + 1; break;
 		case SRC_SECONDARY: mode = 1;            col = S.srcA + 4; break;
+		case SRC_PRIMEWHITE: mode = 1;           col = 7;          break;
 		case SRC_FREE:      mode = 2;            col = S.srcA + 1; break;
 		case SRC_NEARBLACK: mode = 3;            col = S.srcA + 1; break;
 		case SRC_NEARWHITE: mode = 4;            col = S.srcA + 1; break;

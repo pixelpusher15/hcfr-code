@@ -30,7 +30,10 @@
 #endif // _MSC_VER > 1000
 
 #include "Color.h"
+#include "libHCFR\DeltaEITP.h"	// dE ITP (formula 7)
 #include "UserPatchSetStream.h"	// CUserPatchSet
+#include "GrayRamp.h"			// GrayRamp
+#include "PrimarySet.h"			// ListPrimarySet
 #include "Sensors\Sensor.h"
 #include "Generators\Generator.h"
 #include <vector>
@@ -223,6 +226,15 @@ protected:
 public:
 	BOOL	m_bIREScaleMode;
 	BOOL	m_binMeasure;
+	// TRUE from the start of a color checker sweep (MeasureCC24SatScale, and
+	// the last leg of MeasureAllSaturationScales, which is one) until
+	// SweepActiveGuard ends it: the sweep has wiped the live array
+	// m_cc24SatMeasureArray and fills it patch by patch, and GetCC24Sat shows it
+	// while m_binMeasure is up. Only the two together say the live readings are
+	// this run's (the other sweeps raise m_binMeasure too, with the live array
+	// left as it was; MeasureAllSaturationScales wipes it at its start but reads
+	// the color checker only in its last leg, and never with bPrimaryOnly).
+	BOOL	m_bCCSweepLive;
 	volatile BOOL	m_bAbortSweep;
 	BOOL	bDisplayRT;
 	UINT	m_bpreV10;
@@ -272,6 +284,119 @@ public:
 	bool GetGrayReadingDrive(GraySeries series, int index, double * pProp) const;	// FALSE: no stamped gray drive
 	double GetGrayReadingLevel(GraySeries series, int index) const;	// percent
 	double GetGrayReadingProp(GraySeries series, int index) const;	// 0..1
+	// The gray graphs' readings (libHCFR GrayRamp.h): the gray sweep when it
+	// holds a reading (GraySweepHoldsReading), else the active patch list's
+	// grays when one is measured, else the sweep. The list is this document's
+	// active set, classified from its own rows, whatever the CC mode is, read
+	// as GetShownUserBand says (during a run of the list, this run's readings
+	// so far; BuildShownListGrayRamp for the white).
+	GrayRamp GetGrayGraphRamp() const;
+	// Whether the gray sweep holds a reading: a valid slot that is neither a
+	// constructor placeholder nor the black override's synthetic black (the
+	// S_GRAY test of SweepOverwritesData).
+	bool GraySweepHoldsReading() const;
+	// The ramp's white and black. For the sweep exactly GetGrayScaleWhite /
+	// GetGrayScaleBlack / HoldsGrayScaleBlack. For a list: its 100% gray when
+	// usable, else the on/off white when it holds a reading, else noDataColor
+	// (no white: the white-normalized traces are not drawn); the user's black
+	// when the override is in effect, else its 0% gray, else GetGrayScaleBlack.
+	CColor GetGrayGraphWhite(const GrayRamp & ramp) const;
+	CColor GetGrayGraphBlack(const GrayRamp & ramp) const;
+	bool HoldsGrayGraphBlack(const GrayRamp & ramp) const;
+	// The gray top the near charts take as their white (NearChartWhite): for
+	// the sweep its last slot unless that is the rawless placeholder, for a
+	// list its usable 100% gray; else noDataColor.
+	CColor GetGrayGraphTop(const GrayRamp & ramp) const;
+	// The active patch set's rows and readings (the USER band of the master
+	// array, slot i paired with row i), as the list graphs take them. FALSE
+	// when the document has no active set with rows and a band.
+	bool GetActiveUserBand(const CsvPatchRow ** pRows, int * pRowCount, const CColor ** pReadings, int * pReadingCount) const;
+	// The active set's rows and the readings the views built from its measured
+	// rows read: the gray graphs and the Summary's white and black lines
+	// (GetGrayGraphRamp), and the primaries and secondaries shown from the list
+	// (GetListPrimarySet, behind GetShownPrimary / GetShownSecondary /
+	// GetShownPrimaryChoice). The one place that picks them (libHCFR
+	// ChooseListReadings): while a run of the list is in progress
+	// (UserListRunReadings) this run's live readings so far - a row the run has
+	// not read has none - else the stored band. *pStored / *pStoredCount: the
+	// stored band (GetActiveUserBand) either way. FALSE exactly when
+	// GetActiveUserBand is.
+	bool GetShownUserBand(const CsvPatchRow ** pRows, int * pRowCount, ListReadings * pShown, const CColor ** pStored, int * pStoredCount) const;
+	// Whether a run of the active user list is in progress, so GetShownUserBand
+	// gives its live readings (UserListRunReadings).
+	bool UserListRunInProgress() const;
+	// What the CIE chart draws of the shown primaries and secondaries (libHCFR
+	// ShownPrimaryState): GetShownPrimaryChoice's keys, GetShownPrimary /
+	// GetShownSecondary and GetShownPrimaryWhiteSource.
+	ShownPrimaryState GetShownPrimaryState() const;
+	// The primaries and secondaries the display views show (libHCFR
+	// PrimarySet.h, ChoosePrimarySetShown), per group: the dedicated
+	// measurement (GetPrimary / GetSecondary, returned unchanged) when it holds
+	// a reading; else, when HCFR's own primaries run drives pure channels, the
+	// active patch list's readings at the run's level (100%, or HDR10's
+	// 50.22831%) when it has one in the group, else under HDR10 its 100%
+	// readings, shown without references (no dE); else the dedicated
+	// measurement. i is 0..2 (red, green, blue / yellow, cyan, magenta). A color
+	// the chosen list lacks is noDataColor. GetPrimary / GetSecondary are not
+	// affected: calibration, exports and the accuracy test read those.
+	CColor GetShownPrimary(int i) const;
+	CColor GetShownSecondary(int i) const;
+	// The choice behind the shown group (bSecondaries: Y,C,M), including whether
+	// the references (a dE) apply to it; pSet, when not NULL, receives the list
+	// entries the choice reads (empty for the dedicated measurement).
+	PrimarySetChoice GetShownPrimaryChoice(bool bSecondaries, ListPrimarySet * pSet) const;
+	// The white the shown primaries and secondaries are judged against: the one
+	// rule (libHCFR ChooseShownPrimaryWhite) the primaries page, the RGB levels
+	// widget and the CIE chart (markers, hover, the a*b* coverage figure) all
+	// take. With the prime white measured, or no group shown from the active
+	// patch list: SHOWN_WHITE_CALLER, each caller's own white. Otherwise the
+	// list's gray at the level HCFR's primaries run measures its white at
+	// (PrimeWhiteIRELevel: 100%, 50.22831% under HDR10; BuildListWhiteAtLevel);
+	// else, when that level is 100%, the gray scale's measured 100% (its top slot
+	// with a finite Y above 0 that is not the constructor's placeholder:
+	// GrayScaleWhite with IsConstructorPlaceholder and no fallback), else a
+	// measured on/off white (flagged measured, HoldsReading, GrayRampWhiteUsable:
+	// the test GetGrayGraphWhite applies); else SHOWN_WHITE_NONE (the groups
+	// shown from the list then get no dE). *pWhite receives the white for the
+	// three choices that name one (ShownWhiteIsChosen) and is untouched otherwise.
+	// While a run of the list is in progress the list's white is the one
+	// GetListPointWhiteSource takes (this run's once it holds one, else the
+	// stored one), with the groups read from this run's readings
+	// (GetShownUserBand).
+	ShownWhiteSource GetShownPrimaryWhiteSource(CColor * pWhite) const;
+	// GetShownPrimaryWhiteSource's white when it names one (TRUE), else FALSE.
+	bool GetShownPrimaryChosenWhite(CColor * pWhite) const;
+	// That white, else exactly callerWhite - the white and fallback chain each
+	// caller has always used.
+	CColor GetShownPrimaryWhite(const CColor & callerWhite) const;
+	// The white the active user patch list's OWN points are judged against
+	// (libHCFR ChooseListPointWhite): the patch-list page of the main grid
+	// (display mode 11 with m_CCMode == USER), its dE average, the CIE chart's
+	// list-point markers, the RGB levels widget and the selected-color pane for
+	// a list column. The shown primaries' rule, with the list's points always
+	// shown from the list, read from the same facts as
+	// GetShownPrimaryWhiteSource, so a reading judged as a list point and as a
+	// PRIMARY marker meets the same white. SHOWN_WHITE_CALLER (each view's own
+	// white chain, unchanged) with the prime white measured, outside the user
+	// set (another color checker set, or no active user band) and under HDTVa /
+	// HDTVb. *pWhite as GetShownPrimaryWhiteSource.
+	// While a run of the user list is in progress (UserListRunReadings) the
+	// list's white is the one of this run's live readings - the ones the
+	// patch-list page and the CIE chart show - as soon as they hold one, else
+	// the stored readings' (the previous run's), else the fallbacks above
+	// (libHCFR BuildListPointWhite). Outside a run: the stored readings only.
+	ShownWhiteSource GetListPointWhiteSource(CColor * pWhite) const;
+	// The color checker dE normalisation (GetColorDENorm(11)) for the points of
+	// the set shown, judged against the list point white: GetListPointWhiteSource
+	// through libHCFR ListPointDEWhiteY. SHOWN_WHITE_CALLER (every built-in set,
+	// the prime white measured): exactly GetColorDENorm(11). A chosen white:
+	// GetColorDENorm(11) with that white in place of GetColorDEWhiteY. No white
+	// (SHOWN_WHITE_NONE): FALSE, *pNorm untouched, and the points have no dE.
+	bool GetListPointDENorm(ColorDENorm * pNorm) const;
+	bool PrimariesHoldReading() const;	// a valid dedicated primary (the S_PRIMARIES test of SweepOverwritesData)
+	bool SecondariesHoldReading() const;	// the same for the secondaries
+	ListPrimarySet GetListPrimarySet() const;	// the active set's, empty without one
+	ListPrimarySet GetListPrimarySetAtLevel(double level) const;	// the same, rows at level (BuildListPrimarySetAtLevel)
 	int GetGrayScalePreset() const;	// matching preset index, or -1 (custom)
 	void SetIREScaleMode(BOOL bIRE);
 	CColor lastColor, previousColor;
@@ -336,6 +461,7 @@ public:
 	void ActivateUserPatchSet(int idx);				// harvest band -> outgoing set, load incoming set -> band + working array
 	void SyncActiveUserPatchSetFromBand();			// harvest band -> active set (no-op when none active)
 	void MigrateLegacyUserBand();					// wrap USER-band measures that belong to no set into one set (load + first-add safety)
+	void RelabelLoadedReadings();					// recompute every CC reading's in-memory patch label after a load (PatchLabel.h)
 	// Trailer bytes the document would need with `set` added (replaceIdx < 0)
 	// or in place of set replaceIdx, once every unmeasured row of `set` holds
 	// a reading; see Measure.cpp.
@@ -372,8 +498,27 @@ public:
 	double ComputeProfileDEEx(const CColor & measured, int i, ProfileDEParts * pParts);
 	double ComputeProfileDE(const CColor & measured, int i) { return ComputeProfileDEEx( measured, i, NULL ); }
 	double GetColorDEWhiteY(bool bSpecial, bool bCC, bool bMasciorCC) const;	// the white the grid normalises sat/CC dE by (measured, NOT the theoretical tmWhite)
-	ColorDENorm GetColorDENorm(int displayMode) const;	// the whole sat/CC dE normalisation, shared by every consumer
+	// whiteYOverride > 0 takes the place of GetColorDEWhiteY as the white (the
+	// list point white, GetListPointDENorm); otherwise exactly as before.
+	ColorDENorm GetColorDENorm(int displayMode, double whiteYOverride = 0.0) const;	// the whole sat/CC dE normalisation, shared by every consumer
 	PrimaryDENorm GetPrimaryDENorm(double yPrimeWhite, int nCol) const;	// the primaries page's dE normalisation; nCol 1..8, 7 = white
+	// GetPrimaryDENorm's test: the primaries of this standard (or the white
+	// column, nCol 7) are judged against the diffuse white in PQ.
+	bool IsPrimaryDiffuseAnchored(int nCol) const;
+	// Whether a dE site shows its figure: always for formulas 0-6; for dE ITP
+	// (formula 7) only when the site's reference is an established target in
+	// cd/m2 (DEItpReferenceKnown, DeltaEITP.h). kind is a DEItpRefKind; nCol
+	// the primaries page column (1..8, 7 = white) for DEITP_REF_PRIMARY.
+	// manualConvention: the site spends a manual-generator (DVD) normalisation
+	// when the generator is the manual one (the measures grid, the RGB levels
+	// pane, the exports, GetPrimaryDENorm); false for the unified ColorDENorm
+	// consumers (the 3D viewer's saturation and color checker points).
+	bool IsDEFigureShown(int kind, int nCol, bool manualConvention) const;
+	// dE ITP in PQ HDR10 with an established reference that is not entered
+	// relative to a white (DEItpWhiteFree, DeltaEITP.h): the figure needs no
+	// measured white, is shown without one, and spends the whites
+	// DEItpSpendWhites gives for GetHDRRefScale(). Same arguments as above.
+	bool IsDEWhiteFree(int kind, int nCol, bool manualConvention) const;
 	// Live profile-capture state (not serialized): the profiling pane pauses/observes through these
 	volatile BOOL m_bProfilePause;
 	// The capture is in its reference prologue (grayscale + primaries/secondaries/
@@ -396,6 +541,15 @@ public:
 	double m_profileCurrentDrift;	// last anchor's drift factor minus 1.0
 
 protected:
+	// GetShownPrimaryWhiteSource (bListPoints false, anyGroupFromList from the
+	// shown groups) and GetListPointWhiteSource (bListPoints true): the facts
+	// read once, the choice ChooseShownPrimaryWhite / ChooseListPointWhite.
+	ShownWhiteSource ResolveShownWhite(bool bListPoints, bool anyGroupFromList, CColor * pWhite) const;
+	// The live readings of a run of the active user list in progress (a color
+	// checker sweep on the USER set, m_bCCSweepLive with m_binMeasure): the
+	// live array, slot i paired with row i of the set as in the stored band.
+	// FALSE outside such a run.
+	bool UserListRunReadings(const CColor ** pReadings, int * pReadingCount) const;
 	bool MeasureProfileDriftAnchor(CAsyncMeasurer & am, CSensor * pSensor, CGenerator * pGenerator, CDataSetDoc * pDoc, int patchIdx, double & firstAnchorY, double & prevFactor, int & prevIdx, BOOL bIgnoreAbort = FALSE);
 	void ApplyProfileDriftSegment(int fromIdx, int toIdx, double fFrom, double fTo);
 public:
@@ -470,7 +624,16 @@ public:
 	void InsertMeasurement(int i, CColor & aColor) { m_measurementsArray.InsertAt(i,aColor); m_isModified=TRUE; }
 	void FreeMeasurementAppended(int isPrimary, int last_minCol);
 
-	CString GetInfoString() const { return m_infoStr+m_CCStr; }
+	// The Summary: the user's text, then the generated lines
+	// (GetGeneratedInfoString).
+	CString GetInfoString() const;
+	// What HCFR appends to the user's text: the color checker sweeps active
+	// (m_CCStr) and the gray graphs' white and black (GetGrayGraphAnchorStr).
+	CString GetGeneratedInfoString() const;
+	// Two lines: the white and the black the gray graphs use right now
+	// (GetGrayGraphWhite / GetGrayGraphBlack of GetGrayGraphRamp), each with
+	// its luminance and where it comes from (SummarySources.h decides).
+	CString GetGrayGraphAnchorStr() const;
 	void SetInfoString(CString & aStr) { m_infoStr = aStr; } 
 
 	CColor GetRefPrimary(int i) const;

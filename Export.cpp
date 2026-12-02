@@ -52,18 +52,74 @@
 #include "Views\MainView.h"
 #include "libHCFR\Color.h"
 #include "libHCFR\Ti3Export.h"
+#include "libHCFR\PdfErrorRule.h"
 jmp_buf env;
+
+// What error_handler needs to know about the export in progress
+// (PdfErrorRule.h). reportPath is set only while HPDF_SaveToFile runs, so a
+// file error can name the report; loadingImage is set while an optional image
+// loads, and an error then is silent; missingGraphs counts the graph images
+// SavePDF could not write, left out of the report.
+static struct
+{
+	const char *	reportPath;
+	bool			loadingImage;
+	int				missingGraphs;
+} g_pdfExport = { NULL, false, 0 };
 
 void error_handler  (HPDF_STATUS   error_no,
                 HPDF_STATUS   detail_no,
                 void         *user_data)
 {
-	char msg[256];
-    _snprintf (msg, sizeof(msg), "ERROR: error_no=%04X, detail_no=%04X, File already open?\n", (HPDF_UINT)error_no,
-                (HPDF_UINT)detail_no);
-    msg[sizeof(msg)-1] = 0;
-			if(GetColorApp()->InMeasureMessageBox(msg,"PDF ERROR, Yes to continue",MB_YESNO)!=IDYES)
-    longjmp(env, 1);
+	// An image the report embeds is optional (draw_image, draw_image2): an
+	// error while one loads leaves it out, and the caller clears the error.
+	if ( g_pdfExport.loadingImage )
+		return;
+
+	int answer;
+	{
+		// The strings live in this block so they are destroyed before the
+		// longjmp below, which does not run their destructors.
+		CString path ( g_pdfExport.reportPath ? g_pdfExport.reportPath : "" );
+		CString text, codes, prompt, title;
+		switch ( PdfErrorRule::Classify ( error_no, detail_no, g_pdfExport.reportPath != NULL ) )
+		{
+			case PdfErrorRule::OutputInUse:			text.Format ( IDS_PDFERR_INUSE, (LPCSTR) path ); break;
+			case PdfErrorRule::OutputFolderMissing:	text.Format ( IDS_PDFERR_NOFOLDER, (LPCSTR) path ); break;
+			case PdfErrorRule::OutputCannotOpen:	text.Format ( IDS_PDFERR_CANNOTOPEN, (LPCSTR) path ); break;
+			case PdfErrorRule::OutputWriteFailed:	text.Format ( IDS_PDFERR_WRITE, (LPCSTR) path ); break;
+			case PdfErrorRule::OutOfMemory:			text.LoadString ( IDS_PDFERR_MEMORY ); break;
+			default:								text.LoadString ( IDS_PDFERR_GENERIC ); break;
+		}
+		codes.Format ( IDS_PDFERR_CODES, (HPDF_UINT) error_no, (HPDF_UINT) detail_no );
+		prompt.LoadString ( IDS_PDFERR_CONTINUE );
+		title.LoadString ( IDS_PDFERR_TITLE );
+		answer = GetColorApp()->InMeasureMessageBox ( text + "\n\n" + codes + "\n\n" + prompt, title, MB_YESNO );
+	}
+	if ( answer != IDYES )
+		longjmp(env, 1);
+}
+
+// %APPDATA%\color: the logo is read from it and the graph images are written
+// to it.
+static CString PdfImageFolder ()
+{
+	const char * path = getenv ( "APPDATA" );
+	return CString ( path ? path : "" ) + "\\color";
+}
+
+// Loads an image the report can do without. NULL, with no message, when the
+// file is not there (checked first, so libharu is never asked to open it) or
+// libharu cannot read it; the caller clears the error a failed load leaves.
+static HPDF_Image LoadOptionalPng ( HPDF_Doc pdf, const char * path )
+{
+	DWORD attributes = GetFileAttributes ( path );
+	if ( attributes == INVALID_FILE_ATTRIBUTES || ( attributes & FILE_ATTRIBUTE_DIRECTORY ) )
+		return NULL;
+	g_pdfExport.loadingImage = true;
+	HPDF_Image image = HPDF_LoadPngImageFromFile ( pdf, path );
+	g_pdfExport.loadingImage = false;
+	return image;
 }
 
 void
@@ -88,7 +144,9 @@ draw_image (HPDF_Doc     pdf,
     _snprintf(filename1, sizeof(filename1), "%s%s%s", path, FILE_SEPARATOR, filename);
     filename1[sizeof(filename1)-1] = 0;
 
-    image = HPDF_LoadPngImageFromFile (pdf, filename1);
+    /* The logo is optional: a missing or unreadable logo.png leaves it out of
+       the report, with no message (LoadOptionalPng). */
+    image = LoadOptionalPng (pdf, filename1);
 
     /* Draw the logo at a fixed display height (in points), preserving aspect
        ratio, so its on-page size does not depend on the source PNG's pixel
@@ -140,7 +198,12 @@ draw_image2 (HPDF_Doc     pdf,
 	_snprintf(filename1, sizeof(filename1), "%s%s%s", path, FILE_SEPARATOR, filename);
     filename1[sizeof(filename1)-1] = 0;
 
-    image = HPDF_LoadPngImageFromFile (pdf, filename1);
+    /* A graph image SavePDF could not write is left out of the report and
+       counted, so SavePDF says once, at the end, which folder it could not
+       write to (a missing or read-only %APPDATA%\color). */
+    image = LoadOptionalPng (pdf, filename1);
+    if ( ! image )
+        g_pdfExport.missingGraphs ++;
 
     /* Draw image to the canvas. Guard against a failed load (NULL image):
        drawing a NULL handle here is what crashes the app when a source PNG is
@@ -151,6 +214,11 @@ draw_image2 (HPDF_Doc     pdf,
         /* Clear the failed-load error so a successful save doesn't re-fire
            error_handler (see draw_image). */
         HPDF_ResetError (pdf);
+
+    /* libharu has copied the image; remove the file so that, when the next
+       graph cannot be written, its place stays empty instead of showing
+       this graph again. */
+    DeleteFile ( filename1 );
 
     /* Print the text. */
     HPDF_Page_BeginText (page);
@@ -381,11 +449,34 @@ bool CExport::SavePDF()
 	POSITION		pos;
 	double CR = 0.0;
 
-	bool bk=GetConfig()->m_bWhiteBkgndOnFile != 0;
+	// The graphs are drawn with m_bWhiteBkgndOnFile off. The user's setting
+	// comes back on every way out of SavePDF: on success, when HPDF_New fails,
+	// and when the user answers No in error_handler. That longjmp lands in
+	// this function's own setjmp, after this guard was made, and the function
+	// then returns normally, so the guard's destructor runs.
+	struct WhiteBkgndRestore
+	{
+		BOOL saved;
+		~WhiteBkgndRestore () { GetConfig()->m_bWhiteBkgndOnFile = saved; }
+	} whiteBkgndRestore = { GetConfig()->m_bWhiteBkgndOnFile };
 	GetConfig()->m_bWhiteBkgndOnFile=FALSE;
 	pos = m_pDoc -> GetFirstViewPosition ();
 	pView = m_pDoc -> GetNextView ( pos );
 	int current_mode = ((CMainView*)pView)->m_displayMode;
+	// The dE figures are collected by putting the view through its pages
+	// (below), which leaves it on the gray-scale page, and the CIE chart drawn
+	// for the report reads the view's page (CCIEChartGrapher::DrawChart), so
+	// the view stays there for the whole export, as it always has. It goes
+	// back to the page the user was on, its grid rebuilt (UpdateAllGrids runs
+	// InitGrid, which owns the row count, then UpdateGrid), on every way out,
+	// for the same reason as the guard above. The mode combo is never changed
+	// by the export, so it matches the grid again.
+	struct DisplayModeRestore
+	{
+		CMainView * pMainView;
+		int saved;
+		~DisplayModeRestore () { pMainView->m_displayMode = saved; pMainView->UpdateAllGrids (); }
+	} displayModeRestore = { (CMainView*)pView, current_mode };
 	((CMainView*)pView)->m_displayMode = 11;
 	((CMainView*)pView)->UpdateAllGrids();
 	((CMainView*)pView)->m_displayMode = 10;
@@ -427,6 +518,13 @@ bool CExport::SavePDF()
 	if (Black > 0)
 		CR = White /Black;
 
+	g_pdfExport.reportPath = NULL;
+	g_pdfExport.loadingImage = false;
+	g_pdfExport.missingGraphs = 0;
+	/* A graph image left from an earlier export must never stand in for one
+	   this export could not write (draw_image2). */
+	DeleteFile ( PdfImageFolder () + "\\temp.png" );
+
     pdf = HPDF_New (error_handler, NULL);
 
     if (!pdf) {
@@ -439,6 +537,8 @@ bool CExport::SavePDF()
 
     /* error-handler */
     if (setjmp(env)) {
+        g_pdfExport.reportPath = NULL;
+        g_pdfExport.loadingImage = false;
         HPDF_Free (pdf);
         return false;
     }
@@ -560,6 +660,9 @@ bool CExport::SavePDF()
 		case 6:
 		dEform = " [dICtCp]";
 		break;
+		case 7:
+		dEform = " [dE ITP]";
+		break;
 	}
 
 	CString dEform2 = GetConfig()->m_dE_form==5?" [CIE2000]":dEform;
@@ -608,22 +711,34 @@ bool CExport::SavePDF()
 	PrimaryDENorm pn = m_pDoc->GetMeasure()->GetPrimaryDENorm(YWhite, 1);
 	YWhite = pn.yWhite;
 	RefWhite = pn.refWhite;
+	// dE ITP in PQ HDR10: no measured white enters (CMeasure::IsDEWhiteFree)
+	const bool bPrimItpFree = m_pDoc->GetMeasure()->IsDEWhiteFree ( DEITP_REF_PRIMARY, 1, true );
+	const double sPrimItp = m_pDoc->GetMeasure()->GetHDRRefScale();
 
 	if (rColor.isValid())
-	 dEr = rColor.GetDeltaE(YWhite, m_pDoc->GetMeasure()->GetRefPrimary(0), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEr = rColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefPrimary(0), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 	if (gColor.isValid())
-	 dEg = gColor.GetDeltaE(YWhite, m_pDoc->GetMeasure()->GetRefPrimary(1), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEg = gColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefPrimary(1), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 	if (bColor.isValid())
-	 dEb = bColor.GetDeltaE(YWhite, m_pDoc->GetMeasure()->GetRefPrimary(2), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEb = bColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefPrimary(2), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 	if (yColor.isValid())
-	 dEy = yColor.GetDeltaE(YWhite, m_pDoc->GetMeasure()->GetRefSecondary(0), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEy = yColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefSecondary(0), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 	if (cColor.isValid())
-	 dEc = cColor.GetDeltaE(YWhite, m_pDoc->GetMeasure()->GetRefSecondary(1), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEc = cColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefSecondary(1), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 	if (mColor.isValid())
-	 dEm = mColor.GetDeltaE(YWhite, m_pDoc->GetMeasure()->GetRefSecondary(2), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
-	sprintf(str,"Primary dE:     Red %.2f, Green %.2f, Blue %.2f",dEr,dEg,dEb);
+	 dEm = mColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefSecondary(2), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	// dE ITP (formula 7): no figure against a reference not established in
+	// cd/m2 (CMeasure::IsDEFigureShown; GetPrimaryDENorm(..., 1) above).
+	const bool bPrimShowDE = m_pDoc->GetMeasure()->IsDEFigureShown ( DEITP_REF_PRIMARY, 1, true );
+	if ( bPrimShowDE )
+		sprintf(str,"Primary dE:     Red %.2f, Green %.2f, Blue %.2f",dEr,dEg,dEb);
+	else
+		sprintf(str,"Primary dE:     -");
 	HPDF_Page_ShowTextNextLine (page, str);
-	sprintf(str,"Secondary dE: Yellow %.2f, Cyan %.2f, Magenta %.2f",dEy,dEc,dEm);
+	if ( bPrimShowDE )
+		sprintf(str,"Secondary dE: Yellow %.2f, Cyan %.2f, Magenta %.2f",dEy,dEc,dEm);
+	else
+		sprintf(str,"Secondary dE: -");
 	HPDF_Page_ShowTextNextLine (page, str);
 	
 
@@ -845,6 +960,25 @@ bool CExport::SavePDF()
 	else
 		YWhite = m_pDoc->GetMeasure()->GetOnOffWhite().GetY();
 
+	// A user patch list's points: the list point white the grid's patch-list
+	// page judges them against (CMeasure::GetListPointWhiteSource,
+	// ListPointDEWhiteY) in place of YWhite, before the HDR10 normalization
+	// below, as the page applies it. With none (bCCNoWhite) the swatches keep
+	// YWhite, as the comparator keeps the measured swatch, and no dE is
+	// printed. Every built-in set, and a measured prime white, keep YWhite.
+	bool bCCNoWhite = false;
+	// dE ITP (formula 7): no color checker figure against a reference not
+	// established in cd/m2 (CMeasure::IsDEFigureShown).
+	const bool bCCShowDE = m_pDoc->GetMeasure()->IsDEFigureShown ( DEITP_REF_CC, 0, true );
+	// dE ITP in PQ HDR10: the figure needs no list white (IsDEWhiteFree)
+	const bool bCCItpFree = m_pDoc->GetMeasure()->IsDEWhiteFree ( DEITP_REF_CC, 0, true );
+	const double sItp = m_pDoc->GetMeasure()->GetHDRRefScale();
+	{
+		CColor listWhite;
+		const ShownWhiteSource listWhiteSource = m_pDoc->GetMeasure()->GetListPointWhiteSource ( & listWhite );
+		bCCNoWhite = ! ListPointDEWhiteY ( listWhiteSource, listWhite, YWhite, & YWhite );
+	}
+
 	RefWhite = 1.0;
 	if (GetConfig()->m_GammaOffsetType == 5)
 	{
@@ -934,7 +1068,7 @@ bool CExport::SavePDF()
 			aMeasure[0]=pow((tmp.GetRGBValue(bRef)[0]), 1.0/2.22);
 			aMeasure[1]=pow((tmp.GetRGBValue(bRef)[1]), 1.0/2.22);
 			aMeasure[2]=pow((tmp.GetRGBValue(bRef)[2]), 1.0/2.22);
-			dE = aColor.GetDeltaE(YWhite, aReference, RefWhite, bRef, GetConfig()->m_dE_form, false, GetConfig()->gw_Weight );
+			dE = aColor.GetDeltaE(DEItpSpendYWhite ( bCCItpFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bCCItpFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->gw_Weight );
 		}
 		else
 		{
@@ -942,7 +1076,10 @@ bool CExport::SavePDF()
 			aMeasure[1] = 0.5;
 			aMeasure[2] = 0.5;
 		}
-		sprintf(str2,"%.2f",dE);
+		if ( ( bCCNoWhite && ! bCCItpFree ) || ! bCCShowDE )
+			str2[0] = '\0';	// no white: no dE, as on the patch-list page
+		else
+			sprintf(str2,"%.2f",dE);
 
 		aRef[0]=pow(aRef[0],1.0/2.22);
 		aRef[1]=pow(aRef[1],1.0/2.22);
@@ -1138,6 +1275,9 @@ bool CExport::SavePDF()
 			case 6:
 			dEform = " [dICtCp]";
 			break;
+			case 7:
+			dEform = " [dE ITP]";
+			break;
 		}
 
 		CString dEform2 = GetConfig()->m_dE_form==5?" [CIE2000]":dEform;
@@ -1189,23 +1329,35 @@ bool CExport::SavePDF()
 		PrimaryDENorm pn = pDataRef->GetMeasure()->GetPrimaryDENorm(YWhite, 1);
 		YWhite = pn.yWhite;
 		RefWhite = pn.refWhite;
+		// dE ITP in PQ HDR10: no measured white enters (CMeasure::IsDEWhiteFree)
+		const bool bPrimItpFree = pDataRef->GetMeasure()->IsDEWhiteFree ( DEITP_REF_PRIMARY, 1, true );
+		const double sPrimItp = pDataRef->GetMeasure()->GetHDRRefScale();
 
 		if (rColor.isValid())
-		 dEr = rColor.GetDeltaE(YWhite, pDataRef->GetMeasure()->GetRefPrimary(0), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		 dEr = rColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), pDataRef->GetMeasure()->GetRefPrimary(0), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 		if (gColor.isValid())
-		 dEg = gColor.GetDeltaE(YWhite, pDataRef->GetMeasure()->GetRefPrimary(1), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		 dEg = gColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), pDataRef->GetMeasure()->GetRefPrimary(1), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 		if (bColor.isValid())
-		 dEb = bColor.GetDeltaE(YWhite, pDataRef->GetMeasure()->GetRefPrimary(2), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		 dEb = bColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), pDataRef->GetMeasure()->GetRefPrimary(2), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 		if (yColor.isValid())
-		 dEy = yColor.GetDeltaE(YWhite, pDataRef->GetMeasure()->GetRefSecondary(0), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		 dEy = yColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), pDataRef->GetMeasure()->GetRefSecondary(0), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 		if (cColor.isValid())
-		 dEc = cColor.GetDeltaE(YWhite, pDataRef->GetMeasure()->GetRefSecondary(1), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		 dEc = cColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), pDataRef->GetMeasure()->GetRefSecondary(1), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 		if (mColor.isValid())
-		 dEm = mColor.GetDeltaE(YWhite, pDataRef->GetMeasure()->GetRefSecondary(2), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		 dEm = mColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), pDataRef->GetMeasure()->GetRefSecondary(2), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 	
-		sprintf(str,"Primary dE:     Red %.2f, Green %.2f, Blue %.2f",dEr,dEg,dEb);
+		// dE ITP (formula 7): no figure against a reference not established in
+		// cd/m2 (CMeasure::IsDEFigureShown; GetPrimaryDENorm(..., 1) above).
+		const bool bPrimShowDE = pDataRef->GetMeasure()->IsDEFigureShown ( DEITP_REF_PRIMARY, 1, true );
+		if ( bPrimShowDE )
+			sprintf(str,"Primary dE:     Red %.2f, Green %.2f, Blue %.2f",dEr,dEg,dEb);
+		else
+			sprintf(str,"Primary dE:     -");
 		HPDF_Page_ShowTextNextLine (page2, str);
-		sprintf(str,"Secondary dE: Yellow %.2f, Cyan %.2f, Magenta %.2f",dEy,dEc,dEm);
+		if ( bPrimShowDE )
+			sprintf(str,"Secondary dE: Yellow %.2f, Cyan %.2f, Magenta %.2f",dEy,dEc,dEm);
+		else
+			sprintf(str,"Secondary dE: -");
 		HPDF_Page_ShowTextNextLine (page2, str);
 	
 
@@ -1430,6 +1582,14 @@ bool CExport::SavePDF()
 	else
 		YWhite = m_pDoc->GetMeasure()->GetOnOffWhite().GetY();
 
+		// The points on this page are the reference document's: its own list
+		// point white, by the rule of the page above.
+		{
+			CColor listWhite;
+			const ShownWhiteSource listWhiteSource = pDataRef->GetMeasure()->GetListPointWhiteSource ( & listWhite );
+			bCCNoWhite = ! ListPointDEWhiteY ( listWhiteSource, listWhite, YWhite, & YWhite );
+		}
+
 		RefWhite = 1.0;
 		if (GetConfig()->m_GammaOffsetType == 5)
 		{
@@ -1516,7 +1676,7 @@ bool CExport::SavePDF()
 				aMeasure[0]=pow((tmp.GetRGBValue(GetColorReference())[0]), 1.0/2.22);
 				aMeasure[1]=pow((tmp.GetRGBValue(GetColorReference())[1]), 1.0/2.22);
 				aMeasure[2]=pow((tmp.GetRGBValue(GetColorReference())[2]), 1.0/2.22);
-				dE = aColor.GetDeltaE(YWhite, aReference, RefWhite, bRef, GetConfig()->m_dE_form, false, GetConfig()->gw_Weight );
+				dE = aColor.GetDeltaE(DEItpSpendYWhite ( bCCItpFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bCCItpFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->gw_Weight );
 			}
 			else
 			{
@@ -1524,7 +1684,10 @@ bool CExport::SavePDF()
 				aMeasure[1] = 0.5;
 				aMeasure[2] = 0.5;
 			}
-			sprintf(str2,"%.2f",dE);
+			if ( ( bCCNoWhite && ! bCCItpFree ) || ! bCCShowDE )
+				str2[0] = '\0';	// no white: no dE, as on the patch-list page
+			else
+				sprintf(str2,"%.2f",dE);
 
 			aRef[0]=pow(aRef[0],1.0/2.22);
 			aRef[1]=pow(aRef[1],1.0/2.22);
@@ -1579,12 +1742,24 @@ bool CExport::SavePDF()
 	MemDC.DeleteDC();
 	MemDC2.DeleteDC();
 
-	/* save the document to a file */
-    HPDF_SaveToFile (pdf, afileName);
+	/* save the document to a file. reportPath lets error_handler name the
+	   file and tell a PDF viewer holding it open from a missing folder. */
+	g_pdfExport.reportPath = afileName;
+    HPDF_STATUS saved = HPDF_SaveToFile (pdf, afileName);
+	g_pdfExport.reportPath = NULL;
 
     /* clean up */
     HPDF_Free (pdf);
-	GetConfig()->m_bWhiteBkgndOnFile=bk;
+
+	/* One message for every graph image that could not be written (see
+	   draw_image2), naming the folder, instead of one box per graph. */
+	if ( saved == HPDF_OK && g_pdfExport.missingGraphs > 0 )
+	{
+		CString Msg, Title;
+		Msg.Format ( IDS_PDFERR_GRAPHS, g_pdfExport.missingGraphs, (LPCSTR) PdfImageFolder () );
+		Title.LoadString ( IDS_EXPORT );
+		GetColorApp()->InMeasureMessageBox ( Msg, Title, MB_OK | MB_ICONWARNING );
+	}
 	return true;
 }
 
@@ -2032,18 +2207,21 @@ bool CExport::SavePrimariesSheet()
 	PrimaryDENorm pn = m_pDoc->GetMeasure()->GetPrimaryDENorm(YWhite, 1);
 	YWhite = pn.yWhite;
 	RefWhite = pn.refWhite;
+	// dE ITP in PQ HDR10: no measured white enters (CMeasure::IsDEWhiteFree)
+	const bool bPrimItpFree = m_pDoc->GetMeasure()->IsDEWhiteFree ( DEITP_REF_PRIMARY, 1, true );
+	const double sPrimItp = m_pDoc->GetMeasure()->GetHDRRefScale();
 	if (rColor.isValid())
-	 dEr = rColor.GetDeltaE(YWhite, m_pDoc->GetMeasure()->GetRefPrimary(0), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEr = rColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefPrimary(0), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 	if (gColor.isValid())
-	 dEg = gColor.GetDeltaE(YWhite, m_pDoc->GetMeasure()->GetRefPrimary(1), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEg = gColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefPrimary(1), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 	if (bColor.isValid())
-	 dEb = bColor.GetDeltaE(YWhite, m_pDoc->GetMeasure()->GetRefPrimary(2), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEb = bColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefPrimary(2), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 	if (yColor.isValid())
-	 dEy = yColor.GetDeltaE(YWhite, m_pDoc->GetMeasure()->GetRefSecondary(0), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEy = yColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefSecondary(0), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 	if (cColor.isValid())
-	 dEc = cColor.GetDeltaE(YWhite, m_pDoc->GetMeasure()->GetRefSecondary(1), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEc = cColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefSecondary(1), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 	if (mColor.isValid())
-	 dEm = mColor.GetDeltaE(YWhite, m_pDoc->GetMeasure()->GetRefSecondary(2), RefWhite, bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEm = mColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefSecondary(2), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
 
 	CString SheetOrSeparator="PrimariesSheet";
 	CString aFileName;
@@ -2176,12 +2354,20 @@ bool CExport::SavePrimariesSheet()
 
 	Rows.RemoveAll();
 	Rows.Add("DeltaE");
+	// dE ITP (formula 7): empty cells against a reference not established in
+	// cd/m2 (CMeasure::IsDEFigureShown; GetPrimaryDENorm(..., 1) above).
+	if ( m_pDoc->GetMeasure()->IsDEFigureShown ( DEITP_REF_PRIMARY, 1, true ) )
+	{
 	Rows.Add((float)dEr);
 	Rows.Add((float)dEg);
 	Rows.Add((float)dEb);
 	Rows.Add((float)dEy);
 	Rows.Add((float)dEc);
 	Rows.Add((float)dEm);
+	}
+	else
+		for ( int k = 0; k < 6; k++ )
+			Rows.Add("");
 	result&=primariesSS.AddRow(Rows,rowNb,m_doReplace);
 	rowNb++;
 	
@@ -3217,6 +3403,14 @@ bool CExport::SaveCCSheet()
 		ccStimValid = ( GenerateCC24Colors(GetColorReference(), &ccStim[0], GetConfig()->m_CCMode, GetConfig()->m_GammaOffsetType, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235()) != FALSE );
 	}
 
+	// A user patch list's points: the list point white the grid's patch-list
+	// page judges them against (CMeasure::GetListPointWhiteSource), read once.
+	// ListPointDEWhiteY below puts it in place of YWhite; with none the dE
+	// cell is empty, as the page shows none. Every built-in set, and a
+	// measured prime white, keep YWhite.
+	CColor ccListWhite;
+	const ShownWhiteSource ccListWhiteSource = m_pDoc->GetMeasure()->GetListPointWhiteSource ( & ccListWhite );
+
 	if(m_doReplace)
 		rowNb=(m_numToReplace-1)*size+2;
 	else
@@ -3384,6 +3578,13 @@ bool CExport::SaveCCSheet()
 			YWhite = m_pDoc->GetMeasure()->GetPrimeWhite().GetY();
 		else
 			YWhite = m_pDoc->GetMeasure()->GetOnOffWhite().GetY();
+		const bool bNoWhite = ! ListPointDEWhiteY ( ccListWhiteSource, ccListWhite, YWhite, & YWhite );
+		// dE ITP (formula 7): an empty cell against a reference not established
+		// in cd/m2 (CMeasure::IsDEFigureShown).
+		const bool bShowDE = m_pDoc->GetMeasure()->IsDEFigureShown ( DEITP_REF_CC, 0, true );
+		// dE ITP in PQ HDR10: the figure needs no list white (IsDEWhiteFree)
+		const bool bCCItpFree = m_pDoc->GetMeasure()->IsDEWhiteFree ( DEITP_REF_CC, 0, true );
+		const double sItp = m_pDoc->GetMeasure()->GetHDRRefScale();
 
 		CColor NoDataColor;
 		double tmWhite = TmDiffuseWhiteNits(NoDataColor, NoDataColor);
@@ -3422,8 +3623,10 @@ bool CExport::SaveCCSheet()
 			}
 		}
 
-		if (aColor.isValid())
-			Rows.Add(aColor.GetDeltaE(YWhite, aReference, RefWhite, bRef, GetConfig()->m_dE_form, false, GetConfig()->gw_Weight ));
+		if (aColor.isValid() && ( ( bNoWhite && ! bCCItpFree ) || ! bShowDE ))
+			Rows.Add("");	// no white: no dE (an empty cell, as for a gray with no target)
+		else if (aColor.isValid())
+			Rows.Add(aColor.GetDeltaE(DEItpSpendYWhite ( bCCItpFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bCCItpFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->gw_Weight ));
 		else
 			Rows.Add(-1);
 

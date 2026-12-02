@@ -27,6 +27,7 @@
 #include "ArchiveExtension.h"
 #include "Generator.h"
 #include "Signature.h"
+#include "..\libHCFR\DeltaEITP.h"
 #include <math.h>
 
 #ifdef _DEBUG
@@ -170,10 +171,15 @@ void CCalibrationInfo::GetAdditivityInfoText ( CString & strResult, Matrix & sen
 		Msg.LoadString ( IDS_INSTEADOF );
 		str.Format(" : X=%.3f Y=%.3f Z=%.3f %s X=%.3f Y=%.3f Z=%.3f\r\n",ConvertedWhiteTest[0],ConvertedWhiteTest[1],ConvertedWhiteTest[2],(LPCSTR)Msg,m_WhiteRef[0],m_WhiteRef[1],m_WhiteRef[2]);
 		strResult+=str;
+		// dE ITP (formula 7): the reference white's cd/m2 is not established
+		// here (GetDeltaE substitutes 120 for its white), so no dE line.
+		if ( GetConfig()->m_dE_form != DE_FORM_ITP )
+		{
 		Msg.LoadString ( IDS_DELTAE );
 		strResult += Msg;
 		str.Format(" : %.1f\r\n",ConvertedWhiteTest.GetDeltaE(-1.0,m_WhiteRef,-1.0, GetColorReference(), 	GetConfig()->m_dE_form, false, GetConfig()->gw_Weight ));
 		strResult+=str;
+		}
 	}
 
 	if ( m_BlackTest.isValid() && m_BlackRef.isValid() )

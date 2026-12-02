@@ -47,6 +47,7 @@ struct PGenSettings
 {
 	int colorFormat, quantRange, bitDepth, colorimetry;
 	int isHdr, isLLDovi, isStdDovi;
+	int signalDovi;		// from the generator's stated signal mode: 1 Dolby Vision, 0 another mode, -1 not stated
 	int eotf, primaries, doviMode;
 	int maxLuma, minLuma, maxCll, maxFall;
 	BOOL valid;
@@ -140,7 +141,10 @@ public:
 	static void InvalidatePGenCache();
 	static BOOL PGenDolbyVision();   // last known DV state of the PGenerator (Init query / Apply batch)
 	static int PGenBlackCode(int bits);   // black HCFR itself sends: legal black (16 / 64 at 10 bit) under DV, else 0
-	BOOL PGenDoviRangeOk();   // FALSE (after telling the user) when DV is on and the range is full
+	// The one note per session on Dolby Vision with the 0 - 255 range (PGenProtocol::
+	// DoviFullRangeNoteDue): TRUE with msg set when it is due now, and it is then marked shown.
+	static BOOL PGenDoviFullRangeNote(BOOL dolbyVision, BOOL limitedRange, CString& msg);
+	void PGenDoviRangeNoteAtInit();   // Init: says that note (information only) if it is still due
 	BOOL m_initShowedError;
 	BOOL SendPGeneratorCommand(LPCSTR cmd);
 	virtual BOOL DisplayGray(double aLevel,MeasureType nPatternType, BOOL bChangePattern = TRUE);

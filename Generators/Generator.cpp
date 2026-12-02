@@ -228,7 +228,7 @@ static void PgDropConn(RB8PG_close clsf) { if (g_pgenSock) { PgSafeClose(clsf, g
 // Dolby Vision state of the generator. Under DV the renderer treats code 0 as below black
 // and shows a full red field for it (PGenerator 1.6, measured 2026-11-05), so every "black"
 // HCFR itself sends to the PGenerator is formatted with PGenBlackCode(bits): legal black in
-// DV (16 at 8 bit, 64 at 10 bit), 0 otherwise.
+// DV (16 at 8 bit, 64 at 10 bit) whatever HCFR's pattern range, 0 otherwise.
 static BOOL g_pgenDovi = FALSE;
 BOOL CGenerator::PGenDolbyVision() { return g_pgenDovi; }
 // DV is engaged only with BOTH flags set: IS_STD_DOVI alone, which the previous HCFR build
@@ -253,10 +253,23 @@ static void PgReadDoviState(SOCKET s)
 {
 	CString a = PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_IS_STD_DOVI"), "GET_PGENERATOR_CONF_IS_STD_DOVI");
 	CString b = PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_IS_LL_DOVI"), "GET_PGENERATOR_CONF_IS_LL_DOVI");
+	// The stated signal mode decides where the generator reports one (Rampecho: its flags name
+	// the transport and are never both set); the flags decide elsewhere (PGenerator 1.6).
+	CString m = PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_SIGNAL_MODE"), "GET_PGENERATOR_CONF_SIGNAL_MODE");
 	// A lost reply must not turn a known DV state off (black would go out as 0 = red field).
-	g_pgenDovi = PGenProtocol::DoviStateFromConf((LPCTSTR)a, (LPCTSTR)b, !!g_pgenDovi) ? TRUE : FALSE;
+	g_pgenDovi = PGenProtocol::DoviStateFromStatus((LPCTSTR)m, (LPCTSTR)a, (LPCTSTR)b, !!g_pgenDovi) ? TRUE : FALSE;
 }
 int CGenerator::PGenBlackCode(int bits) { return PGenProtocol::LegalBlackCode(!!g_pgenDovi, bits); }
+// The black left on screen at the end of a run and on disconnect: a full-field patch at the
+// resolution Init read from the generator (PGenProtocol::FullFieldBlackCommand has the why).
+static CString PgClosingBlackCmd()
+{
+	char cmd[96];
+	PGenProtocol::FullFieldBlackCommand(cmd, sizeof(cmd), !!g_pgenDovi,
+		GetConfig()->GetProfileInt("GDIGenerator", "rPiWidth", 1920),
+		GetConfig()->GetProfileInt("GDIGenerator", "rPiHeight", 1080));
+	return CString(cmd);
+}
 
 // Sleep while letting paint and sent messages through. Input is NOT dispatched: a click on
 // Apply or Reboot during the wait would re-enter the dialog and send a second restart to a
@@ -363,6 +376,7 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	err = _T("");
 	vals.RemoveAll();
 	for (int i = 0; i < 9; i++) vals.Add(_T("-"));
+	vals.Add(_T(""));	// [9] the DoVi mode row's value; empty = no such row (not in Dolby Vision)
 
 	HINSTANCE hLib = PgenLib();
 	if (!hLib) { err.LoadString(IDS_PGEN_ST_NODLL); return FALSE; }
@@ -395,7 +409,19 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	
 
 	CString status = _T("SDR");
-	if (isLLDov == "1" && isStdDov == "1") status = _T("Dolby Vision");   // both flags: STD alone is SDR on the wire
+	CString doviRow;	// the readout's DoVi mode row; stays empty outside Dolby Vision
+	CString sigMode = PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_SIGNAL_MODE"), "GET_PGENERATOR_CONF_SIGNAL_MODE");
+	// The stated signal mode where there is one, else both flags (STD alone is SDR on the
+	// wire of a PGenerator 1.6) - PGenProtocol::DoviStateFromStatus.
+	if (PGenProtocol::DoviStateFromStatus((LPCTSTR)sigMode, (LPCTSTR)isStdDov, (LPCTSTR)isLLDov, false))
+	{
+		status = _T("Dolby Vision");
+		// Verify / Absolute and Calibrate / Relative behave completely differently,
+		// so the readout names the mode the generator reports (PGenProtocol.h).
+		int mapMode = PGenProtocol::ConfIntOr((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_DV_MAP_MODE"), "GET_PGENERATOR_CONF_DV_MAP_MODE"), -1);
+		const char* row = PGenProtocol::DoviReadoutRow(true, mapMode);
+		if (row) doviRow = row;
+	}
 	else if (isHdr == "1") status = _T("HDR");
 
 	CString resval = res;
@@ -442,6 +468,7 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	vals[6] = cs;
 	vals[7] = cf;
 	vals[8] = range;
+	vals[9] = doviRow;
 	return TRUE;
 }
 
@@ -511,15 +538,25 @@ int CGenerator::ApplyPGeneratorConf(const CStringArray& cmds)
 	return up ? PGAPPLY_OK : PGAPPLY_RENDERER_DOWN;
 }
 
-// The Dolby Vision tunnel is limited range only (PGenProtocol::RangeAllowedForDolbyVision).
-// Init refuses a full-range measurement under DV instead of rewriting its patch codes: a
-// near-black sweep would otherwise measure several stimuli at one code.
-BOOL CGenerator::PGenDoviRangeOk()
+// Dolby Vision with the 0 - 255 range is not refused (PGenProtocol::DoviFullRangeNoteDue):
+// some displays read Dolby Vision in full range whatever the signal declares, and the
+// measurement patches then go out with their own codes. The user is told once a session, at
+// whichever comes first: the PGenerator settings dialog's Apply that turns Dolby Vision on or
+// keeps it on, the generator page's OK that switches to 0 - 255, or the first measurement Init
+// that finds the combination (PGenDoviRangeNoteAtInit). Information only: Init goes on.
+static bool g_pgenDvFullNoteShown = false;
+BOOL CGenerator::PGenDoviFullRangeNote(BOOL dolbyVision, BOOL limitedRange, CString& msg)
 {
-	if (PGenProtocol::RangeAllowedForDolbyVision(!!g_pgenDovi, !!m_b16_235)) return TRUE;
-	CString msg; msg.LoadString(IDS_PGEN_DV_NEEDS_LIMITED);
-	m_initShowedError = TRUE, GetColorApp()->InMeasureMessageBox(msg, "PGenerator", MB_ICONWARNING);
-	return FALSE;
+	if (!PGenProtocol::DoviFullRangeNoteDue(!!dolbyVision, !!limitedRange, g_pgenDvFullNoteShown)) return FALSE;
+	g_pgenDvFullNoteShown = true;
+	msg.LoadString(IDS_PGEN_DV_FULL_RANGE);
+	return TRUE;
+}
+void CGenerator::PGenDoviRangeNoteAtInit()
+{
+	CString msg;
+	if (PGenDoviFullRangeNote(g_pgenDovi, m_b16_235, msg))
+		GetColorApp()->InMeasureMessageBox(msg, "PGenerator", MB_ICONINFORMATION);
 }
 
 // Reboot the generator and wait until port 85 answers and a renderer PID is reported
@@ -628,12 +665,14 @@ int CGenerator::QueryPGeneratorModes(CStringArray& labels, CArray<int,int>& ids,
 	st.isHdr       = atoi((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_IS_HDR"), "GET_PGENERATOR_CONF_IS_HDR"));
 	st.isLLDovi    = atoi((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_IS_LL_DOVI"), "GET_PGENERATOR_CONF_IS_LL_DOVI"));
 	st.isStdDovi   = atoi((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_IS_STD_DOVI"), "GET_PGENERATOR_CONF_IS_STD_DOVI"));
+	st.signalDovi  = PGenProtocol::DoviFromSignalMode((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_SIGNAL_MODE"), "GET_PGENERATOR_CONF_SIGNAL_MODE"));
 	st.eotf        = atoi((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_EOTF"), "GET_PGENERATOR_CONF_EOTF"));
 	st.primaries   = atoi((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_PRIMARIES"), "GET_PGENERATOR_CONF_PRIMARIES"));
 	// -1 = no value (empty or bare "OK:" reply), which atoi would read as 0 = Perceptual
 	st.doviMode    = PGenProtocol::ConfIntOr((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_DV_MAP_MODE"), "GET_PGENERATOR_CONF_DV_MAP_MODE"), -1);
 	st.maxLuma     = atoi((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_MAX_LUMA"), "GET_PGENERATOR_CONF_MAX_LUMA"));
-	st.minLuma     = atoi((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_MIN_LUMA"), "GET_PGENERATOR_CONF_MIN_LUMA"));
+	// in 0.0001 cd/m2; PGen+ answers in cd/m2 with a decimal point (PGenProtocol::MinLumaUnitsFromConf)
+	st.minLuma     = PGenProtocol::MinLumaUnitsFromConf((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_MIN_LUMA"), "GET_PGENERATOR_CONF_MIN_LUMA"));
 	st.maxCll      = atoi((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_MAX_CLL"), "GET_PGENERATOR_CONF_MAX_CLL"));
 	st.maxFall     = atoi((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_MAX_FALL"), "GET_PGENERATOR_CONF_MAX_FALL"));
 	st.valid = TRUE;
@@ -733,7 +772,7 @@ BOOL CGenerator::Init(UINT nbMeasure, bool isSpecial)
 				{
 					PgReadDoviState(sock);   // DV may have been changed by another client
 					setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&_rt, sizeof(_rt));
-					if (!PGenDoviRangeOk()) return false;
+					PGenDoviRangeNoteAtInit();
 				}
 			}
 			if (!sock) //initialization
@@ -817,7 +856,7 @@ BOOL CGenerator::Init(UINT nbMeasure, bool isSpecial)
 										setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&_rt0, sizeof(_rt0));
 									}
 								}
-								if (!PGenDoviRangeOk()) return false;
+								PGenDoviRangeNoteAtInit();
 								GetConfig()->WriteProfileInt("GDIGenerator", "rPiGPU", rPi_memSize);
 								GetConfig()->WriteProfileInt("GDIGenerator", "rPiWidth", rPi_xWidth);
 								GetConfig()->WriteProfileInt("GDIGenerator", "rPiHeight", rPi_yHeight);
@@ -1400,8 +1439,7 @@ BOOL CGenerator::Release(INT nbNext)
 					Sleep(2000);
 				}
 				{
-					const int k0 = PGenBlackCode(8);   // the PatternDynamic template is 8-bit
-					msg.Format("TESTTEMPLATE:PatternDynamic:%d,%d,%d",k0,k0,k0);
+					msg = PgClosingBlackCmd();
 					_RB8PG_send(sock,msg);
 				}
 			}
@@ -1419,7 +1457,7 @@ BOOL CGenerator::Release(INT nbNext)
 				msg.Format("RGB=TEXT;14,0;100;16,128,128;%d,%d,%d;100,300;Disconnecting from PGenerator",k0,k0,k0);
 				_RB8PG_send(sock,msg);
 				Sleep(3000);
-				msg.Format("TESTTEMPLATE:PatternDynamic:%d,%d,%d",k0,k0,k0);
+				msg = PgClosingBlackCmd();
 				_RB8PG_send(sock,msg);
 			}
 			else

@@ -36,25 +36,34 @@
 #define PGENPROTOCOL_H_INCLUDED
 
 #include <string.h>
+#include <stdio.h>
 
 namespace PGenProtocol
 {
-	// Legal black on the wire. Under Dolby Vision the 1.6 renderer shows code 0 as
-	// a full red field (it is below DV black; measured 2026-11-05), so every black
-	// HCFR itself sends is legal black there: 16 for an 8-bit command, 64 for a
-	// 10-bit one. Outside DV black is 0, as it always was.
+	// Legal black on the wire. The 1.6 renderer's Dolby Vision signal declares video
+	// levels: on a display that follows the signal code 0 is below black and showed as
+	// a full red field on the rig (measured 2026-11-05), while code 16 is black there and
+	// at worst a very dark gray on a display that reads Dolby Vision in full range. So
+	// every black HCFR itself sends under DV (end of run, disconnect, startup text
+	// background, the ABL and APL surround) is legal black in BOTH pattern ranges, the
+	// safe closing level for an unattended OLED either way: 16 for an 8-bit command, 64
+	// for a 10-bit one. Outside DV black is 0, as it always was.
 	inline int LegalBlackCode(bool dolbyVision, int bits)
 	{
 		if (!dolbyVision) return 0;
 		return (bits == 10) ? 64 : 16;
 	}
 
-	// The Dolby Vision tunnel on 1.6 is limited range only: full-range codes would
-	// put 0..15 below DV black. A measurement in full range under DV is refused at
-	// Init rather than rewritten patch by patch.
-	inline bool RangeAllowedForDolbyVision(bool dolbyVision, bool limitedRange)
+	// Dolby Vision with HCFR's pattern range at 0 - 255 is a real setup, not an error:
+	// some displays read Dolby Vision in their own range whatever the signal declares
+	// (LG models up to 2025 read video levels 16 - 235 in Calibrate / Relative, LG webOS
+	// models from 2026 read full range). A measurement is not refused for it: its
+	// patches go out with their own codes, and the user gets one informational note per
+	// session (IDS_PGEN_DV_FULL_RANGE). The note is due only for Dolby Vision with the
+	// full range (limitedRange false) when it has not been shown yet this session.
+	inline bool DoviFullRangeNoteDue(bool dolbyVision, bool limitedRange, bool alreadyShown)
 	{
-		return !dolbyVision || limitedRange;
+		return dolbyVision && !limitedRange && !alreadyShown;
 	}
 
 	enum ExecReply { EXEC_EMPTY = 0, EXEC_PID, EXEC_NOT_EXECUTED, EXEC_OTHER };
@@ -154,6 +163,67 @@ namespace PGenProtocol
 		return a == 1 && b == 1;
 	}
 
+	// Minimum mastering luminance from GET_PGENERATOR_CONF_MIN_LUMA, in the unit HCFR keeps
+	// and sends it in: 0.0001 cd/m2. PGenerator 1.6 and Rampecho answer in that unit as a
+	// whole number ("50" = 0.0050 cd/m2). PGen+ 2.16.2 answers in cd/m2 with a decimal point
+	// ("0.005" for the same value; read on the card 2026-12-01), which a whole-number read
+	// turned into 0. A reply with a decimal point is therefore taken as cd/m2 and rounded to
+	// the unit; one without is the unit itself, read as far as its digits go, as before.
+	inline int MinLumaUnitsFromConf(const char* v)
+	{
+		if (!v) return 0;
+		long whole = 0, frac = 0; int fracDigits = 0; bool dot = false, roundUp = false;
+		for (const char* p = v; *p; p++)
+		{
+			if (*p == '.' && !dot) { dot = true; continue; }
+			if (*p < '0' || *p > '9') break;
+			const int d = *p - '0';
+			if (!dot) { if (whole <= 200000) whole = whole * 10 + d; }
+			else if (fracDigits < 4) { frac = frac * 10 + d; fracDigits++; }
+			else if (fracDigits == 4) { roundUp = (d >= 5); fracDigits++; }
+		}
+		if (!dot) return (int)whole;
+		if (whole > 200000) whole = 200000;		// keeps the product inside an int
+		for (int k = (fracDigits > 4 ? 4 : fracDigits); k < 4; k++) frac *= 10;
+		return (int)(whole * 10000 + frac + (roundUp ? 1 : 0));
+	}
+
+	// The signal mode a generator states in one word (GET_PGENERATOR_CONF_SIGNAL_MODE):
+	// 1 for "dv", 0 for "sdr", "hdr10" or "hlg", -1 for anything else - the generator does
+	// not report it. Rampecho 3.0.15 answers with these four words (measured 2026-12-01 in
+	// nine states); PGenerator 1.6 answers "None" to a key it does not have.
+	inline int DoviFromSignalMode(const char* mode)
+	{
+		if (!mode) return -1;
+		char w[8]; int n = 0;
+		for (; mode[n] && n < 7; n++) w[n] = (mode[n] >= 'A' && mode[n] <= 'Z') ? (char)(mode[n] + 32) : mode[n];
+		if (mode[n]) return -1;		// longer than any of the four words
+		w[n] = 0;
+		const char* const other[3] = { "sdr", "hdr10", "hlg" };
+		const char* dv = "dv";
+		int k = 0; while (w[k] && w[k] == dv[k]) k++;
+		if (!w[k] && !dv[k]) return 1;
+		for (int i = 0; i < 3; i++)
+		{
+			k = 0; while (w[k] && w[k] == other[i][k]) k++;
+			if (!w[k] && !other[i][k]) return 0;
+		}
+		return -1;
+	}
+
+	// DV state of the generator from its status replies. A generator that states its signal
+	// mode is taken at its word: on Rampecho the two flags name the TRANSPORT (IS_STD_DOVI
+	// alone in the standard transport, IS_LL_DOVI alone in Low Latency) and are never both
+	// set, so the both-flags rule read every Dolby Vision state there as not Dolby Vision.
+	// A generator that does not state it (PGenerator 1.6) keeps the both-flags rule, where
+	// IS_STD_DOVI alone is SDR on the wire.
+	inline bool DoviStateFromStatus(const char* signalMode, const char* stdDovi, const char* llDovi, bool previous)
+	{
+		const int m = DoviFromSignalMode(signalMode);
+		if (m >= 0) return m == 1;
+		return DoviStateFromConf(stdDovi, llDovi, previous);
+	}
+
 	// The settings dialog's DoVi mode combo: 0 Verify (map mode 1), 1 Calibrate
 	// (2), 2 Perceptual (0). An unknown map mode (-1) shows as Verify, the
 	// behavior before Perceptual existed.
@@ -168,6 +238,55 @@ namespace PGenProtocol
 		if (sel == 1) return 2;
 		if (sel == 2) return 0;
 		return 1;
+	}
+
+	// A map mode's name, spelled as the settings dialog's DoVi mode combo spells
+	// it. "" for a map mode the generator did not report (-1) or HCFR does not
+	// know: a status display then names no mode rather than guessing one (the
+	// combo's fallback to Verify is a default for a CHOICE, not a statement of
+	// the generator's state).
+	inline const char* DoviModeName(int mapMode)
+	{
+		if (mapMode == 1) return "Verify / Absolute";
+		if (mapMode == 2) return "Calibrate / Relative";
+		if (mapMode == 0) return "Perceptual";
+		return "";
+	}
+
+	// The generator page's readout has a "DoVi mode" row of its own, directly
+	// under "Dynamic range", while the generator is in Dolby Vision: Verify /
+	// Absolute and Calibrate / Relative behave completely differently, and the
+	// mode was otherwise visible only inside the settings dialog. This is the
+	// row's value: NULL = no row (not in Dolby Vision); the mode's name; or "-"
+	// when the generator is in Dolby Vision and reports no mode HCFR knows (the
+	// row still shows, so the absence of a mode is visible, never a guessed one).
+	inline const char* DoviReadoutRow(bool dolbyVision, int mapMode)
+	{
+		if (!dolbyVision) return 0;
+		const char* name = DoviModeName(mapMode);
+		return name[0] ? name : "-";
+	}
+
+	// The black HCFR leaves on screen at the end of a run and on disconnect: a
+	// full-field RGB=RECTANGLE patch on a black background, the command every
+	// measurement patch uses, so any generator that draws patches draws it.
+	// HCFR sent "TESTTEMPLATE:PatternDynamic:k,k,k" here until 2026-11: Rampecho
+	// 3.0.6 answers that "ERR" and keeps the last patch up (rig 2026-11-21: the
+	// 100% white of a gray scale stayed on screen after the run and after HCFR
+	// closed). RECTANGLE is the 8-bit command, so black is LegalBlackCode(dv, 8).
+	// A width or height that is not positive falls back to 1920 x 1080; with the
+	// background black as well, a size smaller than the output still leaves the
+	// whole screen black. Returns false, with out empty, when out is too small.
+	inline bool FullFieldBlackCommand(char* out, size_t cbOut, bool dolbyVision, int width, int height)
+	{
+		if (!out || cbOut == 0) return false;
+		if (width <= 0 || height <= 0) { width = 1920; height = 1080; }
+		const int k = LegalBlackCode(dolbyVision, 8);
+		char buf[96];
+		int n = sprintf_s(buf, sizeof(buf), "RGB=RECTANGLE;%d,%d;100;%d,%d,%d;%d,%d,%d;-1,-1", width, height, k, k, k, k, k, k);
+		if (n <= 0 || (size_t)n >= cbOut) { out[0] = 0; return false; }
+		memcpy(out, buf, (size_t)n + 1);
+		return true;
 	}
 }
 
