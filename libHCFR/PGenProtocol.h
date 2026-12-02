@@ -162,6 +162,31 @@ namespace PGenProtocol
 		return a == 1 && b == 1;
 	}
 
+	// Minimum mastering luminance from GET_PGENERATOR_CONF_MIN_LUMA, in the unit HCFR keeps
+	// and sends it in: 0.0001 cd/m2. PGenerator 1.6 and Rampecho answer in that unit as a
+	// whole number ("50" = 0.0050 cd/m2). PGen+ 2.16.2 answers in cd/m2 with a decimal point
+	// ("0.005" for the same value; read on the card 2026-12-01), which a whole-number read
+	// turned into 0. A reply with a decimal point is therefore taken as cd/m2 and rounded to
+	// the unit; one without is the unit itself, read as far as its digits go, as before.
+	inline int MinLumaUnitsFromConf(const char* v)
+	{
+		if (!v) return 0;
+		long whole = 0, frac = 0; int fracDigits = 0; bool dot = false, roundUp = false;
+		for (const char* p = v; *p; p++)
+		{
+			if (*p == '.' && !dot) { dot = true; continue; }
+			if (*p < '0' || *p > '9') break;
+			const int d = *p - '0';
+			if (!dot) { if (whole <= 200000) whole = whole * 10 + d; }
+			else if (fracDigits < 4) { frac = frac * 10 + d; fracDigits++; }
+			else if (fracDigits == 4) { roundUp = (d >= 5); fracDigits++; }
+		}
+		if (!dot) return (int)whole;
+		if (whole > 200000) whole = 200000;		// keeps the product inside an int
+		for (int k = (fracDigits > 4 ? 4 : fracDigits); k < 4; k++) frac *= 10;
+		return (int)(whole * 10000 + frac + (roundUp ? 1 : 0));
+	}
+
 	// The signal mode a generator states in one word (GET_PGENERATOR_CONF_SIGNAL_MODE):
 	// 1 for "dv", 0 for "sdr", "hdr10" or "hlg", -1 for anything else - the generator does
 	// not report it. Rampecho 3.0.15 answers with these four words (measured 2026-12-01 in
