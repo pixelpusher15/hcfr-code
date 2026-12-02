@@ -34,6 +34,7 @@
 #include "../libccast/ccwin.h"
 #include "../libccast/ccast.h"
 #include "../MainFrm.h"
+#include "../DataSetDoc.h"	// WM_BKGND_MEASURE_STOPPED
 #include "../Tools/SerialCom.h"
 #include <wininet.h>
 #pragma comment(lib, "wininet.lib")
@@ -1130,6 +1131,15 @@ namespace {
 	bool		s_dvdoArmed = false;		// TPG armed for AA patches? (see the first-patch arm in DisplayRGBColorDVDO)
 	int			s_dvdoLastPattern = -1;		// last 80 pattern HCFR showed, -1 = none (see DvdoSendPattern)
 	bool		s_dvdoLastWriteOk = false;	// did the last DvdoWrite reach the port? lets the patch retry tell a
+	bool		s_dvdoPatchUp = false;		// a patch HCFR sent is on the DVDO's screen and no black has replaced it yet
+	// A run-end black that could not be sent is OWED: the AA frame's parameters and the port
+	// it was meant for. The next successful open of that same port sends it (DvdoOpen), so a
+	// stranded pattern is cleared as soon as HCFR reaches the device again - opening the
+	// generator page's status, Detect/Test, Apply or the next run. Another port is another
+	// device and is left alone.
+	std::string	s_dvdoOwedBlack;
+	CString		s_dvdoOwedPort;
+	bool DvdoSendPattern(int code);		// defined below
 											// dead handle (needs a reopen) from a merely missing ack (resend only)
 	CString		s_dvdoDiag;					// human-readable status from the last DvdoOpen
 	const int	kDvdoArmPattern = 35;		// 80=35 = "Black" (0 IRE full field, User's Guide page 14): arms the internal TPG with no visible flash
@@ -1336,6 +1346,17 @@ namespace {
 				if (!s_dvdoLastWriteOk) return false;
 				Sleep(GetConfig()->GetProfileInt("Debug", "DvdoFormatSettleMs", 2000));
 			}
+		}
+		// A run-end black owed to this port (see s_dvdoOwedBlack): send it now. The arm pattern
+		// is itself a full black field, and the AA black keeps the format the run used.
+		if (!s_dvdoOwedBlack.empty() && s_dvdoOwedPort.CompareNoCase(comPort) == 0)
+		{
+			const std::string owed = s_dvdoOwedBlack;
+			s_dvdoOwedBlack.clear(); s_dvdoOwedPort.Empty();	// one attempt per failure, never a loop
+			if (!s_dvdoArmed) { DvdoSendPattern(kDvdoArmPattern); s_dvdoArmed = true; }
+			if (s_dvdoOpen) DvdoCommand("AA", std::vector<std::string>(1, owed));
+			if (!s_dvdoOpen) return false;		// the write failed and closed the port
+			s_dvdoPatchUp = false;
 		}
 		return true;
 	}
@@ -3209,6 +3230,7 @@ BOOL CGDIGenerator::DisplayRGBColorDVDO( const ColorRGBDisplay& clr, bool /*firs
 
 	if (!sent)
 		return FALSE;		// stop the sequence rather than measure a stale patch
+	s_dvdoPatchUp = true;	// on screen until a run-end black replaces it (DvdoRunEndBlack)
 
 	{
 		// Wire-setup record (WireSetup.h), only now that the device acknowledged the AA
@@ -4004,20 +4026,58 @@ void CGDIGenerator_OpenGeneratorComPorts(std::vector<std::string>& out)
 // CGDIGenerator_DvdoApplyOutput already sends, with the session's colour space and output range,
 // so it changes nothing about the device's format. Code 0 is black in either range: it IS black
 // for a full-range output and at or below black for a limited one.
-static void DvdoRunEndBlack(const CString& comPort, int colorSpace, int outputRange)
+// Returns false only when a patch HCFR sent may still be on the screen: one went out this
+// session (s_dvdoPatchUp) and the black could not be written to an open port. The caller
+// then tells the user (IDS_GEN_END_BLACK_NOT_SENT) - an unattended OLED must not be left on
+// a bright patch without a word. With nothing of ours on screen an unreachable device is
+// not reported: there is nothing to clear.
+static bool DvdoRunEndBlack(const CString& comPort, int colorSpace, int outputRange)
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
-	if (!s_dvdoOpen)
-	{
-		CString fw;
-		if (comPort.IsEmpty() || !DvdoOpen(comPort, 0, &fw, false /*no setup*/)) return;
-	}
-	if (!s_dvdoArmed) { DvdoSendPattern(kDvdoArmPattern); s_dvdoArmed = true; }	// AA renders only once armed
 	int rng = (outputRange != 0) ? 0 : 1;	// AA range field: 0 = Limited, 1 = Full (see DisplayRGBColorDVDO)
 	char v[96];
 	sprintf(v, "%d %d %d %d %d %d %d %d", 0, 0, 0, 100, 0, rng, colorSpace, rng);
-	DvdoCommand("AA", std::vector<std::string>(1, v));		// ack not required: see DvdoApplyOutput
-	FlushFileBuffers(s_dvdoPort.hComm);
+	bool tried = false;
+	if (!s_dvdoOpen)
+	{
+		CString fw;
+		tried = true;		// this open is the one attempt
+		if (!comPort.IsEmpty()) DvdoOpen(comPort, 0, &fw, false /*no setup*/);
+	}
+	if (s_dvdoOpen)
+	{
+		if (!s_dvdoArmed) { DvdoSendPattern(kDvdoArmPattern); s_dvdoArmed = true; }	// AA renders only once armed
+		if (!(s_dvdoOpen && DvdoCommand("AA", std::vector<std::string>(1, v))) && !tried)
+		{
+			// Not acknowledged, or the write failed. The usual cause is a handle that went stale
+			// when the USB cable was pulled and put back during a run that sent no further patch
+			// (continuous measures on one color): the port still counts as open, the black goes
+			// nowhere, and the last patch stays on screen (rig 2026-12-01). One reopen and one more
+			// black, still without a box: a device that is really gone fails the open at once. The
+			// frame keeps the session's color space and range, so it causes no re-lock and a
+			// second copy of it is harmless.
+			DvdoClose();
+			Sleep(300);		// an immediate reopen can fail on the virtual COM driver (see DvdoOpen)
+			CString fw;
+			if (!comPort.IsEmpty() && DvdoOpen(comPort, 0, &fw, false /*no setup*/))
+			{
+				if (!s_dvdoArmed) { DvdoSendPattern(kDvdoArmPattern); s_dvdoArmed = true; }
+				if (s_dvdoOpen) DvdoCommand("AA", std::vector<std::string>(1, v));
+			}
+		}
+	}
+	// Written to an open port (first try or after the reopen): the black is taken as shown.
+	// The acknowledgment is not required for that - see DvdoApplyOutput.
+	if (s_dvdoOpen && s_dvdoLastWriteOk)
+	{
+		FlushFileBuffers(s_dvdoPort.hComm);
+		s_dvdoPatchUp = false;
+		s_dvdoOwedBlack.clear(); s_dvdoOwedPort.Empty();
+		return true;
+	}
+	if (!s_dvdoPatchUp) return true;		// nothing of ours on screen: nothing to clear or to report
+	s_dvdoOwedBlack = v; s_dvdoOwedPort = comPort;	// paid at the next open of this port (DvdoOpen)
+	return false;
 }
 
 // Murideo: a 0x008C patch of code 0 at full size over a code-0 surround - the black PGenerator
@@ -4042,7 +4102,20 @@ BOOL CGDIGenerator::Release(INT nbNext)
 	// There is no queued inter-run hold in HCFR to exempt: nbNext is only PGenerator's
 	// "End of sequence" caption and the Ki/manual-DVD remaining-count, and both still end black.
 	if (m_GDIGenePropertiesPage.m_nDisplayMode == DISPLAY_DVDO)
-		DvdoRunEndBlack(m_dvdoComPort, m_dvdoColorSpace, m_dvdoOutputRange);
+	{
+		if (!DvdoRunEndBlack(m_dvdoComPort, m_dvdoColorSpace, m_dvdoOutputRange))
+		{
+			// The black did not go out and a patch of ours may still be up. Release also runs on
+			// the continuous-measurement worker, so the text is posted to the main window, which
+			// shows it once (CMainFrame::OnBkgndMeasureStopped), in the same box as a lost patch's
+			// reason when there is one (wParam 1 = the black's note, shown after the stop reason).
+			CString * pReason = new CString;
+			pReason -> Format ( LS(IDS_GEN_END_BLACK_NOT_SENT), _T("DVDO AVLab TPG") );
+			CWnd * pMain = AfxGetApp () -> m_pMainWnd;
+			if ( pMain == NULL || ! ::IsWindow ( pMain -> m_hWnd ) || ! pMain -> PostMessage ( WM_BKGND_MEASURE_STOPPED, 1, (LPARAM) pReason ) )
+				delete pReason;
+		}
+	}
 	else if (m_GDIGenePropertiesPage.m_nDisplayMode == DISPLAY_MURIDEO)
 		MuriRunEndBlack(m_muriUseNetwork != 0, m_muriIp, m_muriComPort, m_muriTcpPort, m_muriColorSpaceId,
 			GetConfig()->GetUse10bitLevels() ? 1 : 0);
