@@ -7607,6 +7607,16 @@ static void RunT53()
     if (!DoviStateFromConf("", "1", true) || DoviStateFromConf("", "1", false)
         || !DoviStateFromConf("1", "OK", true) || !DoviStateFromConf("2", "1", true))
         Fail("T53 (e) DV state: an unreadable flag changed the known state");
+    // Minimum mastering luminance: a whole number is HCFR's unit (0.0001 cd/m2) as before; a
+    // reply with a decimal point is cd/m2 (PGen+ 2.16.2 answers "0.005" where the others say "50").
+    if (MinLumaUnitsFromConf("50") != 50 || MinLumaUnitsFromConf("0") != 0 || MinLumaUnitsFromConf("5") != 5
+        || MinLumaUnitsFromConf("") != 0 || MinLumaUnitsFromConf(NULL) != 0 || MinLumaUnitsFromConf("None") != 0
+        || MinLumaUnitsFromConf("50x") != 50)
+        Fail("T53 (e) min luminance: a whole-number reply not read as before");
+    if (MinLumaUnitsFromConf("0.005") != 50 || MinLumaUnitsFromConf("0.0050") != 50 || MinLumaUnitsFromConf(".005") != 50
+        || MinLumaUnitsFromConf("0.0001") != 1 || MinLumaUnitsFromConf("0.1") != 1000 || MinLumaUnitsFromConf("1.0") != 10000
+        || MinLumaUnitsFromConf("0.00005") != 1 || MinLumaUnitsFromConf("0.00004") != 0 || MinLumaUnitsFromConf("0.") != 0)
+        Fail("T53 (e) min luminance: a decimal reply not read as cd/m2");
     // The stated signal mode decides where a generator reports one. Rampecho 3.0.15, measured
     // 2026-12-01: "dv" with IS_STD_DOVI alone (standard transport) and with IS_LL_DOVI alone
     // (Low Latency); "sdr", "hdr10", "hlg" with both flags 0. PGenerator 1.6 answers "None".
