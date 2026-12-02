@@ -7624,6 +7624,29 @@ static void RunT53()
             Fail("T53 (f) combo %d does not round-trip through its map mode", sel);
     if (ComboIndexToDoviMode(0) != 1 || ComboIndexToDoviMode(1) != 2 || ComboIndexToDoviMode(2) != 0)
         Fail("T53 (f) combo -> map mode: 0/1/2 not 1/2/0 (rig-verified values)");
+    // The generator page's readout names the Dolby Vision mode, spelled as the
+    // settings dialog's combo spells its three entries; an unreported or unknown
+    // map mode names none.
+    {
+        static const char* const comboText[3] = { "Verify / Absolute", "Calibrate / Relative", "Perceptual" };
+        for (int sel = 0; sel < 3; sel++)
+            if (strcmp(DoviModeName(ComboIndexToDoviMode(sel)), comboText[sel]) != 0)
+                Fail("T53 (f) map mode name for combo entry %d is \"%s\", expected \"%s\"", sel, DoviModeName(ComboIndexToDoviMode(sel)), comboText[sel]);
+        if (DoviModeName(-1)[0] != 0 || DoviModeName(3)[0] != 0 || DoviModeName(99)[0] != 0)
+            Fail("T53 (f) an unreported or unknown map mode has a name (the readout would state a mode nobody reported)");
+        // The readout's DoVi mode row: none outside Dolby Vision; the mode's name;
+        // "-" in Dolby Vision when the generator reports no mode HCFR knows.
+        if (DoviReadoutRow(false, 1) != NULL || DoviReadoutRow(false, 2) != NULL || DoviReadoutRow(false, -1) != NULL)
+            Fail("T53 (f) the readout has a DoVi mode row outside Dolby Vision");
+        static const struct { int mode; const char* text; } row[] = {
+            { 1, "Verify / Absolute" }, { 2, "Calibrate / Relative" }, { 0, "Perceptual" }, { -1, "-" }, { 7, "-" } };
+        for (size_t i = 0; i < sizeof(row) / sizeof(row[0]); i++)
+        {
+            const char* got = DoviReadoutRow(true, row[i].mode);
+            if (got == NULL || strcmp(got, row[i].text) != 0)
+                Fail("T53 (f) DoVi mode row for map mode %d is \"%s\", expected \"%s\"", row[i].mode, got ? got : "(no row)", row[i].text);
+        }
+    }
 }
 
 //////////////////////////////////////////////////////////////////////////

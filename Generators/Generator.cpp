@@ -363,6 +363,7 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	err = _T("");
 	vals.RemoveAll();
 	for (int i = 0; i < 9; i++) vals.Add(_T("-"));
+	vals.Add(_T(""));	// [9] the DoVi mode row's value; empty = no such row (not in Dolby Vision)
 
 	HINSTANCE hLib = PgenLib();
 	if (!hLib) { err.LoadString(IDS_PGEN_ST_NODLL); return FALSE; }
@@ -395,7 +396,16 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	
 
 	CString status = _T("SDR");
-	if (isLLDov == "1" && isStdDov == "1") status = _T("Dolby Vision");   // both flags: STD alone is SDR on the wire
+	CString doviRow;	// the readout's DoVi mode row; stays empty outside Dolby Vision
+	if (isLLDov == "1" && isStdDov == "1")   // both flags: STD alone is SDR on the wire
+	{
+		status = _T("Dolby Vision");
+		// Verify / Absolute and Calibrate / Relative behave completely differently,
+		// so the readout names the mode the generator reports (PGenProtocol.h).
+		int mapMode = PGenProtocol::ConfIntOr((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_DV_MAP_MODE"), "GET_PGENERATOR_CONF_DV_MAP_MODE"), -1);
+		const char* row = PGenProtocol::DoviReadoutRow(true, mapMode);
+		if (row) doviRow = row;
+	}
 	else if (isHdr == "1") status = _T("HDR");
 
 	CString resval = res;
@@ -442,6 +452,7 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	vals[6] = cs;
 	vals[7] = cf;
 	vals[8] = range;
+	vals[9] = doviRow;
 	return TRUE;
 }
 

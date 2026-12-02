@@ -499,8 +499,8 @@ void CGDIGenePropPage::Relayout()
 		int top = y, cy = top + TOP_INSET;
 		int innerLeftPx = M.at(LBL_X, cy).x;
 		int innerW = grpRightPx - M.w(7) - innerLeftPx;
-		{ CPoint rp = M.at(LBL_X, cy); m_pgenReadout.MoveWindow(rp.x, rp.y, innerW, M.ht(78)); m_pgenReadout.ShowWindow(SW_SHOW); }
-		cy += 82;
+		{ CPoint rp = M.at(LBL_X, cy); m_pgenReadout.MoveWindow(rp.x, rp.y, innerW, M.ht(87)); m_pgenReadout.ShowWindow(SW_SHOW); }	// ten rows: nine, and the DoVi mode row under Dolby Vision
+		cy += 91;
 		{ CPoint bp = M.at(LBL_X, cy); m_pgenSettingsBtn.MoveWindow(bp.x, bp.y, M.w(106), M.ht(14)); m_pgenSettingsBtn.ShowWindow(SW_SHOW); }
 			{ CPoint rfp = M.at(LBL_X + 110, cy); m_pgenRefreshBtn.MoveWindow(rfp.x, rfp.y, M.w(18), M.ht(14)); m_pgenRefreshBtn.ShowWindow(SW_SHOW); }
 		cy += 18;
@@ -693,6 +693,13 @@ LRESULT CGDIGenePropPage::OnPgenQueryDone(WPARAM, LPARAM lp)
 		out += _T("\t");
 		out += r->vals[i];
 		if (i < 8) out += _T("\r\n");
+		// The DoVi mode row, directly under Dynamic range (lblIds[3]), only while
+		// the generator is in Dolby Vision (vals[9] not empty; Generator.cpp).
+		if (i == 3 && r->vals.GetSize() > 9 && !r->vals[9].IsEmpty())
+		{
+			CString dl; dl.LoadString(IDS_PGEN_DOVI_MODE);
+			out += dl; out += _T("\t"); out += r->vals[9]; out += _T("\r\n");
+		}
 	}
 	if (m_pgenReadout.GetSafeHwnd()) m_pgenReadout.SetWindowText(out);
 	delete r;

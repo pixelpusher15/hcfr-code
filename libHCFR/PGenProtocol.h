@@ -169,6 +169,33 @@ namespace PGenProtocol
 		if (sel == 2) return 0;
 		return 1;
 	}
+
+	// A map mode's name, spelled as the settings dialog's DoVi mode combo spells
+	// it. "" for a map mode the generator did not report (-1) or HCFR does not
+	// know: a status display then names no mode rather than guessing one (the
+	// combo's fallback to Verify is a default for a CHOICE, not a statement of
+	// the generator's state).
+	inline const char* DoviModeName(int mapMode)
+	{
+		if (mapMode == 1) return "Verify / Absolute";
+		if (mapMode == 2) return "Calibrate / Relative";
+		if (mapMode == 0) return "Perceptual";
+		return "";
+	}
+
+	// The generator page's readout has a "DoVi mode" row of its own, directly
+	// under "Dynamic range", while the generator is in Dolby Vision: Verify /
+	// Absolute and Calibrate / Relative behave completely differently, and the
+	// mode was otherwise visible only inside the settings dialog. This is the
+	// row's value: NULL = no row (not in Dolby Vision); the mode's name; or "-"
+	// when the generator is in Dolby Vision and reports no mode HCFR knows (the
+	// row still shows, so the absence of a mode is visible, never a guessed one).
+	inline const char* DoviReadoutRow(bool dolbyVision, int mapMode)
+	{
+		if (!dolbyVision) return 0;
+		const char* name = DoviModeName(mapMode);
+		return name[0] ? name : "-";
+	}
 }
 
 #endif
