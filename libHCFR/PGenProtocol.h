@@ -162,6 +162,42 @@ namespace PGenProtocol
 		return a == 1 && b == 1;
 	}
 
+	// The signal mode a generator states in one word (GET_PGENERATOR_CONF_SIGNAL_MODE):
+	// 1 for "dv", 0 for "sdr", "hdr10" or "hlg", -1 for anything else - the generator does
+	// not report it. Rampecho 3.0.15 answers with these four words (measured 2026-12-01 in
+	// nine states); PGenerator 1.6 answers "None" to a key it does not have.
+	inline int DoviFromSignalMode(const char* mode)
+	{
+		if (!mode) return -1;
+		char w[8]; int n = 0;
+		for (; mode[n] && n < 7; n++) w[n] = (mode[n] >= 'A' && mode[n] <= 'Z') ? (char)(mode[n] + 32) : mode[n];
+		if (mode[n]) return -1;		// longer than any of the four words
+		w[n] = 0;
+		const char* const other[3] = { "sdr", "hdr10", "hlg" };
+		const char* dv = "dv";
+		int k = 0; while (w[k] && w[k] == dv[k]) k++;
+		if (!w[k] && !dv[k]) return 1;
+		for (int i = 0; i < 3; i++)
+		{
+			k = 0; while (w[k] && w[k] == other[i][k]) k++;
+			if (!w[k] && !other[i][k]) return 0;
+		}
+		return -1;
+	}
+
+	// DV state of the generator from its status replies. A generator that states its signal
+	// mode is taken at its word: on Rampecho the two flags name the TRANSPORT (IS_STD_DOVI
+	// alone in the standard transport, IS_LL_DOVI alone in Low Latency) and are never both
+	// set, so the both-flags rule read every Dolby Vision state there as not Dolby Vision.
+	// A generator that does not state it (PGenerator 1.6) keeps the both-flags rule, where
+	// IS_STD_DOVI alone is SDR on the wire.
+	inline bool DoviStateFromStatus(const char* signalMode, const char* stdDovi, const char* llDovi, bool previous)
+	{
+		const int m = DoviFromSignalMode(signalMode);
+		if (m >= 0) return m == 1;
+		return DoviStateFromConf(stdDovi, llDovi, previous);
+	}
+
 	// The settings dialog's DoVi mode combo: 0 Verify (map mode 1), 1 Calibrate
 	// (2), 2 Perceptual (0). An unknown map mode (-1) shows as Verify, the
 	// behavior before Perceptual existed.

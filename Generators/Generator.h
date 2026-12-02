@@ -47,6 +47,7 @@ struct PGenSettings
 {
 	int colorFormat, quantRange, bitDepth, colorimetry;
 	int isHdr, isLLDovi, isStdDovi;
+	int signalDovi;		// from the generator's stated signal mode: 1 Dolby Vision, 0 another mode, -1 not stated
 	int eotf, primaries, doviMode;
 	int maxLuma, minLuma, maxCll, maxFall;
 	BOOL valid;

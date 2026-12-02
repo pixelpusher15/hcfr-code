@@ -778,6 +778,7 @@ BOOL CPGenSettingsDlg::OnInitDialog()
 	PGenSettings st; st.valid = FALSE;
 	st.colorFormat = st.quantRange = st.bitDepth = st.colorimetry = 0;
 	st.isHdr = st.isLLDovi = st.isStdDovi = st.eotf = st.primaries = 0;
+	st.signalDovi = -1;
 	st.doviMode = 1;
 	st.maxLuma = 1000; st.minLuma = 5; st.maxCll = 1000; st.maxFall = 400;
 	if (m_pGenerator)
@@ -802,11 +803,14 @@ BOOL CPGenSettingsDlg::OnInitDialog()
 		// DV needs both flags; a generator left with IS_STD_DOVI alone (what the previous
 		// HCFR build sent) is on SDR/HDR, and showing it so lets the user select DV and have
 		// the batch go out.
-		int sel = (st.isLLDovi && st.isStdDovi) ? 2 : (st.isHdr ? 1 : 0);
+		// A generator that states its signal mode (Rampecho) is taken at its word: its flags
+		// name the transport and are never both set (PGenProtocol::DoviStateFromStatus).
+		const bool dvNow = (st.signalDovi >= 0) ? (st.signalDovi == 1) : (st.isLLDovi && st.isStdDovi);
+		int sel = dvNow ? 2 : (st.isHdr ? 1 : 0);
 		m_avi[5].SetCurSel(sel);
-		// Half-set flags: no choice equals the generator's state, so any Apply sends the full
-		// dynamic-range batch and clears or sets all four DV keys together.
-		m_aviInit[5] = (st.isLLDovi != st.isStdDovi) ? -1 : sel;
+		// Half-set flags with no stated signal mode: no choice equals the generator's state, so
+		// any Apply sends the full dynamic-range batch and clears or sets all four DV keys together.
+		m_aviInit[5] = (st.signalDovi < 0 && st.isLLDovi != st.isStdDovi) ? -1 : sel;
 	}
 	{
 		int y = Y0 + PITCH;
