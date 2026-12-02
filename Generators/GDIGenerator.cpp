@@ -1204,6 +1204,14 @@ namespace {
 	// device and is left alone.
 	std::string	s_dvdoOwedBlack;
 	CString		s_dvdoOwedPort;
+	// The Murideo's run-end black is owed the same way on the serial transport: the port, and
+	// the model, depth and color-space byte the black was to carry. The next successful open
+	// of that port sends it (MuriSerialOpen).
+	bool		s_muriOwedBlack = false;
+	CString		s_muriOwedPort;
+	int			s_muriOwedModel = 0, s_muriOwedDepth = 0, s_muriOwedCs = 0;
+	bool MuriCmdRgbTriplet(int r, int g, int b, int bgR, int bgG, int bgB, int size, int depth, int csId);	// defined below
+	bool SixGCmdRgbTriplet(int r, int g, int b, int bgR, int bgG, int bgB, int size);						// defined below
 	bool DvdoSendPattern(int code);		// defined below
 											// dead handle (needs a reopen) from a merely missing ack (resend only)
 	CString		s_dvdoDiag;					// human-readable status from the last DvdoOpen
@@ -2159,6 +2167,20 @@ namespace {
 		s_muriOpen = true;
 		s_muriOpenPort = comPort;
 		s_muriDiag.Format(LS(IDS_GEN_MURI_OPENED), (LPCTSTR)comPort, (unsigned long)MURI_BAUD);
+		// A run-end black owed to this port (see s_muriOwedBlack): send it now, as DvdoOpen does.
+		// It is the frame the run's own closing black would have been - same model, depth and
+		// color-space byte - so it changes nothing about the device's format. A frame goes out
+		// on the serial transport only when s_muriUseNet is off, which is how every caller
+		// arrives here (MuriConnect).
+		if (s_muriOwedBlack && !s_muriUseNet && s_muriOwedModel == s_muriModel && s_muriOwedPort.CompareNoCase(comPort) == 0)
+		{
+			s_muriOwedBlack = false; s_muriOwedPort.Empty();	// one attempt per failure, never a loop
+			const bool shown = (s_muriModel == 1) ? SixGCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100)
+												  : MuriCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100, s_muriOwedDepth, s_muriOwedCs);
+			if (!s_muriOpen) return false;		// the write failed and released the port
+			if (shown) s_muriPatchUp = false;
+			s_muriDiag.Format(LS(IDS_GEN_MURI_OPENED), (LPCTSTR)comPort, (unsigned long)MURI_BAUD);
+		}
 		return true;
 	}
 	// See DvdoActivePort. For the network transport the live address is s_muriIp, which only
@@ -5925,7 +5947,15 @@ static bool MuriRunEndBlack(bool useNet, const CString& ip, const CString& comPo
 			sent = MuriCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100, depth, csId);
 		}
 	}
-	if (sent) { s_muriPatchUp = false; return true; }
+	if (sent) { s_muriPatchUp = false; s_muriOwedBlack = false; s_muriOwedPort.Empty(); return true; }
+	// Not sent with a patch of ours up: on serial the black is owed to this port and goes out at
+	// its next successful open (MuriSerialOpen). Not for a SIX-G refusal - the device answered and
+	// would refuse it again - and not for the network transport, which has no open to hang it on.
+	if (s_muriPatchUp && !s_muriUseNet && !comPort.IsEmpty() && !(s_muriModel == 1 && s_muriOpen && s_sixgLastAck > 0))
+	{
+		s_muriOwedBlack = true; s_muriOwedPort = comPort;
+		s_muriOwedModel = s_muriModel; s_muriOwedDepth = depth; s_muriOwedCs = csId;
+	}
 	return !s_muriPatchUp;
 }
 
