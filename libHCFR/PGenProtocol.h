@@ -40,22 +40,30 @@
 
 namespace PGenProtocol
 {
-	// Legal black on the wire. Under Dolby Vision the 1.6 renderer shows code 0 as
-	// a full red field (it is below DV black; measured 2026-11-05), so every black
-	// HCFR itself sends is legal black there: 16 for an 8-bit command, 64 for a
-	// 10-bit one. Outside DV black is 0, as it always was.
+	// Legal black on the wire. The 1.6 renderer's Dolby Vision signal declares video
+	// levels: on a display that follows the signal code 0 is below black and showed as
+	// a full red field on the rig (measured 2026-11-05), while code 16 is black there and
+	// at worst a very dark gray on a display that reads Dolby Vision in full range. So
+	// every black HCFR itself sends under DV (end of run, disconnect, startup text
+	// background, the ABL and APL surround) is legal black in BOTH pattern ranges, the
+	// safe closing level for an unattended OLED either way: 16 for an 8-bit command, 64
+	// for a 10-bit one. Outside DV black is 0, as it always was.
 	inline int LegalBlackCode(bool dolbyVision, int bits)
 	{
 		if (!dolbyVision) return 0;
 		return (bits == 10) ? 64 : 16;
 	}
 
-	// The Dolby Vision tunnel on 1.6 is limited range only: full-range codes would
-	// put 0..15 below DV black. A measurement in full range under DV is refused at
-	// Init rather than rewritten patch by patch.
-	inline bool RangeAllowedForDolbyVision(bool dolbyVision, bool limitedRange)
+	// Dolby Vision with HCFR's pattern range at 0 - 255 is a real setup, not an error:
+	// some displays read Dolby Vision in their own range whatever the signal declares
+	// (LG models up to 2025 read video levels 16 - 235 in Calibrate / Relative, LG webOS
+	// models from 2026 read full range). A measurement is not refused for it: its
+	// patches go out with their own codes, and the user gets one informational note per
+	// session (IDS_PGEN_DV_FULL_RANGE). The note is due only for Dolby Vision with the
+	// full range (limitedRange false) when it has not been shown yet this session.
+	inline bool DoviFullRangeNoteDue(bool dolbyVision, bool limitedRange, bool alreadyShown)
 	{
-		return !dolbyVision || limitedRange;
+		return dolbyVision && !limitedRange && !alreadyShown;
 	}
 
 	enum ExecReply { EXEC_EMPTY = 0, EXEC_PID, EXEC_NOT_EXECUTED, EXEC_OTHER };
@@ -155,6 +163,42 @@ namespace PGenProtocol
 		return a == 1 && b == 1;
 	}
 
+	// The signal mode a generator states in one word (GET_PGENERATOR_CONF_SIGNAL_MODE):
+	// 1 for "dv", 0 for "sdr", "hdr10" or "hlg", -1 for anything else - the generator does
+	// not report it. Rampecho 3.0.15 answers with these four words (measured 2026-12-01 in
+	// nine states); PGenerator 1.6 answers "None" to a key it does not have.
+	inline int DoviFromSignalMode(const char* mode)
+	{
+		if (!mode) return -1;
+		char w[8]; int n = 0;
+		for (; mode[n] && n < 7; n++) w[n] = (mode[n] >= 'A' && mode[n] <= 'Z') ? (char)(mode[n] + 32) : mode[n];
+		if (mode[n]) return -1;		// longer than any of the four words
+		w[n] = 0;
+		const char* const other[3] = { "sdr", "hdr10", "hlg" };
+		const char* dv = "dv";
+		int k = 0; while (w[k] && w[k] == dv[k]) k++;
+		if (!w[k] && !dv[k]) return 1;
+		for (int i = 0; i < 3; i++)
+		{
+			k = 0; while (w[k] && w[k] == other[i][k]) k++;
+			if (!w[k] && !other[i][k]) return 0;
+		}
+		return -1;
+	}
+
+	// DV state of the generator from its status replies. A generator that states its signal
+	// mode is taken at its word: on Rampecho the two flags name the TRANSPORT (IS_STD_DOVI
+	// alone in the standard transport, IS_LL_DOVI alone in Low Latency) and are never both
+	// set, so the both-flags rule read every Dolby Vision state there as not Dolby Vision.
+	// A generator that does not state it (PGenerator 1.6) keeps the both-flags rule, where
+	// IS_STD_DOVI alone is SDR on the wire.
+	inline bool DoviStateFromStatus(const char* signalMode, const char* stdDovi, const char* llDovi, bool previous)
+	{
+		const int m = DoviFromSignalMode(signalMode);
+		if (m >= 0) return m == 1;
+		return DoviStateFromConf(stdDovi, llDovi, previous);
+	}
+
 	// The settings dialog's DoVi mode combo: 0 Verify (map mode 1), 1 Calibrate
 	// (2), 2 Perceptual (0). An unknown map mode (-1) shows as Verify, the
 	// behavior before Perceptual existed.
@@ -169,6 +213,33 @@ namespace PGenProtocol
 		if (sel == 1) return 2;
 		if (sel == 2) return 0;
 		return 1;
+	}
+
+	// A map mode's name, spelled as the settings dialog's DoVi mode combo spells
+	// it. "" for a map mode the generator did not report (-1) or HCFR does not
+	// know: a status display then names no mode rather than guessing one (the
+	// combo's fallback to Verify is a default for a CHOICE, not a statement of
+	// the generator's state).
+	inline const char* DoviModeName(int mapMode)
+	{
+		if (mapMode == 1) return "Verify / Absolute";
+		if (mapMode == 2) return "Calibrate / Relative";
+		if (mapMode == 0) return "Perceptual";
+		return "";
+	}
+
+	// The generator page's readout has a "DoVi mode" row of its own, directly
+	// under "Dynamic range", while the generator is in Dolby Vision: Verify /
+	// Absolute and Calibrate / Relative behave completely differently, and the
+	// mode was otherwise visible only inside the settings dialog. This is the
+	// row's value: NULL = no row (not in Dolby Vision); the mode's name; or "-"
+	// when the generator is in Dolby Vision and reports no mode HCFR knows (the
+	// row still shows, so the absence of a mode is visible, never a guessed one).
+	inline const char* DoviReadoutRow(bool dolbyVision, int mapMode)
+	{
+		if (!dolbyVision) return 0;
+		const char* name = DoviModeName(mapMode);
+		return name[0] ? name : "-";
 	}
 
 	// The black HCFR leaves on screen at the end of a run and on disconnect: a

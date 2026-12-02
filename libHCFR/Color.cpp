@@ -33,6 +33,7 @@
 #include "Endianness.h"
 #include "CriticalSection.h"
 #include "LockWhileInScope.h"
+#include "DeltaEITP.h"
 #include <math.h>
 #include <assert.h>
 #include <stdexcept>
@@ -1275,11 +1276,13 @@ double ColorXYZ::GetDeltaLCH(double YWhite, const ColorXYZ& refColor, double YWh
 	// match, which is a worse failure than an obviously wrong number because it
 	// is plausible. CIE2000 is the standard general-purpose formula, so an
 	// unrecognized index at least yields a defined, comparable value.
-	if ( dE_form < 0 || dE_form > 6 )
+	if ( dE_form < 0 || dE_form > DE_FORM_ITP )
 		dE_form = 3;
 	double dLight = 0.0;
 	if (YWhite <= 0) YWhite = 120.;
 	if (YWhiteRef <= 0) YWhiteRef = 1.0;
+	// dE ITP (form 7) takes the whites from before gray-world weighting.
+	const double YWhiteItp = YWhite, YWhiteRefItp = YWhiteRef;
     //gray world weighted white reference
 
     switch (gw_Weight)
@@ -1473,6 +1476,21 @@ double ColorXYZ::GetDeltaLCH(double YWhite, const ColorXYZ& refColor, double YWh
 				dLight = sqrt(4 * pow ((LMS[0] - LMSRef[0]),2))*240.;
 				dChrom = sqrt(0.25 * pow((LMS[1] - LMSRef[1]),2))*240.;
 				dHue = sqrt(pow((LMS[2] - LMSRef[2]),2))*240.;
+				break;
+			}
+		case 7: // dE ITP, ITU-R BT.2124 (DeltaEITP.h)
+			{
+				// Components 720 |dI|, 720 |dT|, 720 |dP| on the same cd/m2 pair
+				// GetDeltaE case 7 uses (DeltaEITPNitsFromDEArgs).
+				const double m[3] = { (*this)[0], (*this)[1], (*this)[2] };
+				const double r[3] = { refColor[0], refColor[1], refColor[2] };
+				double mN[3], rN[3], a[3], b[3];
+				DeltaEITPNitsFromDEArgs ( m, r, YWhiteItp, YWhiteRefItp, mN, rN );
+				XYZNitsToITP ( mN[0], mN[1], mN[2], a[0], a[1], a[2] );
+				XYZNitsToITP ( rN[0], rN[1], rN[2], b[0], b[1], b[2] );
+				dLight = 720.0 * fabs ( a[0] - b[0] );
+				dChrom = 720.0 * fabs ( a[1] - b[1] );
+				dHue = 720.0 * fabs ( a[2] - b[2] );
 				break;
 			}
 		}
@@ -1895,11 +1913,13 @@ double ColorXYZ::GetDeltaE(double YWhite, const ColorXYZ& refColor, double YWhit
 {
 	// MATH-010, as in GetDeltaLCH above: no default case, so an out-of-range
 	// dE_form returned an uninitialized double. Clamp to CIE2000.
-	if ( dE_form < 0 || dE_form > 6 )
+	if ( dE_form < 0 || dE_form > DE_FORM_ITP )
 		dE_form = 3;
 	double dE = 0.0;
 	if (YWhite <= 0) YWhite = 120.;
 	if (YWhiteRef <= 0) YWhiteRef = 1.0;
+	// dE ITP (form 7) takes the whites from before gray-world weighting.
+	const double YWhiteItp = YWhite, YWhiteRefItp = YWhiteRef;
     //gray world weighted white reference
     switch (gw_Weight)
     {
@@ -2073,6 +2093,19 @@ double ColorXYZ::GetDeltaE(double YWhite, const ColorXYZ& refColor, double YWhit
 			ColorICtCp ICCRef(refColor, YWhite, cRef);
 			ColorICtCp ICC(*this, YWhiteRef, cRef);
 			dE = sqrt ( 4 * pow ((ICC[0] - ICCRef[0]),2) + 0.25 * pow((ICC[1] - ICCRef[1]),2) + pow((ICC[2] - ICCRef[2]),2) ) * 240.; //normalization per Pytlarz
+			break;
+		}
+		case 7:
+		{
+			// dE ITP, ITU-R BT.2124 (DeltaEITP.h). The measurement enters as the
+			// meter's cd/m2; the reference as reference * YWhite / YWhiteRef, the
+			// target forms 0-5 judge against (DeltaEITPNitsFromDEArgs). isGS, the
+			// color standard and gray-world weighting do not apply.
+			const double m[3] = { (*this)[0], (*this)[1], (*this)[2] };
+			const double r[3] = { refColor[0], refColor[1], refColor[2] };
+			double mN[3], rN[3];
+			DeltaEITPNitsFromDEArgs ( m, r, YWhiteItp, YWhiteRefItp, mN, rN );
+			dE = DeltaEITP ( mN, rN );
 			break;
 		}
 		
@@ -3533,6 +3566,15 @@ int CsvPercentToCode(double percent, int bits, int range)
 	return c;
 }
 
+bool DrivenCodesFromStimulus ( const double stimPct[3], int bits, int range, int codes[3] )
+{
+	if ( bits != 8 && bits != 10 )
+		return false;
+	for ( int k = 0; k < 3; k++ )
+		codes[k] = CsvPercentToCode ( stimPct[k], bits, range );
+	return true;
+}
+
 // Shared low-level patch-list parser: reads a CSV into raw code rows (patch#, R,G,B, name),
 // header/patch-column aware, reporting the declared bit depth + range. One parser feeds both
 // ReadColorsFromCsv (percentages) and CColorHCFRConfig::GetCColors (codes + names).
@@ -3615,6 +3657,7 @@ int ReadCsvPatchRows(CString csvPath, std::vector<CsvPatchRow> & rows, int maxRo
 		}
 		rows.push_back(pr);
 	}
+	LabelPatchRows(rows, bits, range);
 	if (bitsOut)  *bitsOut  = bits;
 	if (rangeOut) *rangeOut = range;
 	return (int)rows.size();

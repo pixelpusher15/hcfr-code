@@ -401,7 +401,7 @@ BEGIN
     PUSHBUTTON      "Close",IDCANCEL,160,132,55,14
 END
 
-IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 340
+IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 368
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Display"
 FONT 8, "MS Sans Serif", 0, 0, 0x0
@@ -1426,6 +1426,8 @@ BEGIN
 0x6552, 0x6f63, 0x6d6d, 0x6e65, 0x6564, 0x0064, 
     IDC_COMBO_dE, 0x403, 7, 0
 0x4964, 0x7443, 0x7043, "\000" 
+    IDC_COMBO_dE, 0x403, 7, 0
+0x4564, 0x4920, 0x5054, "\000" 
     IDC_COMBO_dE_GRAY, 0x403, 11, 0
 0x6552, 0x616c, 0x6974, 0x6576, 0x5920, "\000" 
     IDC_COMBO_dE_GRAY, 0x403, 19, 0
@@ -3139,7 +3141,30 @@ BEGIN
     IDS_PGEN_REBOOT_NOHELP  "The PGenerator rebooted but its renderer is still not running. Revert the settings you just applied."
     IDS_PGEN_RESTART_REFUSED  "The PGenerator refused to restart its renderer, so the settings just sent are not in effect yet. Restart the PGenerator software, or reboot the PGenerator, to apply them."
     IDS_PGEN_RENDERER_NOT_READY  "The PGenerator renderer is not running, so the settings were not sent. Wait for the PGenerator to finish starting, then apply again."
-    IDS_PGEN_DV_NEEDS_LIMITED  "The PGenerator is in Dolby Vision, which carries video levels (16 - 235) only. Select 16 - 235 on the generator page, or switch the PGenerator out of Dolby Vision, then start again."
+    IDS_PGEN_DV_FULL_RANGE  "Dolby Vision with the 0 - 255 range: HCFR sends full-range levels, but the PGenerator's Dolby Vision signal still declares video levels (16 - 235). Use 0 - 255 only if your display reads Dolby Vision in full range whatever the signal says - LG webOS models from 2026 do in Calibrate / Relative. On a display that follows the signal, levels below 16 and above 235 are clipped to black and white."
+    IDS_PGEN_DV_RANGE_NOTE  "Dolby Vision: HCFR's pattern range (16 - 235 or 0 - 255) must be the range your display reads Dolby Vision in - 16 - 235 unless you know otherwise."
+    IDS_PATCHLABEL_SHOW        "Show patch labels"
+    IDS_PATCHLABEL_ROW         "Label"
+    IDS_PATCHLABEL_GRAY        "Gray"
+    IDS_PATCHLABEL_SAT         "%s sat %s"
+    IDS_GRAYGRAPH_WHITE_LINE   "White for the gray scale graphs: %s (%s)"
+    IDS_GRAYGRAPH_BLACK_LINE   "Black for the gray scale graphs: %s (%s)"
+    IDS_GRAYGRAPH_WHITE_NONE   "White for the gray scale graphs: none"
+    IDS_GRAYGRAPH_WHITE_NONE_LIST "White for the gray scale graphs: none. The patch list has no 100% gray and no on/off contrast white was measured, so the graphs drawn relative to the white are not drawn."
+    IDS_GRAYGRAPH_BLACK_NONE   "Black for the gray scale graphs: none"
+    IDS_GRAYGRAPH_SRC_SWEEP_WHITE "gray scale sweep, 100%"
+    IDS_GRAYGRAPH_SRC_LIST_WHITE "patch list, 100% gray"
+    IDS_GRAYGRAPH_SRC_CONTRAST "on/off contrast reading"
+    IDS_GRAYGRAPH_SRC_NOMINAL  "nominal value, not measured"
+    IDS_GRAYGRAPH_SRC_OVERRIDE "the ""Override black"" setting"
+    IDS_GRAYGRAPH_SRC_SWEEP_BLACK "gray scale sweep, 0%"
+    IDS_GRAYGRAPH_SRC_LIST_BLACK "patch list, 0% gray"
+    IDS_GRAYGRAPH_SRC_LIST_WHITE_PREV "patch list, 100% gray, from the previous run"
+    IDS_CCSTR_PATCHLIST        "Patch list: %s"
+    IDS_CCSTR_PATCHLIST_UNNAMED "Patch list (unnamed)"
+    IDS_PRIMPAGE_LIST_PRIMARIES "primaries from the patch list"
+    IDS_PRIMPAGE_LIST_SECONDARIES "secondaries from the patch list"
+    IDS_PRIMPAGE_LIST_BOTH "primaries and secondaries from the patch list"
     IDS_PGEN_PRIMARIES  "Primaries"
     IDS_PGEN_SHUTDOWN  "Shutdown"
     IDS_PGEN_REFRESH  "Refresh"
@@ -3727,6 +3752,16 @@ BEGIN
     IDS_EXPORT              "Export"
     IDS_NOMEASURES          "This file is empty. Do you want to add this measure ?"
     IDS_ERREXPORT           "Sorry, an unexpected error occurred during export:"
+    IDS_PDFERR_TITLE        "PDF report error"
+    IDS_PDFERR_INUSE        "The report could not be saved to\n%s\n\nThe file is open in another program, or it is read-only. If it is open in your PDF viewer, close it there and try again."
+    IDS_PDFERR_NOFOLDER     "The report could not be saved to\n%s\n\nThat folder does not exist. Choose another folder and try again."
+    IDS_PDFERR_CANNOTOPEN   "The report could not be saved to\n%s\n\nWindows refused to create the file. Check the file name and the folder, then try again."
+    IDS_PDFERR_WRITE        "Saving the report to\n%s\nfailed partway through. The disk may be full, or the drive may have been removed."
+    IDS_PDFERR_MEMORY       "There is not enough memory to build the report."
+    IDS_PDFERR_GENERIC      "The PDF library reported an error while building the report."
+    IDS_PDFERR_CODES        "Error code %04X, detail %04X (quote these when you ask for support)."
+    IDS_PDFERR_CONTINUE     "Yes: continue the export.  No: stop the export."
+    IDS_PDFERR_GRAPHS       "The report was saved without some of its graphs (%d missing): they could not be written to the folder\n%s\nCheck that this folder exists and that you can write to it, then export again."
     IDS_MEASURESCANCELED    "Measures cancelled"
 END
 

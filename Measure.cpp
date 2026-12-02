@@ -35,6 +35,7 @@
 #include "MeasurePerf.h"
 #include "FailedReadingRule.h"
 #include "SweepConfirmRule.h"
+#include "SummarySources.h"
 
 #include <math.h>
 #include <sstream>
@@ -240,6 +241,7 @@ struct SweepActiveGuard
         {
             PerfSweepEnd();
             m_pMeasure->m_binMeasure = FALSE;
+            m_pMeasure->m_bCCSweepLive = FALSE;
             m_pMeasure->m_bAbortSweep = FALSE;
             m_pMeasure->m_bProfileCapturing = FALSE;
             g_bMeasureSweepActive = FALSE;
@@ -494,6 +496,7 @@ CMeasure::CMeasure()
 	m_isModified = FALSE;
 	m_bpreV10 = 0;
 	m_binMeasure = FALSE;
+	m_bCCSweepLive = FALSE;
 	m_bAbortSweep = FALSE;
 	bDisplayRT = TRUE;
 	m_primariesArray.SetSize(3);
@@ -1446,6 +1449,14 @@ void CMeasure::Serialize(CArchive& ar)
 		// or the band is empty.
 		MigrateLegacyUserBand ();
 
+		// Labels are not stored: every color-checker reading that kept its
+		// provenance gets its label back from its stimulus (RelabelReading).
+		RelabelLoadedReadings ();
+
+		// The sweeps-active text names the user patch sets, which arrive with
+		// the trailer above - after the band was read and the text first built.
+		m_CCStr = GetCCStr ();
+
 		StoreActiveSatLevel();	// seed/sync the active entry from the bound sweeps
 
 	}
@@ -1675,7 +1686,10 @@ double CMeasure::ComputeProfileDEEx(const CColor & c, int i, ProfileDEParts * pP
 	}
 
 	// (near-)black has no defined chromaticity; a chroma dE against it is bogus
-	if ( ( xyz[0] + xyz[1] + xyz[2] ) < 1e-6 || ywForDE <= 0.0 )
+	// dE ITP in PQ HDR10 needs no white (IsDEWhiteFree): only the near-black
+	// guard applies to it.
+	const bool bItpWhiteFree = IsDEWhiteFree ( DEITP_REF_PROFILE, 0, false );
+	if ( ( xyz[0] + xyz[1] + xyz[2] ) < 1e-6 || ( ywForDE <= 0.0 && ! bItpWhiteFree ) )
 		return -1.0;
 
 	CColor refC;
@@ -1691,6 +1705,7 @@ double CMeasure::ComputeProfileDEEx(const CColor & c, int i, ProfileDEParts * pP
 	int gw = ( mode == 5 ) ? 3 : GetConfig()->gw_Weight;
 
 	double YWhite = ywForDE, RefWhite = 1.0;
+	double itpRefScale = 0.0;	// the reference's scale over raw, for dE ITP
 	if ( mode == 5 )	// PQ HDR: match the grid's absolute-nits bridge
 	{
 		// Same chain as the grid's CC24 dE (GetItemText): reference rescaled
@@ -1709,8 +1724,11 @@ double CMeasure::ComputeProfileDEEx(const CColor & c, int i, ProfileDEParts * pP
 			refC.SetY( refC.GetY() * s );
 			refC.SetZ( refC.GetZ() * s );
 			RefWhite = YWhite / tmWhite;
+			itpRefScale = s;
 		}
 	}
+	// dE ITP in PQ HDR10: no measured white enters (DEItpSpendWhites).
+	DEItpSpendWhites ( bItpWhiteFree, itpRefScale, YWhite, RefWhite );
 
 	double dE = c.GetDeltaE( YWhite, refC, RefWhite, bRef, GetConfig()->m_dE_form, false, gw );
 	if ( !( dE == dE ) || dE < 0.0 || dE > 1.0e6 )	// NaN / negative / absurd
@@ -1862,6 +1880,418 @@ double CMeasure::GetGrayReadingLevel(GraySeries series, int index) const
 double CMeasure::GetGrayReadingProp(GraySeries series, int index) const
 {
 	return GraySeriesProp ( GetGraySeriesView ( series ), index );
+}
+
+// The live "Use Black Level" preference's black, as MainView builds it, when
+// the preference is on: it writes this into the first gray and near black slot
+// whatever the document's flag says. NULL when the preference is off.
+static const CColor * LivePreferenceBlack ( CColor & storage )
+{
+	if ( GetConfig () -> GetProfileDouble ( "References", "Use Black Level", 0 ) == 0 )
+		return NULL;
+	double Yblack = GetConfig () -> GetProfileDouble ( "References", "Manual Black Level", 0 );
+	storage = CColor ( ColorXYZ ( Yblack * .95047, Yblack, Yblack * 1.0883 ) );	// as MainView builds it
+	return & storage;
+}
+
+bool CMeasure::GraySweepHoldsReading() const
+{
+	CColor prefBlack;
+	SweepConfirmRule::SeriesSlots gray = { SweepConfirmRule::S_GRAY, m_grayMeasureArray.GetData (), (int) m_grayMeasureArray.GetSize (),
+	                                       IsConstructorPlaceholder, &m_userBlack, LivePreferenceBlack ( prefBlack ) };
+	return SweepConfirmRule::SlotsHoldData ( gray );
+}
+
+GrayRamp CMeasure::GetGrayGraphRamp() const
+{
+	GrayRamp sweep;
+	BuildSweepGrayRamp ( GetGraySeriesView ( GRAY_SERIES_GRAYSCALE ), & sweep );
+	const bool sweepHolds = GraySweepHoldsReading ();
+	const CsvPatchRow * rows = NULL;
+	const CColor * stored = NULL;
+	int nRows = 0, nStored = 0;
+	ListReadings shown;
+	const bool haveBand = ! sweepHolds && GetShownUserBand ( & rows, & nRows, & shown, & stored, & nStored );
+	// The choice is libHCFR's (BuildGrayGraphRamp / ChooseShownGrayRampSource):
+	// during a run of the list a ramp with no gray read yet but the previous
+	// run's white carried stays the list's.
+	GrayRamp ramp;
+	BuildGrayGraphRamp ( sweep, sweepHolds, haveBand, rows, nRows, shown, stored, nStored, & ramp );
+	return ramp;
+}
+
+bool CMeasure::GetActiveUserBand(const CsvPatchRow ** pRows, int * pRowCount, const CColor ** pReadings, int * pReadingCount) const
+{
+	if ( m_bpreV10 > 0 || m_activeUserSet < 0 || m_activeUserSet >= (int) m_userPatchSets.size () )
+		return false;
+
+	// The active set's readings are the USER band of the master array (the
+	// band-as-window, see the user patch set collection below), slot i paired
+	// with row i of the set's own definition.
+	const CUserPatchSet & set = m_userPatchSets[m_activeUserSet];
+	int nBand = (int) m_cc24SatMeasureArray_master.GetSize () - USER_BAND_BASE;
+	if ( nBand > MAX_USER_CC_PATCH_SIZE )
+		nBand = MAX_USER_CC_PATCH_SIZE;
+	if ( nBand <= 0 || set.rows.empty () )
+		return false;
+	*pRows = & set.rows[0];
+	*pRowCount = (int) set.rows.size ();
+	*pReadings = m_cc24SatMeasureArray_master.GetData () + USER_BAND_BASE;
+	*pReadingCount = nBand;
+	return true;
+}
+
+bool CMeasure::UserListRunReadings(const CColor ** pReadings, int * pReadingCount) const
+{
+	if ( ! m_binMeasure || ! m_bCCSweepLive || GetConfig()->m_CCMode != USER )
+		return false;
+	const CsvPatchRow * rows = NULL;
+	const CColor * stored = NULL;
+	int nRows = 0, nStored = 0;
+	if ( ! GetActiveUserBand ( & rows, & nRows, & stored, & nStored ) )
+		return false;
+	int n = (int) m_cc24SatMeasureArray.GetSize ();
+	if ( n > MAX_USER_CC_PATCH_SIZE )
+		n = MAX_USER_CC_PATCH_SIZE;
+	if ( n <= 0 )
+		return false;
+	*pReadings = m_cc24SatMeasureArray.GetData ();
+	*pReadingCount = n;
+	return true;
+}
+
+bool CMeasure::GetShownUserBand(const CsvPatchRow ** pRows, int * pRowCount, ListReadings * pShown, const CColor ** pStored, int * pStoredCount) const
+{
+	if ( ! GetActiveUserBand ( pRows, pRowCount, pStored, pStoredCount ) )
+		return false;
+	const CColor * live = NULL;
+	int nLive = 0;
+	const bool run = UserListRunReadings ( & live, & nLive );
+	*pShown = ChooseListReadings ( run, live, nLive, *pStored, *pStoredCount );
+	return true;
+}
+
+bool CMeasure::UserListRunInProgress() const
+{
+	const CColor * live = NULL;
+	int nLive = 0;
+	return UserListRunReadings ( & live, & nLive );
+}
+
+CColor CMeasure::GetGrayGraphWhite(const GrayRamp & ramp) const
+{
+	if ( ramp.source == GRAY_RAMP_SWEEP )
+		return GetGrayScaleWhite ();
+	CColor w = GrayRampWhite ( ramp, noDataColor );
+	if ( GrayRampWhiteUsable ( w ) )
+		return w;
+	if ( m_bOnOffWhiteMeasured && HoldsReading ( m_OnOffWhite ) && GrayRampWhiteUsable ( m_OnOffWhite ) )
+		return m_OnOffWhite;
+	return noDataColor;
+}
+
+CColor CMeasure::GetGrayGraphBlack(const GrayRamp & ramp) const
+{
+	if ( ramp.source == GRAY_RAMP_SWEEP || BlackOverrideInEffect () )
+		return GetGrayScaleBlack ();
+	return GrayRampBlack ( ramp, GetGrayScaleBlack () );
+}
+
+bool CMeasure::HoldsGrayGraphBlack(const GrayRamp & ramp) const
+{
+	if ( ramp.source == GRAY_RAMP_SWEEP )
+		return HoldsGrayScaleBlack ();
+	return FailedReadingRule::HoldsBlackReading ( GetGrayGraphBlack ( ramp ), BlackOverrideInEffect (), IsConstructorPlaceholder );
+}
+
+CColor CMeasure::GetGrayGraphTop(const GrayRamp & ramp) const
+{
+	if ( ramp.source == GRAY_RAMP_SWEEP )
+	{
+		const int n = (int) m_grayMeasureArray.GetSize ();
+		return ( n > 0 && ! IsRawlessPlaceholder ( m_grayMeasureArray[n-1], false ) ) ? m_grayMeasureArray[n-1] : noDataColor;
+	}
+	return GrayRampWhite ( ramp, noDataColor );
+}
+
+bool CMeasure::PrimariesHoldReading() const
+{
+	SweepConfirmRule::SeriesSlots s = { SweepConfirmRule::S_PRIMARIES, m_primariesArray.GetData (), (int) m_primariesArray.GetSize (), NULL };
+	return SweepConfirmRule::SlotsHoldData ( s );
+}
+
+bool CMeasure::SecondariesHoldReading() const
+{
+	SweepConfirmRule::SeriesSlots s = { SweepConfirmRule::S_SECONDARIES, m_secondariesArray.GetData (), (int) m_secondariesArray.GetSize (), NULL };
+	return SweepConfirmRule::SlotsHoldData ( s );
+}
+
+ListPrimarySet CMeasure::GetListPrimarySet() const
+{
+	ListPrimarySet s;
+	const CsvPatchRow * rows = NULL;
+	const CColor * stored = NULL;
+	int nRows = 0, nStored = 0;
+	ListReadings shown;
+	if ( GetShownUserBand ( & rows, & nRows, & shown, & stored, & nStored ) )
+		BuildListPrimarySet ( rows, nRows, shown.readings, shown.count, & s );
+	return s;
+}
+
+ListPrimarySet CMeasure::GetListPrimarySetAtLevel(double level) const
+{
+	ListPrimarySet s;
+	const CsvPatchRow * rows = NULL;
+	const CColor * stored = NULL;
+	int nRows = 0, nStored = 0;
+	ListReadings shown;
+	if ( GetShownUserBand ( & rows, & nRows, & shown, & stored, & nStored ) )
+		BuildListPrimarySetAtLevel ( rows, nRows, shown.readings, shown.count, level, & s );
+	return s;
+}
+
+// The signal HCFR's own primaries run drives (BuildPrimarySecondaryColors):
+// PrimaryPatchIRELevel, 100 except under HDR10, on single and paired
+// channels, which the 75% gamuts (HDTVa, HDTVb: wire tables) and P3 / Rec.709
+// inside BT.2020 (UHDTV3, UHDTV4: the inner primary encoded in the container)
+// do not drive.
+static void OwnPrimariesRunSignal(double * pLevel, bool * pPure)
+{
+	const ColorStandard s = GetColorReference().m_standard;
+	*pPure = ! ( s == HDTVa || s == HDTVb || s == UHDTV3 || s == UHDTV4 );
+	*pLevel = PrimaryPatchIRELevel ( NULL );
+}
+
+PrimarySetChoice CMeasure::GetShownPrimaryChoice(bool bSecondaries, ListPrimarySet * pSet) const
+{
+	double runLevel = 100.0;
+	bool pure = true;
+	OwnPrimariesRunSignal ( & runLevel, & pure );
+	const bool dedicated = bSecondaries ? SecondariesHoldReading () : PrimariesHoldReading ();
+	ListPrimarySet full, atRun;
+	if ( ! dedicated )
+	{
+		full = GetListPrimarySet ();
+		atRun = GetListPrimarySetAtLevel ( runLevel );
+	}
+	const PrimarySetChoice c = ChoosePrimarySetShown ( dedicated,
+		bSecondaries ? atRun.HasSecondary () : atRun.HasPrimary (),
+		bSecondaries ? full.HasSecondary () : full.HasPrimary (), runLevel, pure );
+	if ( pSet != NULL )
+		*pSet = c.runLevelRows ? atRun : full;
+	return c;
+}
+
+CColor CMeasure::GetShownPrimary(int i) const
+{
+	if ( PrimariesHoldReading () )
+		return GetPrimary ( i );
+	ListPrimarySet s;
+	if ( GetShownPrimaryChoice ( false, & s ).source == PRIMARY_SET_LIST )
+		return s.entries[i].reading;
+	return GetPrimary ( i );
+}
+
+CColor CMeasure::GetShownSecondary(int i) const
+{
+	if ( SecondariesHoldReading () )
+		return GetSecondary ( i );
+	ListPrimarySet s;
+	if ( GetShownPrimaryChoice ( true, & s ).source == PRIMARY_SET_LIST )
+		return s.entries[3 + i].reading;
+	return GetSecondary ( i );
+}
+
+ShownPrimaryState CMeasure::GetShownPrimaryState() const
+{
+	ShownPrimaryState s;
+	s.primKey = PrimarySetShownKey ( GetShownPrimaryChoice ( false, NULL ) );
+	s.secKey = PrimarySetShownKey ( GetShownPrimaryChoice ( true, NULL ) );
+	for ( int i = 0; i < 3; i++ )
+	{
+		s.primaries[i] = GetShownPrimary ( i );
+		s.secondaries[i] = GetShownSecondary ( i );
+	}
+	s.whiteSource = GetShownPrimaryWhiteSource ( & s.white );
+	return s;
+}
+
+bool CMeasure::GetShownPrimaryChosenWhite(CColor * pWhite) const
+{
+	return ShownWhiteIsChosen ( GetShownPrimaryWhiteSource ( pWhite ) );
+}
+
+ShownWhiteSource CMeasure::GetShownPrimaryWhiteSource(CColor * pWhite) const
+{
+	// A measured prime white is the dedicated run's: every caller keeps it.
+	if ( m_bPrimeWhiteMeasured )
+		return SHOWN_WHITE_CALLER;
+	const bool anyList = GetShownPrimaryChoice ( false, NULL ).source == PRIMARY_SET_LIST
+					  || GetShownPrimaryChoice ( true, NULL ).source == PRIMARY_SET_LIST;
+	return ResolveShownWhite ( false, anyList, pWhite );
+}
+
+ShownWhiteSource CMeasure::GetListPointWhiteSource(CColor * pWhite) const
+{
+	// A measured prime white is the dedicated run's: every view keeps it.
+	if ( m_bPrimeWhiteMeasured )
+		return SHOWN_WHITE_CALLER;
+	return ResolveShownWhite ( true, false, pWhite );
+}
+
+bool CMeasure::GetListPointDENorm(ColorDENorm * pNorm) const
+{
+	CColor w = noDataColor;
+	const ShownWhiteSource ws = GetListPointWhiteSource ( & w );
+	double y = 0.0;	// 0: GetColorDENorm's own white (SHOWN_WHITE_CALLER)
+	if ( ! ListPointDEWhiteY ( ws, w, 0.0, & y ) )
+		return false;
+	*pNorm = GetColorDENorm ( 11, y );
+	return true;
+}
+
+ShownWhiteSource CMeasure::ResolveShownWhite(bool bListPoints, bool anyGroupFromList, CColor * pWhite) const
+{
+	const bool anyList = anyGroupFromList;
+	CColor w = noDataColor;
+	bool listHasWhite = false;
+	const CsvPatchRow * rows = NULL;
+	const CColor * readings = NULL;
+	int nRows = 0, nReadings = 0;
+	// The list's points: the user set shown (the color checker page and
+	// markers read the USER band) with an active band behind it. The shown
+	// primaries: a group shown from the list.
+	bool haveBand = false;
+	if ( bListPoints ? ( GetConfig()->m_CCMode == USER ) : anyList )
+		haveBand = GetActiveUserBand ( & rows, & nRows, & readings, & nReadings );
+	const bool userList = bListPoints && haveBand;
+	if ( haveBand )
+	{
+		// The list's white while a run of the list is in progress: the white of
+		// the live readings - the ones the page, the gray graphs and the shown
+		// groups read (GetShownUserBand) - once they hold one, else the stored
+		// (previous run's) white; outside a run the stored one only. The same
+		// for the list's points and the shown groups, so a reading judged as a
+		// list point and as a primary marker gets the same white.
+		const CColor * live = NULL;
+		int nLive = 0;
+		const bool runLive = UserListRunReadings ( & live, & nLive );
+		listHasWhite = BuildListPointWhite ( rows, nRows, live, nLive, readings, nReadings, runLive, PrimeWhiteIRELevel ( NULL ), & w ) != LIST_WHITE_BAND_NONE;
+	}
+	// A white the document measured, for a run whose white is its 100% white:
+	// the gray scale's top slot unless it is the constructor's placeholder, and
+	// the on/off white only when flagged measured and holding a reading.
+	const bool whiteLevelIsFull = PrimarySetLevelCode ( PrimeWhiteIRELevel ( NULL ) ) == PrimarySetLevelCode ( 100.0 );
+	const CColor grayWhite = GrayScaleWhite ( m_grayMeasureArray.GetData (), (int) m_grayMeasureArray.GetSize (), noDataColor, IsConstructorPlaceholder );
+	const bool grayMeasured = grayWhite.isValid () && GrayRampWhiteUsable ( grayWhite );
+	const bool onOffMeasured = m_bOnOffWhiteMeasured && HoldsReading ( m_OnOffWhite ) && GrayRampWhiteUsable ( m_OnOffWhite );
+	const ColorStandard standard = GetColorReference().m_standard;
+	const ShownWhiteSource r = bListPoints
+		? ChooseListPointWhite ( userList, standard == HDTVa || standard == HDTVb, m_bPrimeWhiteMeasured != FALSE, listHasWhite, whiteLevelIsFull, grayMeasured, onOffMeasured )
+		: ChooseShownPrimaryWhite ( m_bPrimeWhiteMeasured != FALSE, anyList, listHasWhite, whiteLevelIsFull, grayMeasured, onOffMeasured );
+	if ( r == SHOWN_WHITE_LIST )
+		*pWhite = w;
+	else if ( r == SHOWN_WHITE_GRAY_SCALE )
+		*pWhite = grayWhite;
+	else if ( r == SHOWN_WHITE_ON_OFF )
+		*pWhite = m_OnOffWhite;
+	return r;
+}
+
+CColor CMeasure::GetShownPrimaryWhite(const CColor & callerWhite) const
+{
+	CColor w;
+	return GetShownPrimaryChosenWhite ( & w ) ? w : callerWhite;
+}
+
+CString CMeasure::GetInfoString() const
+{
+	return m_infoStr + GetGeneratedInfoString ();
+}
+
+CString CMeasure::GetGeneratedInfoString() const
+{
+	return m_CCStr + GetGrayGraphAnchorStr ();
+}
+
+// "<Y> cd/m2" at the precision SummaryLuminanceDecimals gives.
+static CString SummaryLuminanceText ( double y )
+{
+	CString s;
+	s.Format ( "%.*f cd/m\xB2", SummaryLuminanceDecimals ( y ), y );
+	return s;
+}
+
+CString CMeasure::GetGrayGraphAnchorStr() const
+{
+	// The facts, each by the same test the code that takes the white and the
+	// black applies (GetGrayGraphWhite / GetGrayGraphBlack, GetGrayScaleWhite /
+	// GetGrayScaleBlack); the decision is SummarySources.h's, the value the
+	// one those functions return.
+	const GrayRamp ramp = GetGrayGraphRamp ();
+	const bool listRamp = ( ramp.source == GRAY_RAMP_LIST );
+	const CColor * gray = m_grayMeasureArray.GetData ();
+	const int nGray = (int) m_grayMeasureArray.GetSize ();
+
+	GrayGraphWhiteFacts wf;
+	wf.listRamp = listRamp;
+	wf.sweepTopUsable = GrayScaleWhite ( gray, nGray, noDataColor, IsConstructorPlaceholder ).isValid ();
+	wf.listWhiteUsable = GrayRampWhiteUsable ( GrayRampWhite ( ramp, noDataColor ) );
+	wf.contrastValid = m_OnOffWhite.isValid ();
+	wf.contrastMeasured = m_bOnOffWhiteMeasured && HoldsReading ( m_OnOffWhite );
+	wf.contrastUsable = GrayRampWhiteUsable ( m_OnOffWhite );
+	wf.listWhiteCarried = listRamp && GrayRampWhiteIsCarried ( ramp );
+	const GrayGraphWhiteSource ws = ChooseGrayGraphWhiteSource ( wf );
+
+	// The override's synthetic black: the document's m_userBlack, or the live
+	// "Use Black Level" preference's black MainView writes (the two
+	// SweepConfirmRule recognizes in the first gray slot).
+	CColor prefStorage;
+	const CColor * pPref = LivePreferenceBlack ( prefStorage );
+	auto synthetic = [&] ( const CColor & c ) {
+		return SweepConfirmRule::IsSyntheticBlack ( c, m_userBlack ) || ( pPref && SweepConfirmRule::IsSyntheticBlack ( c, *pPref ) );
+	};
+	GrayGraphBlackFacts bf;
+	bf.listRamp = listRamp;
+	bf.overrideInEffect = BlackOverrideInEffect ();
+	bf.docOverride = GrayScaleBlackIsOverride ();
+	bf.listBlackUsable = GrayRampBlack ( ramp, noDataColor ).isValid ();
+	bf.sweepBlackUsable = GrayScaleBlack ( gray, nGray, noDataColor ).isValid ();
+	bf.sweepBlackSynthetic = nGray > 0 && synthetic ( m_grayMeasureArray[0] );
+	bf.contrastValid = m_OnOffBlack.isValid ();
+	bf.contrastSynthetic = synthetic ( m_OnOffBlack );
+	bf.contrastNominal = IsRawlessPlaceholder ( m_OnOffBlack, true );
+	const GrayGraphBlackSource bs = ChooseGrayGraphBlackSource ( bf );
+
+	CString str, line, fmt, src;
+	if ( ws == GRAY_WHITE_NONE )
+		line.LoadString ( listRamp ? IDS_GRAYGRAPH_WHITE_NONE_LIST : IDS_GRAYGRAPH_WHITE_NONE );
+	else
+	{
+		src.LoadString ( ws == GRAY_WHITE_SWEEP_TOP ? IDS_GRAYGRAPH_SRC_SWEEP_WHITE
+		               : ws == GRAY_WHITE_LIST ? IDS_GRAYGRAPH_SRC_LIST_WHITE
+		               : ws == GRAY_WHITE_LIST_PREVIOUS ? IDS_GRAYGRAPH_SRC_LIST_WHITE_PREV
+		               : ws == GRAY_WHITE_CONTRAST ? IDS_GRAYGRAPH_SRC_CONTRAST
+		               : IDS_GRAYGRAPH_SRC_NOMINAL );
+		fmt.LoadString ( IDS_GRAYGRAPH_WHITE_LINE );
+		line.Format ( fmt, (LPCTSTR) SummaryLuminanceText ( GetGrayGraphWhite ( ramp ).GetY () ), (LPCTSTR) src );
+	}
+	str = line + "\r\n";
+
+	if ( bs == GRAY_BLACK_NONE )
+		line.LoadString ( IDS_GRAYGRAPH_BLACK_NONE );
+	else
+	{
+		src.LoadString ( bs == GRAY_BLACK_OVERRIDE ? IDS_GRAYGRAPH_SRC_OVERRIDE
+		               : bs == GRAY_BLACK_SWEEP_ZERO ? IDS_GRAYGRAPH_SRC_SWEEP_BLACK
+		               : bs == GRAY_BLACK_LIST ? IDS_GRAYGRAPH_SRC_LIST_BLACK
+		               : bs == GRAY_BLACK_CONTRAST ? IDS_GRAYGRAPH_SRC_CONTRAST
+		               : IDS_GRAYGRAPH_SRC_NOMINAL );
+		fmt.LoadString ( IDS_GRAYGRAPH_BLACK_LINE );
+		line.Format ( fmt, (LPCTSTR) SummaryLuminanceText ( GetGrayGraphBlack ( ramp ).GetY () ), (LPCTSTR) src );
+	}
+	str += line + "\r\n";
+	return str;
 }
 
 int CMeasure::GetGrayScalePreset() const
@@ -3066,8 +3496,7 @@ BOOL CMeasure::MeasureNearWhiteScale(CSensor *pSensor, CGenerator *pGenerator, C
 		return FALSE;
 	}
 	
-	CString pName = pSensor->GetName();
-	if(pSensor->Init(pName == "Simulated sensor"?TRUE:FALSE) != TRUE)
+	if(pSensor->Init(pSensor->isSimulated()?TRUE:FALSE) != TRUE)
 	{
 		Title.LoadString ( IDS_ERROR );
 		strMsg.LoadString ( IDS_ERRINITSENSOR );
@@ -4514,6 +4943,7 @@ BOOL CMeasure::MeasureCC24SatScale(CSensor *pSensor, CGenerator *pGenerator, CDa
 	for (int i=0;i<MAX_USER_CC_PATCH_SIZE;i++)
 		m_cc24SatMeasureArray[i] = noDataColor;
 	m_binMeasure = TRUE;
+	m_bCCSweepLive = TRUE;	// the live array is this run's (Measure.h)
 	m_currentIndex = 0;
 	for(int i=0;i<size;i++)
 	{
@@ -5454,6 +5884,10 @@ BOOL CMeasure::MeasureAllSaturationScales(CSensor *pSensor, CGenerator *pGenerat
 	m_binMeasure = TRUE;
 	for ( j = 0 ; j < ( bPrimaryOnly ? 3 : 7 ) ; j ++ )
 	{
+		// The color checker's leg: from here the live array is this run's
+		// (Measure.h). The saturation legs before it leave it as wiped above.
+		if ( j == 6 )
+			m_bCCSweepLive = TRUE;
 		m_currentIndex = 0;
 		if (j>0)
 			GetConfig()->m_isSettling=FALSE;
@@ -7310,7 +7744,7 @@ BOOL CMeasure::WaitForDynamicIris ( BOOL bIgnoreEscape, CDataSetDoc *pDoc )
 	{
 		nLoopTime = nLatencyTime;
 		if (pDoc)
-			if (pDoc->GetSensor()->GetName() == "Simulated sensor")
+			if (pDoc->GetSensor()->isSimulated())
 				nLoopTime = 10;
 	}
 
@@ -8335,14 +8769,8 @@ BOOL CMeasure::SweepOverwritesData ( unsigned int sweep ) const
 	// MainView writes into all three whatever the document's flag says
 	// (CMainView::UpdateGrid, the "store/retrieve real black measurements"
 	// block). A real black there is a reading.
-	const CColor * liveBlack = NULL;
 	CColor prefBlack;
-	if ( GetConfig () -> GetProfileDouble ( "References", "Use Black Level", 0 ) != 0 )
-	{
-		double Yblack = GetConfig () -> GetProfileDouble ( "References", "Manual Black Level", 0 );
-		prefBlack = CColor ( ColorXYZ ( Yblack * .95047, Yblack, Yblack * 1.0883 ) );	// as MainView builds it
-		liveBlack = &prefBlack;
-	}
+	const CColor * liveBlack = LivePreferenceBlack ( prefBlack );
 
 	// The placeholders: CMeasure::IsConstructorPlaceholder. The gray top can hold
 	// the on/off white's placeholder too: the luminance and gamma graphers copy
@@ -8554,8 +8982,40 @@ CString CMeasure::GetCCStr() const
 			if (m_cc24SatMeasureArray_master[PATTERN_SIZE+250].isValid())
 				mStr+=sweeps[i];
 		if (i==USER)
-			if (m_cc24SatMeasureArray_master[PATTERN_SIZE+250+500].isValid())
+		{
+			// Every user patch set that holds a valid reading, by its own name
+			// (UserSetSummaryListed): the active set's readings are the USER band
+			// (its live storage), every other set's its stored readings
+			// (CUserPatchSet::measures, refreshed from the band on every switch).
+			// Any valid reading counts, as for the built-in sets above. Readings in
+			// the band with no active set (a document part-way through loading,
+			// before MigrateLegacyUserBand wraps them) keep the old "User" line.
+			int nBand = (int)m_cc24SatMeasureArray_master.GetSize() - USER_BAND_BASE;
+			if (nBand > MAX_USER_CC_PATCH_SIZE)
+				nBand = MAX_USER_CC_PATCH_SIZE;
+			const CColor * band = ( nBand > 0 ) ? m_cc24SatMeasureArray_master.GetData() + USER_BAND_BASE : NULL;
+			if ( nBand < 0 )
+				nBand = 0;
+			const bool bActiveSet = ( m_activeUserSet >= 0 && m_activeUserSet < (int)m_userPatchSets.size() );
+			if ( ! bActiveSet && AnyValidReading ( band, nBand ) )
 				mStr+=sweeps[i];
+			for ( int s = 0; s < (int)m_userPatchSets.size(); s++ )
+			{
+				const CUserPatchSet & set = m_userPatchSets[s];
+				if ( ! UserSetSummaryListed ( s == m_activeUserSet, band, nBand, set.measures.empty() ? NULL : &set.measures[0], (int)set.measures.size() ) )
+					continue;
+				CString line;
+				if ( PatchListNameIsEmpty ( set.name ) )
+					line.LoadString ( IDS_CCSTR_PATCHLIST_UNNAMED );
+				else
+				{
+					CString fmt;
+					fmt.LoadString ( IDS_CCSTR_PATCHLIST );
+					line.Format ( fmt, set.name.c_str() );
+				}
+				mStr += line + "\r\n";
+			}
+		}
 	}
 	return mStr+="\r\n";
 }
@@ -8591,6 +9051,7 @@ int CMeasure::AddUserPatchSet(const CUserPatchSet & set)
 	if ( m_activeUserSet >= pos )
 		m_activeUserSet++;
 	m_isModified = TRUE;
+	m_CCStr = GetCCStr();	// the Summary names every set that holds a reading
 	return pos;
 }
 
@@ -8813,8 +9274,24 @@ void CMeasure::MigrateLegacyUserBand()
 		}
 	}
 
+	LabelPatchRows ( set.rows, set.bits, set.range );
 	m_userPatchSets.push_back ( set );
 	m_activeUserSet = 0;
+	// The band's readings are now this set's: the Summary names it, not "User".
+	// An import that wraps them and then refreshes this same set (or stops on a
+	// size or count check) activates nothing, so the text is rebuilt here.
+	m_CCStr = GetCCStr();
+}
+
+void CMeasure::RelabelLoadedReadings()
+{
+	for ( int i = 0; i < m_cc24SatMeasureArray.GetSize(); i++ )
+		RelabelReading ( m_cc24SatMeasureArray[i] );
+	for ( int i = 0; i < m_cc24SatMeasureArray_master.GetSize(); i++ )
+		RelabelReading ( m_cc24SatMeasureArray_master[i] );
+	for ( size_t s = 0; s < m_userPatchSets.size(); s++ )
+		for ( size_t i = 0; i < m_userPatchSets[s].measures.size(); i++ )
+			RelabelReading ( m_userPatchSets[s].measures[i] );
 }
 
 CColor CMeasure::GetPrimary(int i) const
@@ -9028,7 +9505,7 @@ double CMeasure::GetColorDEWhiteY(bool bSpecial, bool bCC, bool bMasciorCC) cons
 // a disc capture (Export) therefore keep an explicit, commented DVD branch. The
 // resulting grid-vs-viewer split is tracked by the manual-generator entries in
 // /accuracytest's kKnownFails.
-ColorDENorm CMeasure::GetColorDENorm(int displayMode) const
+ColorDENorm CMeasure::GetColorDENorm(int displayMode, double whiteYOverride) const
 {
 	// 5..10 saturation, 11 color checker. Nothing else is modelled: the grid
 	// normalises grayscale (0..4), primaries (1) and the profile cube (13)
@@ -9043,7 +9520,9 @@ ColorDENorm CMeasure::GetColorDENorm(int displayMode) const
 	bool mascior  = ( bCC && IsMasciorCC(cfg->m_CCMode) );
 
 	ColorDENorm n;
-	n.whiteY    = GetColorDEWhiteY(bSpecial, bCC, mascior);
+	// A white given by the caller (the list point white, GetListPointDENorm)
+	// takes the place of GetColorDEWhiteY; everything below follows from it.
+	n.whiteY    = ( whiteYOverride > 0.0 ) ? whiteYOverride : GetColorDEWhiteY(bSpecial, bCC, mascior);
 	n.refWhite  = 1.0;
 	n.markScale = 1.0;
 	n.deScale   = 1.0;
@@ -9112,9 +9591,7 @@ PrimaryDENorm CMeasure::GetPrimaryDENorm(double yPrimeWhite, int nCol) const
 
 	CColor White = GetGrayScaleWhite();
 	CColor Black = GetGrayScaleBlack();
-	ColorStandard standard = GetColorReference().m_standard;
-	bool bDiffuseAnchored = ( standard == UHDTV2 || standard == HDTV || standard == UHDTV
-							  || standard == UHDTV3 || standard == UHDTV4 || nCol == 7 );
+	bool bDiffuseAnchored = IsPrimaryDiffuseAnchored ( nCol );
 	double tmWhite;
 	if ( cfg->GetGeneratorType() == CColorHCFRConfig::enumManual )
 	{
@@ -9141,6 +9618,31 @@ PrimaryDENorm CMeasure::GetPrimaryDENorm(double yPrimeWhite, int nCol) const
 	n.refWhite = yPrimeWhite / tmWhite;
 	n.yWhite   = yPrimeWhite * 94.37844 / tmWhite;
 	return n;
+}
+
+bool CMeasure::IsPrimaryDiffuseAnchored(int nCol) const
+{
+	ColorStandard standard = GetColorReference().m_standard;
+	return ( standard == UHDTV2 || standard == HDTV || standard == UHDTV
+			 || standard == UHDTV3 || standard == UHDTV4 || nCol == 7 );
+}
+
+// The facts DEItpReferenceKnown needs, from the configuration. The rule, and
+// why each reference is or is not established in cd/m2, is in DeltaEITP.h.
+bool CMeasure::IsDEFigureShown(int kind, int nCol, bool manualConvention) const
+{
+	CColorHCFRConfig * cfg = GetConfig();
+	return DEFigureShownFor ( cfg->m_dE_form, kind, cfg->m_GammaOffsetType == 5,
+							  manualConvention && cfg->GetGeneratorType() == CColorHCFRConfig::enumManual,
+							  IsMasciorCC ( cfg->m_CCMode ), IsPrimaryDiffuseAnchored ( nCol ) );
+}
+
+bool CMeasure::IsDEWhiteFree(int kind, int nCol, bool manualConvention) const
+{
+	CColorHCFRConfig * cfg = GetConfig();
+	return DEItpWhiteFree ( cfg->m_dE_form, kind, cfg->m_GammaOffsetType == 5,
+						   manualConvention && cfg->GetGeneratorType() == CColorHCFRConfig::enumManual,
+						   IsMasciorCC ( cfg->m_CCMode ), IsPrimaryDiffuseAnchored ( nCol ) );
 }
 
 CColor CMeasure::GetMeasurement(int i) const

@@ -46,9 +46,11 @@
 #include "SpectrumDlg.h"
 #include "../ColorHCFRConfig.h"
 #include "../Measure.h"
+#include "SummarySources.h"
 
 #include "DocEnumerator.h"	//Ki
 #include "../ScaleSizes.h"
+#include "BlackOverrideRule.h"
 #include <math.h>
 #include <algorithm>
 #include <vector>
@@ -631,10 +633,13 @@ CMainView::CMainView()
 	m_pInfoWnd13 = NULL;
 
 	m_displayType=GetConfig()->GetProfileInt("MainView","Display type",HCFR_xyY_VIEW);
+	m_bShowPatchLabels=GetConfig()->GetProfileInt("MainView","Show Patch Labels",1) != 0;
 	dEavg_gs=0;
 	dEmax_gs=0;
 	dEavg_cc=0;
 	dEmax_cc=0;
+	m_listPointWhiteSourceSeen = SHOWN_WHITE_CALLER;
+	m_listPointWhiteSeen = noDataColor;
 	dEavg_sr=0;
 	dEmax_sr=0;
 	dEavg_sg=0;
@@ -660,6 +665,8 @@ CMainView::CMainView()
 	m_userBlack = FALSE;
 	m_oldBlackGS = noDataColor;
 	m_oldBlackNB = noDataColor;
+	m_oldBlackOnOff = noDataColor;
+	m_bOldBlackGSPredatesData = m_bOldBlackNBPredatesData = m_bOldBlackOnOffPredatesData = false;
 	GetConfig()->m_bSave = FALSE;
 	GetConfig()->m_bSave2 = FALSE;
 	isSelectedWhiteY = FALSE;
@@ -668,6 +675,8 @@ CMainView::CMainView()
 	last_Display = 0;
 	m_YWhite = 100.;
 	m_RefWhite = 1.;
+	m_bSelNoReference = FALSE;
+	m_bSelNoWhite = FALSE;
 	m_ref_r = 0.,m_ref_g = 0.,m_ref_b = 0.;
 	m_meas_r = 0.,m_meas_g = 0.,m_meas_b = 0.;
 	m_ref_r1 = 0.,m_ref_g1 = 0.,m_ref_b1 = 0.;
@@ -1567,6 +1576,28 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 		if ( GetDocument() -> GetMeasure () -> GetPrimeWhite().isValid() )
 			if ((m_displayMode == 1 || (m_displayMode >=5 && m_displayMode <= 11)))
 				YWhite = GetDocument() -> GetMeasure () -> GetPrimeWhite () [1]; //use physical Lab coords for display even in shifted diffuse case
+		// The primaries page judges its shown groups against the white the one
+		// rule chooses when it chooses one (GetShownPrimaryChosenWhite); so does
+		// its Lab here.
+		if ( m_displayMode == 1 )
+		{
+			CColor chosenWhite;
+			if ( GetDocument() -> GetMeasure () -> GetShownPrimaryChosenWhite ( & chosenWhite ) )
+				YWhite = chosenWhite [ 1 ];
+		}
+		// A column of the patch-list page (mode 11 on the user set): the list
+		// point's white (CMeasure::GetListPointWhiteSource), the one its dE uses;
+		// with none, no L*a*b* or LCH (blank, not zero) - they would be against
+		// a stand-in white.
+		bool bListNoWhite = false;
+		if ( m_displayMode == 11 && GetConfig()->m_CCMode == USER )
+		{
+			CColor listWhite;
+			const ShownWhiteSource listWhiteSource = GetDocument() -> GetMeasure () -> GetListPointWhiteSource ( & listWhite );
+			if ( ShownWhiteIsChosen ( listWhiteSource ) )
+				YWhite = listWhite [ 1 ];
+			bListNoWhite = ( listWhiteSource == SHOWN_WHITE_NONE );
+		}
 		
 		Item.strText.Format("%.3f",m_SelectedColor.GetLuminance());
 		Item.row = 0;
@@ -1626,7 +1657,11 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 		if ( bNoLight )
 			BlankSelectedColorRows ( Item, 3, 0 );
         AddColorToGrid(m_SelectedColor.GetLabValue(YWhite, bRef), Item, "%.2f");
+		if ( bListNoWhite )
+			BlankSelectedColorRows ( Item, 3, 0 );
         AddColorToGrid(m_SelectedColor.GetLCHValue(YWhite, bRef), Item, "%.2f");
+		if ( bListNoWhite )
+			BlankSelectedColorRows ( Item, 3, 0 );
         AddColorToGrid(m_SelectedColor.GetLMSValue(1.0, bRef), Item, "%.2f");
 	}
 	else
@@ -1748,12 +1783,18 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 
 		double m_meas_rd, m_meas_gd, m_meas_bd, m_ref_rd, m_ref_gd, m_ref_bd;
 
-		if (m_RefColor.isValid())
+		// A selected column with no reference (m_bSelNoReference) keeps none:
+		// the last one would be another column's target.
+		const BOOL bNoRef = m_bSelNoReference;
+		const BOOL bNoWhite = bNoRef && m_bSelNoWhite;
+		if ( bNoRef )
+			;
+		else if (m_RefColor.isValid())
 			m_lastRefColor = m_RefColor;
 		else
 			m_RefColor = m_lastRefColor; //restore last reference when using freemeasures where minCol = -1
 
-		if (m_SelectedColor.isValid())
+		if (m_SelectedColor.isValid() && ! bNoRef)
 		{
 			ref = ColorRGB(m_RefColor.GetRGBValue(bRef));
 			if (mode == 5)
@@ -1969,8 +2010,35 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 
 			trip2.SetString("No\nMeasure\n");
 			bool bDrivenMode = false;
+			bool bNoRefDriven = false;
 			CString strDriven;
-			if (m_SelectedColor.isValid())
+			int drivenCodes[3];
+			double drivenStim[3];
+			if ( bNoRef && m_SelectedColor.isValid() && m_SelectedColor.HasProvenance() && m_SelectedColor.HasStimulusValue() )
+			{
+				const ColorRGBDisplay stim = m_SelectedColor.GetStimulusValue();
+				for ( int k = 0; k < 3; k++ )
+					drivenStim[k] = stim[k];
+				bNoRefDriven = DrivenCodesFromStimulus ( drivenStim, m_SelectedColor.GetProvenance().srcBits, m_SelectedColor.GetProvenance().srcRange, drivenCodes );
+			}
+			if ( bNoRefDriven )
+			{
+				// A column with no reference: the second half shows what the
+				// reading's own stamp says was driven - its codes on its own grid,
+				// and the color of that signal through the swatch chain above
+				// (m_ref_r* is the encoded signal there). No white is involved.
+				bDrivenMode = true;
+				strDriven.LoadString ( IDS_COMPARE_DRIVEN );
+				trip2.Format("%d,%d,%d\n%s", drivenCodes[0], drivenCodes[1], drivenCodes[2], (LPCTSTR) strDriven);
+				m_ref_r = drivenStim[0] / 100.;
+				m_ref_g = drivenStim[1] / 100.;
+				m_ref_b = drivenStim[2] / 100.;
+				ColorXYZ drivenXYZ(ColorRGB(pow(m_ref_r,2.22),pow(m_ref_g,2.22),pow(m_ref_b,2.22)), bRef);
+				m_ref_r1 = pow(min(max(ColorRGB(drivenXYZ,CColorReference(HDTV))[0],0.0),1.0),1./2.22);
+				m_ref_g1 = pow(min(max(ColorRGB(drivenXYZ,CColorReference(HDTV))[1],0.0),1.0),1./2.22);
+				m_ref_b1 = pow(min(max(ColorRGB(drivenXYZ,CColorReference(HDTV))[2],0.0),1.0),1./2.22);
+			}
+			else if (m_SelectedColor.isValid())
 			{
 				// WTW / EXTENDED patches have no gamma-defined reference above white, so show the DRIVEN
 				// code (the measurement own stimulus, encoded via its provenance) in place of the always-
@@ -2010,8 +2078,13 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 		// comparator's one-frame flash.
 		{
 			BOOL bSel = m_SelectedColor.isValid();
-			m_Ccomp.SetContent(RGB((int)floor(m_meas_r1*255.+0.5),(int)floor(m_meas_g1*255.+0.5),(int)floor(m_meas_b1*255.+0.5)), bSel, trip1.SpanExcluding("\n"));
-			m_Ccomp3.SetContent(RGB((int)floor(m_ref_r1*255.+0.5),(int)floor(m_ref_g1*255.+0.5),(int)floor(m_ref_b1*255.+0.5)), bSel, trip2.SpanExcluding("\n"), bDrivenMode ? (LPCSTR) strDriven : NULL);
+			// No reference: the second half shows what was driven (bNoRefDriven),
+			// or is an empty pill for a reading without a stimulus and
+			// provenance. No white either (m_bSelNoWhite): the measured half
+			// keeps its color, scaled by the view's own white for the column, but
+			// prints no code triplet, which would be a figure against that stand-in.
+			m_Ccomp.SetContent(RGB((int)floor(m_meas_r1*255.+0.5),(int)floor(m_meas_g1*255.+0.5),(int)floor(m_meas_b1*255.+0.5)), bSel, bNoWhite ? "" : (LPCSTR) trip1.SpanExcluding("\n"));
+			m_Ccomp3.SetContent(RGB((int)floor(m_ref_r1*255.+0.5),(int)floor(m_ref_g1*255.+0.5),(int)floor(m_ref_b1*255.+0.5)), bSel && ( ! bNoRef || bNoRefDriven ), trip2.SpanExcluding("\n"), bDrivenMode ? (LPCSTR) strDriven : NULL);
 		}
 	}
 }
@@ -2030,6 +2103,102 @@ static CString GrayColumnLabel ( CMeasure * pMeasure, int i, BOOL bIRE )
 	else
 		str.Format ( "%d", (int) floor ( level + 0.5 ) );
 	return str;
+}
+
+// A patch label's level as grid text: whole percents bare, else one decimal.
+static CString PatchLabelLevelText ( double level )
+{
+	CString s;
+	double r = floor ( level * 10.0 + 0.5 ) / 10.0;
+	if ( r == floor ( r ) )
+		s.Format ( "%.0f%%", r );
+	else
+		s.Format ( "%.1f%%", r );
+	return s;
+}
+
+// The short text of a patch-list row's label (PatchLabel.h): "Black",
+// "White", "Gray 40%", "Red 75%", "Red sat 75%"; blank for other.
+static CString PatchLabelText ( const PatchLabel & l )
+{
+	static const UINT colorIds[6] = { IDS_RED, IDS_GREEN, IDS_BLUE, IDS_YELLOW, IDS_CYAN, IDS_MAGENTA };
+	CString s, name, fmt;
+	switch ( l.kind )
+	{
+		case PATCH_KIND_GRAY:
+			if ( l.isBlack )
+				s.LoadString ( IDS_BLACK );
+			else if ( l.isWhite )
+				s.LoadString ( IDS_WHITE );
+			else
+			{
+				name.LoadString ( IDS_PATCHLABEL_GRAY );
+				s.Format ( "%s %s", (LPCTSTR) name, (LPCTSTR) PatchLabelLevelText ( l.level ) );
+			}
+			break;
+		case PATCH_KIND_PRIMARY:
+		case PATCH_KIND_SECONDARY:
+			if ( l.color >= 0 && l.color < 6 )
+			{
+				name.LoadString ( colorIds[l.color] );
+				s.Format ( "%s %s", (LPCTSTR) name, (LPCTSTR) PatchLabelLevelText ( l.level ) );
+			}
+			break;
+		case PATCH_KIND_SATURATION:
+			if ( l.color >= 0 && l.color < 6 )
+			{
+				name.LoadString ( colorIds[l.color] );
+				fmt.LoadString ( IDS_PATCHLABEL_SAT );
+				s.Format ( fmt, (LPCTSTR) name, (LPCTSTR) PatchLabelLevelText ( l.level ) );
+			}
+			break;
+		default:
+			break;
+	}
+	return s;
+}
+
+// The patch-list grid (mode 11 on a USER list) shows one label row after
+// every other row while the switch in the list's name-chip menu is on.
+BOOL CMainView::ShowPatchLabelRow()
+{
+	return m_bShowPatchLabels && m_displayMode == 11 && GetConfig()->m_CCMode == USER;
+}
+
+// Whether a series holds a reading outside its 0% slot (CMeasure::HoldsReading:
+// a new document's top gray placeholder is none).
+static bool GraySeriesHoldsReading(CMeasure * pMeasure)
+{
+	for (int i = 1; i < pMeasure->GetGrayScaleSize(); i++)
+		if (CMeasure::HoldsReading(pMeasure->GetGray(i)))
+			return true;
+	return false;
+}
+
+static bool NearBlackSeriesHoldsReading(CMeasure * pMeasure)
+{
+	for (int i = 1; i < pMeasure->GetNearBlackScaleSize(); i++)
+		if (CMeasure::HoldsReading(pMeasure->GetNearBlack(i)))
+			return true;
+	return false;
+}
+
+// Writes back the gray 0%, near-black 0% and on/off black the override swap
+// (InitGrid) took out of the document, each into its own slot, except a capture
+// taken before its series held data when the series holds data now: a sweep
+// under the override filled it, and its 0% slot keeps the sweep's black
+// (BlackOverrideRule.h). Runs on untick and around a save (CDataSetDoc::Serialize).
+void CMainView::PutBackSwappedBlack()
+{
+	if (!m_userBlack)
+		return;
+	CMeasure * pMeasure = GetDocument()->GetMeasure();
+	if (BlackOverrideRule::RestoresCapture(m_bOldBlackGSPredatesData, GraySeriesHoldsReading(pMeasure)))
+		pMeasure->SetGray(0, m_oldBlackGS);
+	if (BlackOverrideRule::RestoresCapture(m_bOldBlackNBPredatesData, NearBlackSeriesHoldsReading(pMeasure)))
+		pMeasure->SetNearBlack(0, m_oldBlackNB);
+	if (BlackOverrideRule::RestoresCapture(m_bOldBlackOnOffPredatesData, pMeasure->IsOnOffWhiteMeasured() != FALSE))
+		pMeasure->SetOnOffBlack(m_oldBlackOnOff);
 }
 
 void CMainView::InitGrid(bool sizeGrid)
@@ -2068,7 +2237,9 @@ void CMainView::InitGrid(bool sizeGrid)
 	else if ( m_displayMode == 1 )
 	{
 		size = 8;
-		bHasLuxValues = GetDocument()->GetMeasure()->GetRedPrimary().HasLuxValue ();
+		// The red primary the page shows (GetShownPrimary: the dedicated
+		// measurement when it holds a reading, as UpdateGrid reads it).
+		bHasLuxValues = GetDocument()->GetMeasure()->GetShownPrimary(0).HasLuxValue ();
 		if ( bHasLuxValues )
 		{
 			if ( GetDocument()->GetMeasure()->GetOnOffWhite().isValid() )
@@ -2173,6 +2344,11 @@ void CMainView::InitGrid(bool sizeGrid)
 			nRows ++;
 	}
 
+	// The label row (ShowPatchLabelRow) is the last one. nRows stays the
+	// count UpdateGrid fills, so the lux rows keep their positions.
+	BOOL bLabelRow = ShowPatchLabelRow ();
+	int nGridRows = nRows + ( bLabelRow ? 1 : 0 );
+
 	m_pGrayScaleGrid->SetTextColor(FxGetSysColor(COLOR_WINDOWTEXT));
 	m_pGrayScaleGrid->SetTextBkColor(FxGetSysColor(COLOR_WINDOW));
 	m_pGrayScaleGrid->SetFixedTextColor(FxGetSysColor(COLOR_WINDOWTEXT));
@@ -2181,7 +2357,7 @@ void CMainView::InitGrid(bool sizeGrid)
 	m_pGrayScaleGrid->SetFixedRowCount(1);
 	m_pGrayScaleGrid->SetFixedColumnCount(1);
 
-    m_pGrayScaleGrid->SetRowCount(nRows + 1);     
+    m_pGrayScaleGrid->SetRowCount(nGridRows + 1);     
     m_pGrayScaleGrid->SetColumnCount(size+1);
 	
 	m_pGrayScaleGrid->SetFixedColumnSelection(TRUE);
@@ -2463,7 +2639,7 @@ void CMainView::InitGrid(bool sizeGrid)
 		m_pGrayScaleGrid->SetItem(&Item);
 		m_pGrayScaleGrid->SetItemFont(Item.row,Item.col, &lf); // Set the font to bold
 
-		for ( int i2 = 4; i2 <= nRows ; i2++ )
+		for ( int i2 = 4; i2 <= nGridRows ; i2++ )
 		{
 			m_pGrayScaleGrid->SetItemBkColour ( i2, i+1, GridBk( (i2&1) ? RGB(240,240,240) : RGB(224,224,224) ) );
 			m_pGrayScaleGrid->SetItemState ( i2, i+1, m_pGrayScaleGrid->GetItemState(i2,i+1) | GVIS_READONLY );
@@ -2630,6 +2806,25 @@ void CMainView::InitGrid(bool sizeGrid)
 		m_pGrayScaleGrid->SetItem(&Item);
 	}
 
+	// The label row depends on the list definition only, not on readings,
+	// so it is filled here; UpdateGrid never reaches it.
+	if ( bLabelRow )
+	{
+		Item.row = nRows + 1;
+		Item.col = 0;
+		m_pGrayScaleGrid->SetItemFont(Item.row,Item.col, &lf);
+		Item.strText.LoadString ( IDS_PATCHLABEL_ROW );
+		m_pGrayScaleGrid->SetItem(&Item);
+		Item.nFormat = DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX;
+		for ( i = 0; i < size; i++ )
+		{
+			Item.col = i + 1;
+			Item.strText = PatchLabelText ( GetConfig()->GetCColorsLabel ( i ) );
+			m_pGrayScaleGrid->SetItem(&Item);
+		}
+		Item.nFormat = DT_CENTER|DT_WORDBREAK;
+	}
+
 	if (sizeGrid)
 	{
 		m_pGrayScaleGrid->AutoSizeColumns();
@@ -2650,7 +2845,7 @@ void CMainView::InitGrid(bool sizeGrid)
 		height = max(height, 18);
 		if (height == 18)
 		{
-			for ( i = 1 ; i <= nRows ; i ++ )
+			for ( i = 1 ; i <= nGridRows ; i ++ )
 				m_pGrayScaleGrid -> SetRowHeight ( i, height);
 		}
 
@@ -2661,8 +2856,13 @@ void CMainView::InitGrid(bool sizeGrid)
 	{
 		if (!m_userBlack)
 		{
-			m_oldBlackGS = GetDocument()->GetMeasure()->GetGray(0);
-			m_oldBlackNB = GetDocument()->GetMeasure()->GetNearBlack(0);
+			CMeasure * pMeasure = GetDocument()->GetMeasure();
+			m_oldBlackGS = pMeasure->GetGray(0);
+			m_oldBlackNB = pMeasure->GetNearBlack(0);
+			m_oldBlackOnOff = pMeasure->GetOnOffBlack();
+			m_bOldBlackGSPredatesData = BlackOverrideRule::CapturePredatesData(CMeasure::HoldsReading(m_oldBlackGS), GraySeriesHoldsReading(pMeasure));
+			m_bOldBlackNBPredatesData = BlackOverrideRule::CapturePredatesData(CMeasure::HoldsReading(m_oldBlackNB), NearBlackSeriesHoldsReading(pMeasure));
+			m_bOldBlackOnOffPredatesData = BlackOverrideRule::CapturePredatesData(CMeasure::HoldsReading(m_oldBlackOnOff), pMeasure->IsOnOffWhiteMeasured() != FALSE);
 			double Yblack = GetConfig()->GetProfileDouble("References","Manual Black Level",0);
 			GetDocument()->GetMeasure()->SetGray(0, ColorXYZ(Yblack*.95047,Yblack,Yblack*1.0883));
 			GetDocument()->GetMeasure()->SetNearBlack(0, ColorXYZ(Yblack*.95047,Yblack,Yblack*1.0883)) ;
@@ -2674,9 +2874,7 @@ void CMainView::InitGrid(bool sizeGrid)
 	{
 		if (m_userBlack)
 		{
-			GetDocument()->GetMeasure()->SetGray(0, m_oldBlackGS);
-			GetDocument()->GetMeasure()->SetNearBlack(0, m_oldBlackNB) ;
-			GetDocument()->GetMeasure()->SetOnOffBlack(m_oldBlackGS) ;
+			PutBackSwappedBlack();
 			m_userBlack = FALSE;
 		}
 	}
@@ -2990,6 +3188,8 @@ void CMainView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 		}
 		UpdateGrid();		
 		UpdateMeasurementsAfterBkgndMeasure ();
+		// the gray slots written above are the white and black the generated lines state
+		RefreshSummaryPane ();
 	}
 	else if ( lHint >= UPD_REALTIME && lHint != UPD_DISPLAYPROFILE ) //optimized for realtime
 	{
@@ -3039,6 +3239,7 @@ void CMainView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 					if ( !w.isValid () )
 						w = pProfMeasure->GetOnOffWhite ();
 					m_RefColor = profRef;
+					m_bSelNoReference = FALSE;
 					m_RefWhite = 1.0;
 					m_YWhite = ( w.isValid () && w.GetY () > 0.0 ) ? w.GetY () : 1.0;
 					// PQ HDR: same bridge as SelectProfilePatch -- GetRefProfileSat
@@ -3072,6 +3273,7 @@ void CMainView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 
 		if ( m_pInfoWnd ) //in case colorchecker slot is updated
 		{
+				m_strSummaryShownGen = GetDocument()->GetMeasure()->GetGeneratedInfoString();
 				m_pInfoWnd -> SetWindowTextA(GetDocument()->GetMeasure()->GetInfoString());
 				// The text just came from the document, so the recorded commands
 				// describe text that is no longer there: drop them.
@@ -3088,37 +3290,8 @@ void CMainView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 		if ( !( (lHint >= UPD_PRIMARIES && lHint <= UPD_FREEMEASURES) || lHint == UPD_CC24SAT ) )
 			CFormView::OnUpdate(pSender, lHint, pHint);
 
-		// m_CCStr is rebuilt when a color checker sweep ends -- on completion,
-		// and on the abort salvage. Both are AFTER the sweep's last realtime
-		// hint, and UPD_CC24SAT (25) is below UPD_REALTIME (26), so the summary
-		// pane's only other refresh (in the realtime branch above) never saw the
-		// new string: the sweeps-active list stayed as it was when the pane was
-		// last created. Refresh it here, and only when the text really changed,
-		// so a summary the user is part-way through typing is left alone.
-		// Only info display entry 0 owns this text: m_pInfoWnd is a CTargetWnd,
-		// CSpectrumWnd or CSubFrame for every other entry, and those return empty
-		// window text -- so an ungated write would never compare equal and would
-		// retitle and repaint an unrelated widget on every sweep end. Gate on the
-		// downcast rather than testing it after the write.
-		if ( lHint == UPD_CC24SAT && m_pInfoWnd )
-		{
-			CEditEx * pSummaryEdit = DYNAMIC_DOWNCAST ( CEditEx, m_pInfoWnd );
-			if ( pSummaryEdit )
-			{
-				CString strNew = GetDocument()->GetMeasure()->GetInfoString();
-				CString strOld;
-				pSummaryEdit -> GetWindowText ( strOld );
-				if ( strOld != strNew )
-				{
-					pSummaryEdit -> SetWindowTextA ( strNew );
-					// the text came from the document, so the control's recorded
-					// commands describe text that is no longer there
-					pSummaryEdit -> EmptyUndoBuffer ();
-					pSummaryEdit -> Invalidate ();
-					pSummaryEdit -> UpdateWindow ();
-				}
-			}
-		}
+		// The Summary pane is refreshed at the end of this branch (RefreshSummaryPane),
+		// after everything here that can change what its generated lines say.
 
 		if ( m_displayType == HCFR_SENSORRGB_VIEW )
 		{
@@ -3370,6 +3543,12 @@ void CMainView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 
 		if (m_bPositionsInit) { LayoutTopRow(); OnSize(0,0,0); }   // re-fit the gen/sensor panes to the new labels
 			if (::IsWindow(m_statsBar.GetSafeHwnd())) m_statsBar.Invalidate(FALSE);   // refresh the bar-drawn Edit checkbox (enabled/checked state)
+
+		// Last, so the pane describes the document as this update leaves it:
+		// InitGrid swaps the "Override black" synthetic black into gray slot 0
+		// (or puts the measured one back), and UPD_FREEMEASUREAPPENDED writes
+		// gray slots, both above - the generated lines state that black and white.
+		RefreshSummaryPane ();
 	}
 }
 
@@ -3551,9 +3730,14 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 
 					CColorReference  bRef = ((GetColorReference().m_standard == UHDTV3 || GetColorReference().m_standard == UHDTV4)?ContainerTransportReference(GetColorReference()):(GetColorReference().m_standard == HDTVa || GetColorReference().m_standard == HDTVb)?CColorReference(HDTV):GetColorReference());
 
-					str.Format("%.1f",aMeasure.GetDeltaE ( YWhite, aReference, RefWhite, bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight ) );
-					dE=aMeasure.GetDeltaE ( YWhite, aReference, RefWhite, bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight );
-					dL=aMeasure.GetDeltaLCH ( YWhite, aReference, RefWhite, bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight, dC, dH );
+					// dE ITP in PQ HDR10: no measured white enters the figure
+					// (CMeasure::IsDEWhiteFree, DEItpSpendYWhite); every other
+					// formula and mode: exactly the whites above.
+					const bool bItpWhiteFree = GetDocument()->GetMeasure()->IsDEWhiteFree ( DEItpKindForDisplayMode ( m_displayMode, false ), nCol, true );
+					const double sItp = GetDocument()->GetMeasure()->GetHDRRefScale();
+					str.Format("%.1f",aMeasure.GetDeltaE ( DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight ) );
+					dE=aMeasure.GetDeltaE ( DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight );
+					dL=aMeasure.GetDeltaLCH ( DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight, dC, dH );
                     dEvector.push_back(isNan(dE)?dEavg:dE);
                     dLvector.push_back(isNan(dL)?dLavg:dL);
                     dCvector.push_back(isNan(dC)?dCavg:dC);
@@ -3630,7 +3814,7 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 //						m_RefWhite = YWhiteRefDoc;
 //						m_YWhite = YWhite;
 //					}
-					str.Format("%.1f",aMeasure.GetDeltaE ( YWhite, aRefDocColor, YWhiteRefDoc, bRef, GetConfig()->m_dE_form, m_displayMode == 0 || m_displayMode == 3 || m_displayMode == 4, GetConfig()->gw_Weight ) );
+					str.Format("%.1f",aMeasure.GetDeltaE ( DEItpPairWhite ( GetConfig()->m_dE_form, YWhite ), aRefDocColor, DEItpPairWhite ( GetConfig()->m_dE_form, YWhiteRefDoc ), bRef, GetConfig()->m_dE_form, m_displayMode == 0 || m_displayMode == 3 || m_displayMode == 4, GetConfig()->gw_Weight ) );
 			}
 			else
 				str.Empty ();
@@ -3750,6 +3934,10 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 				}
 
 				CColor white = GetDocument()->GetMeasure()->GetPrimeWhite();
+				// The primaries page: the white the one rule chooses when it
+				// chooses one (GetShownPrimaryWhite), else exactly this one.
+				if ( m_displayMode == 1 )
+					white = GetDocument()->GetMeasure()->GetShownPrimaryWhite ( white );
 
 				if (!white.isValid() && isHDR)
 					white = GetDocument()->GetMeasure()->GetGray((GetDocument()->GetMeasure()->GetGrayScaleSize()-1) / 2 );
@@ -3764,6 +3952,16 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 				if (GetDocument()->GetMeasure()->IsOnOffWhiteMeasured() && GetDocument()->GetMeasure()->GetOnOffWhite().isValid())
 					if ((GetDocument()->GetMeasure()->GetPrimeWhite()[1] / GetDocument()->GetMeasure()->GetOnOffWhite()[1] < 0.9) && m_displayMode == 11  && GetConfig()->m_GammaOffsetType !=5)
 						white = GetDocument() -> GetMeasure () ->GetOnOffWhite();
+
+				// The patch-list page: the list point's white UpdateGrid chose
+				// (m_listPointWhite, CMeasure::GetListPointWhiteSource), the one its
+				// dE uses, when it chose one; else exactly the chain above. Not
+				// under HDR10: there these rows are absolute (the white's Y becomes
+				// the tone-mapped diffuse white below), but the white's lux value
+				// stays, and a list white averaged from lux-stamped readings carries
+				// one (AverageGrayReadings) that "prefer luxmeter" would divide by.
+				if ( m_displayMode == 11 && GetConfig()->m_CCMode == USER && m_listPointWhite.isValid() && ! isHDR )
+					white = m_listPointWhite;
 				
 				if ( isHDR )
 				{
@@ -4049,6 +4247,15 @@ LPSTR CMainView::GetGridRowLabel(int aComponentNum)
 	return "Undef";
 }
 
+// The white the primaries page judges its shown groups against: the one rule
+// the CIE chart and the RGB levels widget take too
+// (CMeasure::GetShownPrimaryWhiteSource). SHOWN_WHITE_CALLER leaves the page's
+// own chain (UpdateGrid's YWhitePrime) exactly as it was.
+static ShownWhiteSource PrimaryPageWhite ( const CMeasure * pMeasure, CColor * pWhite )
+{
+	return pMeasure->GetShownPrimaryWhiteSource ( pWhite );
+}
+
 void CMainView::UpdateGrid()
 {
 	// Single-shot incremental request from the realtime sweep path (OnUpdate);
@@ -4202,7 +4409,7 @@ void CMainView::UpdateGrid()
   				YWhite = YWhitePrime;
 				YWhiteRefDoc = YWhitePrimeRefDoc;
 				 nCount = 8;
-				 bHasLuxValues = GetDocument()->GetMeasure()->GetRedPrimary().HasLuxValue ();
+				 bHasLuxValues = GetDocument()->GetMeasure()->GetShownPrimary(0).HasLuxValue ();	// as InitGrid
 				 if ( bHasLuxValues )
 				 {
 					if ( GetDocument()->GetMeasure()->GetOnOffWhite().isValid() )
@@ -4390,13 +4597,75 @@ void CMainView::UpdateGrid()
 					
 		YWhite_for_color_comp = YWhite;
 
+		// The primaries page (mode 1): each group shows what the CIE chart shows
+		// for it (CMeasure::GetShownPrimaryChoice), chosen separately; a column
+		// reads the dedicated measurement, the list's readings, or the list's
+		// readings without references (PrimaryPageColumnSource). The white and the
+		// black are the dedicated measurement's.
+		PrimarySetChoice pageChoice[2];
+		ListPrimarySet pageSet[2];
+		CColor pageWhite = noDataColor;
+		bool bPageChosenWhite = false;
+		bool bPageNoWhite = false;
+		CColor pageNoRef = noDataColor;	// the reference a row with no value gets
+		if ( m_displayMode == 1 )
+		{
+			pageChoice[0] = GetDocument()->GetMeasure()->GetShownPrimaryChoice ( false, & pageSet[0] );
+			pageChoice[1] = GetDocument()->GetMeasure()->GetShownPrimaryChoice ( true, & pageSet[1] );
+			// The white the shown groups are judged against: with the prime white
+			// unmeasured and a group from the list, the list's white, else a white
+			// the document measured (the gray scale's 100%, then the on/off white;
+			// CMeasure::GetShownPrimaryWhiteSource) - the white column, and the
+			// YWhite of the luminance percentages and dE, as the CIE chart uses it.
+			// Otherwise YWhite stays the prime white chain above.
+			const ShownWhiteSource pageWhiteSource = PrimaryPageWhite ( GetDocument()->GetMeasure(), & pageWhite );
+			bPageChosenWhite = ShownWhiteIsChosen ( pageWhiteSource );
+			// No white at all (SHOWN_WHITE_NONE: none of those): the list's groups
+			// get no dE or luminance figures and the white column stays empty.
+			bPageNoWhite = ( pageWhiteSource == SHOWN_WHITE_NONE );
+			if ( bPageChosenWhite )
+				YWhite = pageWhite [ 1 ];
+		}
+
+		// The patch-list page (mode 11 on the user set): the list's own points
+		// are judged against the white the shown primaries are
+		// (CMeasure::GetListPointWhiteSource: with the prime white unmeasured,
+		// the list's own white, else the gray scale's measured 100%, then a
+		// measured on/off white), so one reading gets one dE as a list point and
+		// as a primary. That white is the YWhite of the dE and, through
+		// m_listPointWhite, of the luminance rows. With none, the rows it makes
+		// (PatchListRowUsesWhite) are empty, not zero. SHOWN_WHITE_CALLER keeps
+		// the chain above exactly; the other color checker sets never get here.
+		bool bListNoWhite = false;
+		bool bListWhiteMoved = false;
+		m_listPointWhite = noDataColor;
+		if ( m_displayMode == 11 && GetConfig()->m_CCMode == USER )
+		{
+			CColor listWhite;
+			const ShownWhiteSource listWhiteSource = GetDocument()->GetMeasure()->GetListPointWhiteSource ( & listWhite );
+			if ( ShownWhiteIsChosen ( listWhiteSource ) )
+			{
+				YWhite = listWhite [ 1 ];
+				m_listPointWhite = listWhite;
+			}
+			bListNoWhite = ( listWhiteSource == SHOWN_WHITE_NONE );
+			// During a run the white can arrive or move (the run's own white is
+			// read, or replaces the previous run's): the columns an earlier
+			// incremental pass filled were judged against the old one, so this
+			// pass is a full one (below). Only then: an unchanged white keeps the
+			// incremental pass.
+			bListWhiteMoved = ListPointWhiteChanged ( (ShownWhiteSource) m_listPointWhiteSourceSeen, m_listPointWhiteSeen, listWhiteSource, m_listPointWhite );
+			m_listPointWhiteSourceSeen = listWhiteSource;
+			m_listPointWhiteSeen = m_listPointWhite;
+		}
+
 		// Incremental pass eligibility: mode 11 with a column cache built by a
 		// prior full pass over the SAME patch count. Anything else (first pass,
 		// CC set switched, manual edits) takes the full rebuild, which (re)sizes
 		// the cache -- the grid analog of the 3D viewer's stale-scene guard.
 		int jFirst = 0, jLast = nCount - 1;
 		bool bIncrPass = ( nIncrCol >= 1 && nIncrCol <= nCount &&
-						   m_displayMode == 11 && (int)m_ccDECache.size() == nCount );
+						   m_displayMode == 11 && (int)m_ccDECache.size() == nCount && ! bListWhiteMoved );
 		if ( bIncrPass )
 		{
 			// Catch-up window: refresh every column measured since the last
@@ -4422,6 +4691,14 @@ void CMainView::UpdateGrid()
 			m_ccDCCache.assign ( nCount, -1.0 );
 			m_ccDHCache.assign ( nCount, -1.0 );
 			m_nGridLastRTCol = -1;
+		}
+		// The comparator's state for the selected column (m_RefColor & co) comes
+		// from the pass over that column: GetItemText sets it on the column's
+		// dE, the dE row below clears it when the column has none.
+		if ( ! bIncrPass || ( minCol - 1 >= jFirst && minCol - 1 <= jLast ) )
+		{
+			m_bSelNoReference = FALSE;
+			m_bSelNoWhite = FALSE;
 		}
 
 		for( int j = jFirst ; j <= jLast ; j ++ )
@@ -4488,24 +4765,34 @@ void CMainView::UpdateGrid()
 				case 1:
 					 if ( j < 3 )
 					 {
-						aColor = GetDocument()->GetMeasure()->GetPrimary(j);
-						refColor = GetDocument()->GetMeasure()->GetRefPrimary(j);
+						const PrimaryPageColumnRead pageRead = PrimaryPageColumnSource ( j, pageChoice[0], pageChoice[1] );
+						aColor = ( pageRead == PRIMARY_PAGE_DEDICATED ) ? GetDocument()->GetMeasure()->GetPrimary(j) : pageSet[0].entries[j].reading;
+						refColor = ( pageRead == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor : GetDocument()->GetMeasure()->GetRefPrimary(j);
 						if ( pDataRef )
 							refDocColor = pDataRef->GetMeasure()->GetPrimary(j);
 					 }
 					 else if ( j < 6 )
 					 {
-						aColor = GetDocument()->GetMeasure()->GetSecondary(j-3);
-						refColor = GetDocument()->GetMeasure()->GetRefSecondary(j-3);
+						const PrimaryPageColumnRead pageRead = PrimaryPageColumnSource ( j, pageChoice[0], pageChoice[1] );
+						aColor = ( pageRead == PRIMARY_PAGE_DEDICATED ) ? GetDocument()->GetMeasure()->GetSecondary(j-3) : pageSet[1].entries[j].reading;
+						refColor = ( pageRead == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor : GetDocument()->GetMeasure()->GetRefSecondary(j-3);
 						if ( pDataRef )
 							refDocColor = pDataRef->GetMeasure()->GetSecondary(j-3);
 					 }
 					 else if ( j == 6 )
 					 {
 						refColor = GetColorReference().GetWhite();
-						if (GetDocument()->GetMeasure()->GetPrimeWhite().isValid())
+						// Nothing carried over from column 5: with neither white below, the
+						// column is empty, and YWhite stays the page's white chain above.
+						aColor = noDataColor;
+						if ( bPageChosenWhite )
+							aColor = pageWhite;	// the chosen white, read-only (PrimaryPageColumnSource)
+						else if (GetDocument()->GetMeasure()->GetPrimeWhite().isValid())
 							aColor = GetDocument()->GetMeasure()->GetPrimeWhite();
-						YWhite = aColor [ 1 ];
+						if ( aColor.isValid () )
+							YWhite = aColor [ 1 ];
+						if ( bPageNoWhite )
+							aColor = noDataColor;	// no white: the column is empty, no stand-in shown
 
 						if (pDataRef)
 						{
@@ -4858,7 +5145,87 @@ void CMainView::UpdateGrid()
 				}
 				else
 				{
-					Item.strText = GetItemText ( aColor, YWhite, refColor, refDocColor, YWhiteRefDoc, i, j+1, Offset, isGS );
+					// The primaries page: a row its column cannot fill
+					// (PrimaryPageCellShown) is empty, not zero - the rows the references
+					// make for a list without references (an HDR10 list's 100% rows), and
+					// there the rows comparing it with a data reference document too, the
+					// rows the white makes for a list with no white, every row of the
+					// white column with no white. GetItemText gets no reference for it, so
+					// its dE enters neither the average nor the max, and the dE cell loses
+					// any highlight it had.
+					// The patch-list page with no white: the rows the white makes
+					// (PatchListRowUsesWhite; under HDR10 the luminance rows are
+					// absolute and stay), the same way.
+					// dE ITP in PQ HDR10 (CMeasure::IsDEWhiteFree): a dE row that is blank
+					// ONLY for want of a white (a primaries column read from a list with
+					// no white, a patch-list point with no list white) gets its figure
+					// back after the blank block below; the comparator keeps the no-white
+					// state that block gives it, and the white-relative rows stay empty.
+					const PrimaryPageColumnRead pageReadItp = ( m_displayMode == 1 )
+						? PrimaryPageColumnSource ( j, pageChoice[0], pageChoice[1], bPageChosenWhite, bPageNoWhite ) : PRIMARY_PAGE_DEDICATED;
+					const bool bNoWhiteBlankOnly = ( m_displayMode == 1 )
+						? ( pageReadItp == PRIMARY_PAGE_LIST_NO_WHITE && ! PrimaryPageCellShown ( pageReadItp, i, pDataRef != NULL ) )
+						: ( bListNoWhite && PatchListRowUsesWhite ( i, pDataRef != NULL, isHDR ) );
+					const bool bItpRefill = bNoWhiteBlankOnly && DEItpRowIsDE ( i, pDataRef != NULL )
+						&& GetDocument()->GetMeasure()->IsDEFigureShown ( DEItpKindForDisplayMode ( m_displayMode, false ), j+1, true )
+						&& GetDocument()->GetMeasure()->IsDEWhiteFree ( DEItpKindForDisplayMode ( m_displayMode, false ), j+1, true );
+					const bool bPageRowBlank = ( m_displayMode == 1 && ! PrimaryPageCellShown (
+						PrimaryPageColumnSource ( j, pageChoice[0], pageChoice[1], bPageChosenWhite, bPageNoWhite ), i, pDataRef != NULL ) )
+						|| ( bListNoWhite && PatchListRowUsesWhite ( i, pDataRef != NULL, isHDR ) )
+						// dE ITP (formula 7): the dE row is blank, like a column with no
+						// reference, when the reference is not established in cd/m2
+						// (CMeasure::IsDEFigureShown; always shown for formulas 0-6).
+						|| ( i == 3 && ! GetDocument()->GetMeasure()->IsDEFigureShown (
+							   DEItpKindForDisplayMode ( m_displayMode, m_displayMode == 2 && ! bSpecialRef ), j+1, true ) );
+					Item.strText = GetItemText ( aColor, YWhite, bPageRowBlank ? pageNoRef : refColor, refDocColor, YWhiteRefDoc, i, j+1, Offset, isGS );
+					if ( bPageRowBlank )
+					{
+						Item.strText.Empty ();
+						if ( i == 3 )
+						{
+							m_pGrayScaleGrid->SetItemBkColour ( 4, j+1, CLR_DEFAULT );
+							m_pGrayScaleGrid->SetItemFgColour ( 4, j+1, CLR_DEFAULT );
+							// The selected column has no dE: the comparator gets no
+							// reference (not the previous column's). Its m_YWhite is
+							// the one GetItemText's dE would have used for it: the
+							// page's white, or with none (m_bSelNoWhite) YWhite, which
+							// is then the view's own chain - the white this column
+							// was scaled by before the list point white - normalized
+							// the way GetItemText normalizes it under HDR10.
+							if ( j + 1 == minCol )
+							{
+								m_bSelNoReference = TRUE;
+								m_bSelNoWhite = bListNoWhite || ( m_displayMode == 1 && bPageNoWhite );
+								m_RefColor = noDataColor;
+								m_RefWhite = 1.0;
+								m_dE = 0.0;
+								if ( isHDR && m_displayMode == 1 )
+									m_YWhite = GetDocument()->GetMeasure()->GetPrimaryDENorm ( YWhite, j+1 ).yWhite;
+								else if ( isHDR && m_displayMode == 11 && GetConfig()->GetGeneratorType() == CColorHCFRConfig::enumManual )
+								{
+									// GetItemText's manual-generator (DVD) branch for a user list
+									CColor dvdWhite = GetDocument()->GetMeasure()->GetGrayScaleWhite();
+									CColor dvdBlack = GetDocument()->GetMeasure()->GetGrayScaleBlack();
+									double tmW = getL_EOTF(0.50, dvdWhite, dvdBlack, GetConfig()->m_GammaRel, GetConfig()->m_Split, 5, GetConfig()->m_DiffuseL, GetConfig()->m_MasterMinL, GetConfig()->m_MasterMaxL, GetConfig()->m_TargetMinL, GetConfig()->m_TargetMaxL,GetConfig()->m_useToneMap, FALSE, GetConfig()->m_TargetSysGamma, GetConfig()->m_BT2390_BS, GetConfig()->m_BT2390_WS, GetConfig()->m_BT2390_WS1) * 100.0;
+									m_YWhite = YWhite * 94.37844 / tmW;
+								}
+								else
+									m_YWhite = YWhite;
+							}
+						}
+					}
+					if ( bItpRefill )
+					{
+						// the figure, its highlight and its share of the averages; the
+						// comparator state the blank block set is kept as it was
+						const CColor keepRef = m_RefColor;
+						const double keepRefWhite = m_RefWhite, keepYWhite = m_YWhite, keepDE = m_dE;
+						Item.strText = GetItemText ( aColor, YWhite, refColor, refDocColor, YWhiteRefDoc, i, j+1, Offset, isGS );
+						m_RefColor = keepRef;
+						m_RefWhite = keepRefWhite;
+						m_YWhite = keepYWhite;
+						m_dE = keepDE;
+					}
 				}
 				
 				m_pGrayScaleGrid->SetItem(&Item);
@@ -4915,7 +5282,19 @@ void CMainView::UpdateGrid()
 		switch ( m_displayMode )
 		{
 		case 0: case 3: case 4: bHasMeas = GetDocument()->GetMeasure()->GetGray(0).isValid(); break;
-		case 1: bHasMeas = GetDocument()->GetMeasure()->GetRedPrimary().isValid(); break;
+		case 1:
+			// The red primary shown (the dedicated measurement's rule, unchanged),
+			// or any color column of a group shown from a list that holds a valid
+			// reading: a list's group need not have red, or yellow, to have dEs
+			// (the groups are chosen separately).
+			bHasMeas = GetDocument()->GetMeasure()->GetShownPrimary(0).isValid();
+			for ( int c = 0; c < 6 && ! bHasMeas; c++ )
+			{
+				const int g = ( c < 3 ) ? 0 : 1;
+				if ( pageChoice[g].source == PRIMARY_SET_LIST && pageSet[g].entries[c].reading.isValid() )
+					bHasMeas = TRUE;
+			}
+			break;
 		case 5: bHasMeas = GetDocument()->GetMeasure()->GetRedSat(0).isValid(); break;
 		case 6: bHasMeas = GetDocument()->GetMeasure()->GetGreenSat(0).isValid(); break;
 		case 7: bHasMeas = GetDocument()->GetMeasure()->GetBlueSat(0).isValid(); break;
@@ -5027,6 +5406,11 @@ void CMainView::UpdateGrid()
 						dEform = " [dICtCp] )";
 						break;
 						}
+					case 7:
+						{
+						dEform = " [dE ITP] )";
+						break;
+						}
 					}
 					Msg += dEform;
 					dEform = GetConfig()->m_dE_gray==0?" [Relative Y]":(GetConfig ()->m_dE_gray == 1?" [Absolute Y w/gamma]":" [Absolute Y w/o gamma]");
@@ -5090,10 +5474,31 @@ void CMainView::UpdateGrid()
 						dEform = " [dICtCp] )";
 						break;
 						}
+					case 7:
+						{
+						dEform = " [dE ITP] )";
+						break;
+						}
 					}
 					Msg += dEform;
                     if (GetConfig()->doHighlight)
                         m_grayScaleGroup.SetBorderColor (fxUseCustomColor ? FxGetSysColor(COLOR_BTNFACE) : FxGetSysColor(COLOR_3DSHADOW));
+			}
+			// The values of a group shown from a patch list are the list's, not a
+			// primaries run's: the caption says so (PrimaryPageSourceNote).
+			UINT nPageNote = 0;
+			switch ( PrimaryPageSourceNote ( pageChoice[0], pageChoice[1] ) )
+			{
+				case PRIMARY_PAGE_NOTE_PRIMARIES:   nPageNote = IDS_PRIMPAGE_LIST_PRIMARIES; break;
+				case PRIMARY_PAGE_NOTE_SECONDARIES: nPageNote = IDS_PRIMPAGE_LIST_SECONDARIES; break;
+				case PRIMARY_PAGE_NOTE_BOTH:        nPageNote = IDS_PRIMPAGE_LIST_BOTH; break;
+				default: break;
+			}
+			if ( nPageNote != 0 )
+			{
+				Tmp.LoadString ( nPageNote );
+				Msg += " - ";
+				Msg += Tmp;
 			}
 			m_grayScaleGroup.SetText ( Msg );
 		} else if ( m_displayMode > 4 && m_displayMode < 11 )
@@ -5177,6 +5582,11 @@ void CMainView::UpdateGrid()
 						dEform = " [dICtCp] )";
 						break;
 						}
+					case 7:
+						{
+						dEform = " [dE ITP] )";
+						break;
+						}
 					}
 					Msg += dEform;
                     if (GetConfig()->doHighlight) 
@@ -5205,6 +5615,14 @@ void CMainView::UpdateGrid()
 				{
 					dEavg_cc = dEavg / dEcntSafe;
 					dEmax_cc = dEmax;
+				}
+				else if ( bListNoWhite )
+				{
+					// The user list with no white has no dE: the report's figure is
+					// absent ("No data", as before any measure), not the last one
+					// this page computed. Every other set keeps its last figure.
+					dEavg_cc = 0;
+					dEmax_cc = 0;
 				}
 				float a = 2.0, b = 3;
 				Tmp.LoadString ( IDS_DELTAEAVERAGE );
@@ -5280,10 +5698,38 @@ void CMainView::UpdateGrid()
 						dEform = " [dICtCp] )";
 						break;
 						}
+					case 7:
+						{
+						dEform = " [dE ITP] )";
+						break;
+						}
 					}
 					Msg += dEform;
                     if (GetConfig()->doHighlight)
 					    m_grayScaleGroup.SetBorderColor (fxUseCustomColor ? FxGetSysColor(COLOR_BTNFACE) : FxGetSysColor(COLOR_3DSHADOW));
+			}
+			// A patch list: the average gamma of the gray graphs beside its dE, the
+			// number the gamma graph's average line draws - the same ramp
+			// (GetGrayGraphRamp), the same fit (the ramp overload of
+			// ComputeGammaAndOffset with the gamma grapher's arguments) and the same
+			// gates (PatchListGammaShown). No fit, no number; and none when the ramp
+			// is a gray scale sweep's, whose gamma does not describe the list.
+			if ( GetConfig () -> m_CCMode == USER )
+			{
+				const GrayRamp listRamp = GetDocument () -> GetMeasure () -> GetGrayGraphRamp ();
+				double listGamma = 0.0, listOffset = 0.0;
+				const bool bListFit = GetDocument () -> ComputeGammaAndOffset ( listRamp, &listGamma, &listOffset, 1, 1, false );
+				const bool bListData = FailedReadingRule::AnyHeldReading ( (int) listRamp.points.size (), [&listRamp] ( int i ) { return listRamp.points[i].reading; },
+					[] ( const CColor & c ) { return CMeasure::IsConstructorPlaceholder ( c ); } );
+				if ( PatchListGammaShown ( listRamp.source == GRAY_RAMP_LIST, bListFit, bListData, GetConfig () -> m_GammaOffsetType ) )
+				{
+					char szGamma [ 64 ];
+					sprintf_s ( szGamma, ": %.2f )", listGamma );
+					Tmp.LoadString ( IDS_GAMMAAVERAGE );
+					Msg += " ( ";
+					Msg += Tmp;
+					Msg += szGamma;
+				}
 			}
 			m_grayScaleGroup.SetText ( Msg );
 		}
@@ -5381,6 +5827,38 @@ void CMainView::UpdateContrastValuesInGrid ()
 	m_pGrayScaleGrid->SetItem(&Item);
 }
 
+// What grid column iColumn (1..8) of the primaries page reads
+// (PrimaryPageColumnSource, the choice UpdateGrid shows, the white column
+// included when the list's white applies); for a column showing a list's
+// readings, *pListReading receives the reading shown (noDataColor
+// otherwise). pListReading may be NULL.
+static PrimaryPageColumnRead PrimaryPageColumn ( const CMeasure * pMeasure, int iColumn, CColor * pListReading )
+{
+	ListPrimarySet s[2];
+	const PrimarySetChoice p = pMeasure->GetShownPrimaryChoice ( false, & s[0] );
+	const PrimarySetChoice q = pMeasure->GetShownPrimaryChoice ( true, & s[1] );
+	const int col = iColumn - 1;
+	CColor white = noDataColor;
+	const ShownWhiteSource ws = PrimaryPageWhite ( pMeasure, & white );
+	const PrimaryPageColumnRead r = PrimaryPageColumnSource ( col, p, q, ShownWhiteIsChosen ( ws ), ws == SHOWN_WHITE_NONE );
+	if ( pListReading != NULL )
+		*pListReading = ( r == PRIMARY_PAGE_DEDICATED || r == PRIMARY_PAGE_WHITE_NONE ) ? noDataColor : ( col == 6 ) ? white : s[ col < 3 ? 0 : 1 ].entries[col].reading;
+	return r;
+}
+
+// Whether an edit, a paste or a clear of grid column iColumn (1..8) of the
+// primaries page may write the dedicated measurement
+// (PrimaryPageColumnWritesDedicated, with the choice and the white UpdateGrid
+// shows): only a column that reads it.
+static bool PrimaryPageColumnWritable ( const CMeasure * pMeasure, int iColumn )
+{
+	const PrimarySetChoice p = pMeasure->GetShownPrimaryChoice ( false, NULL );
+	const PrimarySetChoice q = pMeasure->GetShownPrimaryChoice ( true, NULL );
+	CColor white = noDataColor;
+	const ShownWhiteSource ws = PrimaryPageWhite ( pMeasure, & white );
+	return PrimaryPageColumnWritesDedicated ( iColumn - 1, p, q, ShownWhiteIsChosen ( ws ), ws == SHOWN_WHITE_NONE );
+}
+
 void CMainView::OnGrayScaleGridBeginEdit(NMHDR *pNotifyStruct,LRESULT* pResult)
 {
 
@@ -5403,7 +5881,20 @@ void CMainView::OnGrayScaleGridBeginEdit(NMHDR *pNotifyStruct,LRESULT* pResult)
 			 break;
 
 		case 1:
-			 if ( pItem->iColumn < 4 )
+			 // A column showing a patch list's readings is read-only
+			 // (PrimaryPageColumnWritesDedicated): an edit, a paste or a clear
+			 // would write the dedicated measurement, so the grid's request is
+			 // refused. A copy (OnEditCopy, pResult NULL) reads the value shown.
+			 if ( ! PrimaryPageColumnWritable ( GetDocument()->GetMeasure(), pItem->iColumn ) )
+			 {
+				PrimaryPageColumn ( GetDocument()->GetMeasure(), pItem->iColumn, & aColorMeasure );	// the value shown, for a copy
+				if ( pResult != NULL )
+				{
+					*pResult = -1;
+					return;
+				}
+			 }
+			 else if ( pItem->iColumn < 4 )
 				aColorMeasure=GetDocument()->GetMeasure()->GetPrimary(pItem->iColumn-1);
 			 else if ( pItem->iColumn < 7 )
 				aColorMeasure=GetDocument()->GetMeasure()->GetSecondary(pItem->iColumn-4);
@@ -5546,6 +6037,15 @@ void CMainView::OnGrayScaleGridEndEdit(NMHDR *pNotifyStruct,LRESULT* pResult)
     // Check that cell is valid
 	if ( pItem->iColumn < 1 || pItem->iRow > 3)
 		return;
+
+	// The primaries page: a column showing a patch list's readings never writes
+	// the dedicated measurement (BeginEdit refuses it; this holds if anything
+	// reaches here anyway). -1 makes the grid put the old text back.
+	if ( m_displayMode == 1 && ! PrimaryPageColumnWritable ( GetDocument()->GetMeasure(), pItem->iColumn ) )
+	{
+		*pResult = -1;
+		return;
+	}
 
 	CString aNewStr=m_pGrayScaleGrid->GetItemText(pItem->iRow,pItem->iColumn);
 	aNewStr.Replace(",",".");	// replace decimal separator if necessary
@@ -6069,6 +6569,8 @@ void CMainView::OnGrayScaleGridEndSelChange(NMHDR *pNotifyStruct,LRESULT* pResul
 		SetSelectedColor ( noDataColor );	// if more than one column selected => no data selected t avoid confusion
 	else
 	{
+		CColor pageSel;	// mode 1: the list's reading a column shows
+		PrimaryPageColumnRead pageRead = PRIMARY_PAGE_DEDICATED;
 		switch ( m_displayMode )
 		{
 			case 0:
@@ -6076,7 +6578,18 @@ void CMainView::OnGrayScaleGridEndSelChange(NMHDR *pNotifyStruct,LRESULT* pResul
 				 break;
 
 			case 1:
-				 if ( minCol < 4 )
+				 // A column showing a list's readings selects the reading shown;
+				 // without references or without a white, nothing - the RGB levels
+				 // and target panes would compare it with the run level's reference,
+				 // or judge it against a stand-in white.
+				 pageRead = PrimaryPageColumn ( GetDocument()->GetMeasure(), minCol, & pageSel );
+				 if ( pageRead != PRIMARY_PAGE_DEDICATED )
+				 {
+					if ( pageRead != PRIMARY_PAGE_LIST )
+						pageSel = noDataColor;
+					SetSelectedColor ( pageSel );
+				 }
+				 else if ( minCol < 4 )
 					SetSelectedColor ( GetDocument()->GetMeasure()->GetPrimary(minCol-1) );
 				 else if ( minCol < 7 )
 					SetSelectedColor ( GetDocument()->GetMeasure()->GetSecondary(minCol-4) );
@@ -6192,7 +6705,9 @@ void CMainView::OnGrayScaleGridEndSelChange(NMHDR *pNotifyStruct,LRESULT* pResul
 						srcType = C3DColorView::SRC_SECONDARY;
 						srcA = minCol - 4;
 					 }
-					 break;	// white (7) and black (8) have no scene point
+					 else if ( minCol == 7 )
+						srcType = C3DColorView::SRC_PRIMEWHITE;	// a point only once measured
+					 break;	// black (8) has no scene point
 
 			case 2:  srcType = C3DColorView::SRC_FREE;      srcA = minCol - 1; break;
 
@@ -6940,6 +7455,7 @@ void CMainView::UpdateParamCombos()
 #define IDM_CCSET_PICKER_FIRST	50000
 #define IDM_CCSET_PICKER_MAX	256
 #define IDM_CCSET_PICKER_OPEN	(IDM_CCSET_PICKER_FIRST + IDM_CCSET_PICKER_MAX)
+#define IDM_CCSET_PICKER_LABELS	(IDM_CCSET_PICKER_OPEN + 1)
 
 void CMainView::OnCcSetNamePicker()
 {
@@ -6965,6 +7481,10 @@ void CMainView::OnCcSetNamePicker()
 	CString strOpen;
 	strOpen.LoadString ( IDS_CCSET_OPEN_LIST );
 	menu.AppendMenu ( MF_STRING, IDM_CCSET_PICKER_OPEN, strOpen );
+	menu.AppendMenu ( MF_SEPARATOR );
+	CString strLabels;
+	strLabels.LoadString ( IDS_PATCHLABEL_SHOW );
+	menu.AppendMenu ( MF_STRING | ( m_bShowPatchLabels ? MF_CHECKED : MF_UNCHECKED ), IDM_CCSET_PICKER_LABELS, strLabels );
 
 	CPoint pt;
 	GetCursorPos ( &pt );
@@ -6973,6 +7493,13 @@ void CMainView::OnCcSetNamePicker()
 		pDoc -> SwitchUserPatchSet ( cmd - IDM_CCSET_PICKER_FIRST );
 	else if ( cmd == IDM_CCSET_PICKER_OPEN )
 		AfxGetMainWnd () -> PostMessage ( WM_COMMAND, IDM_MEASURE_OPEN_PATCHLIST );	// routes to the active doc's handler
+	else if ( cmd == IDM_CCSET_PICKER_LABELS )
+	{
+		m_bShowPatchLabels = ! m_bShowPatchLabels;
+		GetConfig () -> WriteProfileInt ( "MainView", "Show Patch Labels", m_bShowPatchLabels ? 1 : 0 );
+		InitGrid ( true );	// the row count changes
+		UpdateGrid ();
+	}
 }
 
 void CMainView::OnSelchangeComboSteps()
@@ -7542,6 +8069,7 @@ void CMainView::SelectProfilePatch(int idx)
 	if ( !w.isValid () )
 		w = pMeasure->GetOnOffWhite ();
 	m_RefColor = profRef;
+	m_bSelNoReference = FALSE;
 	m_RefWhite = 1.0;
 	m_YWhite = ( w.isValid () && w.GetY () > 0.0 ) ? w.GetY () : 1.0;
 
@@ -7949,11 +8477,16 @@ void CMainView::UpdateMeasurementsAfterBkgndMeasure ()
 		if ( pDataRef )
 			refDocColor = pDataRef->GetMeasure()->GetMeasurement(n-1);
 
+		// dE ITP (formula 7): no dE against a reference not established in cd/m2,
+		// as UpdateGrid (CMeasure::IsDEFigureShown; always shown for 0-6).
+		const bool bItpNoDE = ! GetDocument()->GetMeasure()->IsDEFigureShown (
+			DEItpKindForDisplayMode ( m_displayMode, m_displayMode == 2 && ! bSpecialRef ), n, true );
+		CColor itpNoRef = noDataColor;
 		for( int i = 0 ; i < ( pDataRef ? 7 : 5 ) ; i ++ )
 		{
 			Item.row = i+1;
 			Item.col = n;
-			Item.strText = GetItemText ( MeasuredColor, YWhite, refColor, refDocColor, YWhiteRefDoc, i, n, 0.0, isGS );
+			Item.strText = GetItemText ( MeasuredColor, YWhite, ( i == 3 && bItpNoDE ) ? itpNoRef : refColor, refDocColor, YWhiteRefDoc, i, n, 0.0, isGS );
 			
 			m_pGrayScaleGrid->SetItem(&Item);
 			UpdateGrid();
@@ -8958,6 +9491,7 @@ void CMainView::OnSelchangeInfoDisplay()
 
 			 pEdit -> Create (WS_VISIBLE | WS_CHILD | WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | ES_AUTOHSCROLL | ES_WANTRETURN, Rect, this, IDC_INFO_VIEW );
 			 pEdit -> SetFont ( GetFont () );		 
+			 m_strSummaryShownGen = GetDocument()->GetMeasure()->GetGeneratedInfoString();
 			 pEdit -> SetWindowText ( GetDocument()->GetMeasure()->GetInfoString() );
 
 			 // The initial fill reaches the control as WM_SETTEXT, which CEditEx
@@ -10087,6 +10621,44 @@ void CMainView::OnSelchangeInfoDisplay()
 	InsetInfoWindows ();
 }
 
+// Rewrites the Summary pane (info display entry 0) with the document's text
+// when it differs from what the pane shows, and remembers the generated lines
+// it now ends with for OnChangeInfosEdit. Only when the text really changed, so
+// a summary the user is part-way through typing is left alone. Only entry 0
+// owns this text: m_pInfoWnd is a CTargetWnd, CSpectrumWnd or CSubFrame for
+// every other entry, and those return empty window text -- so an ungated write
+// would never compare equal and would retitle and repaint an unrelated widget
+// on every update. Gate on the downcast rather than testing it after the write.
+// Called on every hint, not only a color checker sweep's end (which rebuilds
+// m_CCStr after the sweep's last realtime hint): the generated lines also state
+// the white and black the gray graphs use (CMeasure::GetGrayGraphAnchorStr),
+// which change when a gray sweep or a contrast measurement ends and when the
+// black override is switched.
+void CMainView::RefreshSummaryPane()
+{
+	if ( ! m_pInfoWnd )
+		return;
+	CEditEx * pSummaryEdit = DYNAMIC_DOWNCAST ( CEditEx, m_pInfoWnd );
+	if ( ! pSummaryEdit )
+		return;
+	const CString strGen = GetDocument()->GetMeasure()->GetGeneratedInfoString();
+	const CString strNew = GetDocument()->GetMeasure()->GetInfoString();
+	CString strOld;
+	pSummaryEdit -> GetWindowText ( strOld );
+	// the pane reads the user's text followed by strGen from here on; set
+	// before the write, so a change notification it raises strips the right lines
+	m_strSummaryShownGen = strGen;
+	if ( strOld != strNew )
+	{
+		pSummaryEdit -> SetWindowTextA ( strNew );
+		// the text came from the document, so the control's recorded
+		// commands describe text that is no longer there
+		pSummaryEdit -> EmptyUndoBuffer ();
+		pSummaryEdit -> Invalidate ();
+		pSummaryEdit -> UpdateWindow ();
+	}
+}
+
 void CMainView::OnChangeInfosEdit() 
 {
 	// TODO: If this is a RICHEDIT control, the control will not
@@ -10097,6 +10669,17 @@ void CMainView::OnChangeInfosEdit()
 	{
 		CString str;
 		m_pInfoWnd -> GetWindowText ( str );
+		// The pane shows the user's text followed by the lines HCFR generates
+		// (CMeasure::GetGeneratedInfoString), and GetInfoString appends those
+		// lines again: keep only the user's part, so the generated lines - the
+		// gray graphs' white and black among them, which change with every
+		// measurement - are not frozen into the summary as typed text and shown
+		// twice. The lines removed are the ones the pane was last written with
+		// (m_strSummaryShownGen), not the document's current ones: a pane not yet
+		// refreshed still ends with the old lines (SummaryUserText). Text edited
+		// inside the generated lines no longer ends with them and is kept whole,
+		// as before.
+		str = SummaryUserText ( std::string ( (LPCTSTR) str ), std::string ( (LPCTSTR) m_strSummaryShownGen ) ).c_str ();
 		GetDocument()->GetMeasure()->SetInfoString(str);
 		GetDocument()->SetModifiedFlag(TRUE);
 	}

@@ -437,7 +437,7 @@ BEGIN
     PUSHBUTTON      "Schließen",IDCANCEL,160,132,55,14
 END
 
-IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 340
+IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 368
 STYLE DS_SETFONT | WS_POPUP | WS_DISABLED | WS_CAPTION | WS_SYSMENU
 CAPTION "Anzeige"
 FONT 8, "MS Sans Serif", 0, 0, 0x0
@@ -1666,6 +1666,8 @@ BEGIN
 0x6552, 0x6f63, 0x6d6d, 0x6e65, 0x6564, 0x0064, 
     IDC_COMBO_dE, 0x403, 7, 0
 0x4964, 0x7443, 0x7043, "\000" 
+    IDC_COMBO_dE, 0x403, 7, 0
+0x4564, 0x4920, 0x5054, "\000" 
     IDC_COMBO_dE_GRAY, 0x403, 11, 0
 0x6552, 0x616c, 0x6974, 0x6576, 0x5920, "\000" 
     IDC_COMBO_dE_GRAY, 0x403, 19, 0
@@ -3161,7 +3163,30 @@ BEGIN
     IDS_PGEN_REBOOT_NOHELP  "Der PGenerator wurde neu gestartet, aber sein Renderer läuft weiterhin nicht. Machen Sie die gerade übernommenen Einstellungen rückgängig."
     IDS_PGEN_RESTART_REFUSED  "Der PGenerator hat den Neustart seines Renderers abgelehnt, daher sind die gerade gesendeten Einstellungen noch nicht wirksam. Starten Sie die PGenerator-Software oder den PGenerator neu, um sie zu übernehmen."
     IDS_PGEN_RENDERER_NOT_READY  "Der PGenerator-Renderer läuft nicht, daher wurden die Einstellungen nicht gesendet. Warten Sie, bis der PGenerator fertig gestartet ist, und übernehmen Sie dann erneut."
-    IDS_PGEN_DV_NEEDS_LIMITED  "Der PGenerator ist im Dolby-Vision-Modus, der nur Videopegel (16 - 235) überträgt. Wählen Sie 16 - 235 auf der Generator-Seite oder schalten Sie Dolby Vision am PGenerator aus, und starten Sie dann erneut."
+    IDS_PGEN_DV_FULL_RANGE  "Dolby Vision mit dem Musterbereich 0 - 255: HCFR sendet Pegel im vollen Bereich, aber das Dolby-Vision-Signal des PGenerators gibt weiterhin Videopegel (16 - 235) an. Verwenden Sie 0 - 255 nur, wenn Ihr Display Dolby Vision unabhängig vom Signal im vollen Bereich liest - Modelle mit LG webOS ab 2026 tun das in Calibrate / Relative. Auf einem Display, das dem Signal folgt, werden Pegel unter 16 und über 235 auf Schwarz und Weiß begrenzt."
+    IDS_PGEN_DV_RANGE_NOTE  "Dolby Vision: Der Musterbereich von HCFR (16 - 235 oder 0 - 255) muss der Bereich sein, in dem Ihr Display Dolby Vision liest - im Zweifel 16 - 235."
+    IDS_PATCHLABEL_SHOW        "Patch-Bezeichnungen anzeigen"
+    IDS_PATCHLABEL_ROW         "Bezeichnung"
+    IDS_PATCHLABEL_GRAY        "Grau"
+    IDS_PATCHLABEL_SAT         "%s Sätt. %s"
+    IDS_GRAYGRAPH_WHITE_LINE   "Weiß für die Grautreppen-Diagramme: %s (%s)"
+    IDS_GRAYGRAPH_BLACK_LINE   "Schwarz für die Grautreppen-Diagramme: %s (%s)"
+    IDS_GRAYGRAPH_WHITE_NONE   "Weiß für die Grautreppen-Diagramme: keines"
+    IDS_GRAYGRAPH_WHITE_NONE_LIST "Weiß für die Grautreppen-Diagramme: keines. Die Patch-Liste hat kein 100%-Grau, und es wurde kein Ein/Aus-Kontrastweiß gemessen; die auf Weiß bezogenen Diagramme werden daher nicht gezeichnet."
+    IDS_GRAYGRAPH_BLACK_NONE   "Schwarz für die Grautreppen-Diagramme: keines"
+    IDS_GRAYGRAPH_SRC_SWEEP_WHITE "Grautreppen-Messung, 100%"
+    IDS_GRAYGRAPH_SRC_LIST_WHITE "Patch-Liste, Grau 100%"
+    IDS_GRAYGRAPH_SRC_CONTRAST "Ein/Aus-Kontrastmessung"
+    IDS_GRAYGRAPH_SRC_NOMINAL  "Nennwert, nicht gemessen"
+    IDS_GRAYGRAPH_SRC_OVERRIDE "Einstellung ""Schwarzwert überschreiben"""
+    IDS_GRAYGRAPH_SRC_SWEEP_BLACK "Grautreppen-Messung, 0%"
+    IDS_GRAYGRAPH_SRC_LIST_BLACK "Patch-Liste, Grau 0%"
+    IDS_GRAYGRAPH_SRC_LIST_WHITE_PREV "Patch-Liste, Grau 100%, aus der vorherigen Messung"
+    IDS_CCSTR_PATCHLIST        "Patch-Liste: %s"
+    IDS_CCSTR_PATCHLIST_UNNAMED "Patch-Liste (ohne Namen)"
+    IDS_PRIMPAGE_LIST_PRIMARIES "Primärfarben aus der Patch-Liste"
+    IDS_PRIMPAGE_LIST_SECONDARIES "Sekundärfarben aus der Patch-Liste"
+    IDS_PRIMPAGE_LIST_BOTH "Primär- und Sekundärfarben aus der Patch-Liste"
     IDS_PGEN_PRIMARIES  "Primärfarben"
     IDS_PGEN_SHUTDOWN  "Herunterfahren"
     IDS_PGEN_REFRESH  "Aktualisieren"
@@ -3738,6 +3763,16 @@ BEGIN
     IDS_EXPORT              "Export"
     IDS_NOMEASURES          "Die Datei ist leer. Soll diese Messung hinzugefügt werden ?"
     IDS_ERREXPORT           "Ein unerwarteter Fehler ist beim Export aufgetreten:"
+    IDS_PDFERR_TITLE        "Fehler beim PDF-Report"
+    IDS_PDFERR_INUSE        "Der Report konnte nicht gespeichert werden unter\n%s\n\nDie Datei ist in einem anderen Programm geöffnet oder schreibgeschützt. Wenn sie in Ihrem PDF-Viewer geöffnet ist, schließen Sie sie dort und versuchen Sie es erneut."
+    IDS_PDFERR_NOFOLDER     "Der Report konnte nicht gespeichert werden unter\n%s\n\nDieser Ordner existiert nicht. Wählen Sie einen anderen Ordner und versuchen Sie es erneut."
+    IDS_PDFERR_CANNOTOPEN   "Der Report konnte nicht gespeichert werden unter\n%s\n\nWindows hat das Anlegen der Datei verweigert. Prüfen Sie den Dateinamen und den Ordner und versuchen Sie es dann erneut."
+    IDS_PDFERR_WRITE        "Das Speichern des Reports unter\n%s\nwurde vorzeitig abgebrochen. Möglicherweise ist der Datenträger voll oder das Laufwerk wurde entfernt."
+    IDS_PDFERR_MEMORY       "Es ist nicht genügend Arbeitsspeicher vorhanden, um den Report zu erstellen."
+    IDS_PDFERR_GENERIC      "Die PDF-Bibliothek hat beim Erstellen des Reports einen Fehler gemeldet."
+    IDS_PDFERR_CODES        "Fehlercode %04X, Detail %04X (bitte bei Supportanfragen angeben)."
+    IDS_PDFERR_CONTINUE     "Ja: Export fortsetzen.  Nein: Export abbrechen."
+    IDS_PDFERR_GRAPHS       "Der Report wurde ohne einige seiner Diagramme gespeichert (%d fehlen): Sie konnten nicht in den Ordner\n%s\ngeschrieben werden. Prüfen Sie, ob dieser Ordner existiert und Sie darin schreiben dürfen, und exportieren Sie dann erneut."
     IDS_MEASURESCANCELED    "Messung abgebrochen"
 END
 
