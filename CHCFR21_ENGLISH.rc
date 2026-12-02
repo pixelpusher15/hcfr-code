@@ -401,7 +401,7 @@ BEGIN
     PUSHBUTTON      "Close",IDCANCEL,160,132,55,14
 END
 
-IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 340
+IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 368
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Display"
 FONT 8, "MS Sans Serif", 0, 0, 0x0
@@ -3141,7 +3141,8 @@ BEGIN
     IDS_PGEN_REBOOT_NOHELP  "The PGenerator rebooted but its renderer is still not running. Revert the settings you just applied."
     IDS_PGEN_RESTART_REFUSED  "The PGenerator refused to restart its renderer, so the settings just sent are not in effect yet. Restart the PGenerator software, or reboot the PGenerator, to apply them."
     IDS_PGEN_RENDERER_NOT_READY  "The PGenerator renderer is not running, so the settings were not sent. Wait for the PGenerator to finish starting, then apply again."
-    IDS_PGEN_DV_NEEDS_LIMITED  "The PGenerator is in Dolby Vision, which carries video levels (16 - 235) only. Select 16 - 235 on the generator page, or switch the PGenerator out of Dolby Vision, then start again."
+    IDS_PGEN_DV_FULL_RANGE  "Dolby Vision with the 0 - 255 range: HCFR sends full-range levels, but the PGenerator's Dolby Vision signal still declares video levels (16 - 235). Use 0 - 255 only if your display reads Dolby Vision in full range whatever the signal says - LG webOS models from 2026 do in Calibrate / Relative. On a display that follows the signal, levels below 16 and above 235 are clipped to black and white."
+    IDS_PGEN_DV_RANGE_NOTE  "Dolby Vision: HCFR's pattern range (16 - 235 or 0 - 255) must be the range your display reads Dolby Vision in - 16 - 235 unless you know otherwise."
     IDS_PATCHLABEL_SHOW        "Show patch labels"
     IDS_PATCHLABEL_ROW         "Label"
     IDS_PATCHLABEL_GRAY        "Gray"

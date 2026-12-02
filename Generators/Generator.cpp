@@ -228,7 +228,7 @@ static void PgDropConn(RB8PG_close clsf) { if (g_pgenSock) { PgSafeClose(clsf, g
 // Dolby Vision state of the generator. Under DV the renderer treats code 0 as below black
 // and shows a full red field for it (PGenerator 1.6, measured 2026-11-05), so every "black"
 // HCFR itself sends to the PGenerator is formatted with PGenBlackCode(bits): legal black in
-// DV (16 at 8 bit, 64 at 10 bit), 0 otherwise.
+// DV (16 at 8 bit, 64 at 10 bit) whatever HCFR's pattern range, 0 otherwise.
 static BOOL g_pgenDovi = FALSE;
 BOOL CGenerator::PGenDolbyVision() { return g_pgenDovi; }
 // DV is engaged only with BOTH flags set: IS_STD_DOVI alone, which the previous HCFR build
@@ -522,15 +522,25 @@ int CGenerator::ApplyPGeneratorConf(const CStringArray& cmds)
 	return up ? PGAPPLY_OK : PGAPPLY_RENDERER_DOWN;
 }
 
-// The Dolby Vision tunnel is limited range only (PGenProtocol::RangeAllowedForDolbyVision).
-// Init refuses a full-range measurement under DV instead of rewriting its patch codes: a
-// near-black sweep would otherwise measure several stimuli at one code.
-BOOL CGenerator::PGenDoviRangeOk()
+// Dolby Vision with the 0 - 255 range is not refused (PGenProtocol::DoviFullRangeNoteDue):
+// some displays read Dolby Vision in full range whatever the signal declares, and the
+// measurement patches then go out with their own codes. The user is told once a session, at
+// whichever comes first: the PGenerator settings dialog's Apply that turns Dolby Vision on or
+// keeps it on, the generator page's OK that switches to 0 - 255, or the first measurement Init
+// that finds the combination (PGenDoviRangeNoteAtInit). Information only: Init goes on.
+static bool g_pgenDvFullNoteShown = false;
+BOOL CGenerator::PGenDoviFullRangeNote(BOOL dolbyVision, BOOL limitedRange, CString& msg)
 {
-	if (PGenProtocol::RangeAllowedForDolbyVision(!!g_pgenDovi, !!m_b16_235)) return TRUE;
-	CString msg; msg.LoadString(IDS_PGEN_DV_NEEDS_LIMITED);
-	m_initShowedError = TRUE, GetColorApp()->InMeasureMessageBox(msg, "PGenerator", MB_ICONWARNING);
-	return FALSE;
+	if (!PGenProtocol::DoviFullRangeNoteDue(!!dolbyVision, !!limitedRange, g_pgenDvFullNoteShown)) return FALSE;
+	g_pgenDvFullNoteShown = true;
+	msg.LoadString(IDS_PGEN_DV_FULL_RANGE);
+	return TRUE;
+}
+void CGenerator::PGenDoviRangeNoteAtInit()
+{
+	CString msg;
+	if (PGenDoviFullRangeNote(g_pgenDovi, m_b16_235, msg))
+		GetColorApp()->InMeasureMessageBox(msg, "PGenerator", MB_ICONINFORMATION);
 }
 
 // Reboot the generator and wait until port 85 answers and a renderer PID is reported
@@ -744,7 +754,7 @@ BOOL CGenerator::Init(UINT nbMeasure, bool isSpecial)
 				{
 					PgReadDoviState(sock);   // DV may have been changed by another client
 					setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&_rt, sizeof(_rt));
-					if (!PGenDoviRangeOk()) return false;
+					PGenDoviRangeNoteAtInit();
 				}
 			}
 			if (!sock) //initialization
@@ -828,7 +838,7 @@ BOOL CGenerator::Init(UINT nbMeasure, bool isSpecial)
 										setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&_rt0, sizeof(_rt0));
 									}
 								}
-								if (!PGenDoviRangeOk()) return false;
+								PGenDoviRangeNoteAtInit();
 								GetConfig()->WriteProfileInt("GDIGenerator", "rPiGPU", rPi_memSize);
 								GetConfig()->WriteProfileInt("GDIGenerator", "rPiWidth", rPi_xWidth);
 								GetConfig()->WriteProfileInt("GDIGenerator", "rPiHeight", rPi_yHeight);

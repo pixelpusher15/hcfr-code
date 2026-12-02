@@ -481,7 +481,7 @@ BEGIN
     PUSHBUTTON      "Cerrar",IDCANCEL,160,132,55,14
 END
 
-IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 340
+IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 368
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Pantalla"
 FONT 8, "MS Sans Serif", 0, 0, 0x0
@@ -3259,7 +3259,8 @@ BEGIN
     IDS_PGEN_REBOOT_NOHELP  "El PGenerator se reinició pero su renderizador sigue sin funcionar. Revierta los ajustes recién aplicados."
     IDS_PGEN_RESTART_REFUSED  "El PGenerator rechazó reiniciar su renderizador, por lo que los ajustes recién enviados aún no están activos. Reinicie el software del PGenerator, o el propio PGenerator, para aplicarlos."
     IDS_PGEN_RENDERER_NOT_READY  "El renderizador del PGenerator no está funcionando, por lo que los ajustes no se enviaron. Espere a que el PGenerator termine de arrancar y vuelva a aplicar."
-    IDS_PGEN_DV_NEEDS_LIMITED  "El PGenerator está en Dolby Vision, que solo transporta niveles de vídeo (16 - 235). Seleccione 16 - 235 en la página del generador, o saque el PGenerator de Dolby Vision, y vuelva a empezar."
+    IDS_PGEN_DV_FULL_RANGE  "Dolby Vision con el rango de patrón 0 - 255: HCFR envía niveles de rango completo, pero la señal Dolby Vision del PGenerator sigue declarando niveles de vídeo (16 - 235). Use 0 - 255 solo si su pantalla lee Dolby Vision en rango completo diga lo que diga la señal - los modelos LG webOS desde 2026 lo hacen en Calibrate / Relative. En una pantalla que sigue la señal, los niveles por debajo de 16 y por encima de 235 se recortan a negro y blanco."
+    IDS_PGEN_DV_RANGE_NOTE  "Dolby Vision: el rango de patrón de HCFR (16 - 235 o 0 - 255) debe ser el rango en el que su pantalla lee Dolby Vision - ante la duda, 16 - 235."
     IDS_PATCHLABEL_SHOW        "Mostrar etiquetas de parches"
     IDS_PATCHLABEL_ROW         "Etiqueta"
     IDS_PATCHLABEL_GRAY        "Gris"

@@ -39,22 +39,30 @@
 
 namespace PGenProtocol
 {
-	// Legal black on the wire. Under Dolby Vision the 1.6 renderer shows code 0 as
-	// a full red field (it is below DV black; measured 2026-11-05), so every black
-	// HCFR itself sends is legal black there: 16 for an 8-bit command, 64 for a
-	// 10-bit one. Outside DV black is 0, as it always was.
+	// Legal black on the wire. The 1.6 renderer's Dolby Vision signal declares video
+	// levels: on a display that follows the signal code 0 is below black and showed as
+	// a full red field on the rig (measured 2026-11-05), while code 16 is black there and
+	// at worst a very dark gray on a display that reads Dolby Vision in full range. So
+	// every black HCFR itself sends under DV (end of run, disconnect, startup text
+	// background, the ABL and APL surround) is legal black in BOTH pattern ranges, the
+	// safe closing level for an unattended OLED either way: 16 for an 8-bit command, 64
+	// for a 10-bit one. Outside DV black is 0, as it always was.
 	inline int LegalBlackCode(bool dolbyVision, int bits)
 	{
 		if (!dolbyVision) return 0;
 		return (bits == 10) ? 64 : 16;
 	}
 
-	// The Dolby Vision tunnel on 1.6 is limited range only: full-range codes would
-	// put 0..15 below DV black. A measurement in full range under DV is refused at
-	// Init rather than rewritten patch by patch.
-	inline bool RangeAllowedForDolbyVision(bool dolbyVision, bool limitedRange)
+	// Dolby Vision with HCFR's pattern range at 0 - 255 is a real setup, not an error:
+	// some displays read Dolby Vision in their own range whatever the signal declares
+	// (LG models up to 2025 read video levels 16 - 235 in Calibrate / Relative, LG webOS
+	// models from 2026 read full range). A measurement is not refused for it: its
+	// patches go out with their own codes, and the user gets one informational note per
+	// session (IDS_PGEN_DV_FULL_RANGE). The note is due only for Dolby Vision with the
+	// full range (limitedRange false) when it has not been shown yet this session.
+	inline bool DoviFullRangeNoteDue(bool dolbyVision, bool limitedRange, bool alreadyShown)
 	{
-		return !dolbyVision || limitedRange;
+		return dolbyVision && !limitedRange && !alreadyShown;
 	}
 
 	enum ExecReply { EXEC_EMPTY = 0, EXEC_PID, EXEC_NOT_EXECUTED, EXEC_OTHER };

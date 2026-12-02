@@ -437,7 +437,7 @@ BEGIN
     PUSHBUTTON      "Schließen",IDCANCEL,160,132,55,14
 END
 
-IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 340
+IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 368
 STYLE DS_SETFONT | WS_POPUP | WS_DISABLED | WS_CAPTION | WS_SYSMENU
 CAPTION "Anzeige"
 FONT 8, "MS Sans Serif", 0, 0, 0x0
@@ -3163,7 +3163,8 @@ BEGIN
     IDS_PGEN_REBOOT_NOHELP  "Der PGenerator wurde neu gestartet, aber sein Renderer läuft weiterhin nicht. Machen Sie die gerade übernommenen Einstellungen rückgängig."
     IDS_PGEN_RESTART_REFUSED  "Der PGenerator hat den Neustart seines Renderers abgelehnt, daher sind die gerade gesendeten Einstellungen noch nicht wirksam. Starten Sie die PGenerator-Software oder den PGenerator neu, um sie zu übernehmen."
     IDS_PGEN_RENDERER_NOT_READY  "Der PGenerator-Renderer läuft nicht, daher wurden die Einstellungen nicht gesendet. Warten Sie, bis der PGenerator fertig gestartet ist, und übernehmen Sie dann erneut."
-    IDS_PGEN_DV_NEEDS_LIMITED  "Der PGenerator ist im Dolby-Vision-Modus, der nur Videopegel (16 - 235) überträgt. Wählen Sie 16 - 235 auf der Generator-Seite oder schalten Sie Dolby Vision am PGenerator aus, und starten Sie dann erneut."
+    IDS_PGEN_DV_FULL_RANGE  "Dolby Vision mit dem Musterbereich 0 - 255: HCFR sendet Pegel im vollen Bereich, aber das Dolby-Vision-Signal des PGenerators gibt weiterhin Videopegel (16 - 235) an. Verwenden Sie 0 - 255 nur, wenn Ihr Display Dolby Vision unabhängig vom Signal im vollen Bereich liest - Modelle mit LG webOS ab 2026 tun das in Calibrate / Relative. Auf einem Display, das dem Signal folgt, werden Pegel unter 16 und über 235 auf Schwarz und Weiß begrenzt."
+    IDS_PGEN_DV_RANGE_NOTE  "Dolby Vision: Der Musterbereich von HCFR (16 - 235 oder 0 - 255) muss der Bereich sein, in dem Ihr Display Dolby Vision liest - im Zweifel 16 - 235."
     IDS_PATCHLABEL_SHOW        "Patch-Bezeichnungen anzeigen"
     IDS_PATCHLABEL_ROW         "Bezeichnung"
     IDS_PATCHLABEL_GRAY        "Grau"
