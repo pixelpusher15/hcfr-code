@@ -624,9 +624,14 @@ void CColorHCFRApp::OnAppAbout()
 // CColorHCFRApp message handlers
 
 
+extern void CGDIGenerator_MuriDvRestoreAll();	// Generators/GDIGenerator.cpp
+
 int CColorHCFRApp::ExitInstance() 
 {
 	s_MeasureSoundPlayer.Close ();
+	// A Murideo generator left in Dolby Vision gets back what was found on it (needs the
+	// configuration, so before m_pConfig goes).
+	CGDIGenerator_MuriDvRestoreAll();
 
 #ifdef USE_NON_FREE_CODE
 	DisconnectDevice3();

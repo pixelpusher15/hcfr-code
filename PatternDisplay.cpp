@@ -366,7 +366,8 @@ void CPatternDisplay::DisplayPattern(const ColorRGBDisplay& clr, UINT iMode)
 	{
 		msg.LoadString ( IDS_ERRINITGENERATOR );
 		Title.LoadString ( IDS_ERROR );
-		GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
+		if ( ! m_patternDGenerator->m_initShowedError )	// Init already said why (see Measure.cpp)
+			GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
 	}
 
 }
@@ -426,7 +427,8 @@ void CPatternDisplay::DisplayHVLinesPattern(const ColorRGBDisplay& clr, BOOL vLi
 	{
 		msg.LoadString ( IDS_ERRINITGENERATOR );
 		Title.LoadString ( IDS_ERROR );
-		GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
+		if ( ! m_patternDGenerator->m_initShowedError )	// Init already said why (see Measure.cpp)
+			GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
 	}
 
 }
@@ -476,7 +478,8 @@ void CPatternDisplay::DisplayColorLevelPattern(INT clrLevel)
 	{
 		msg.LoadString ( IDS_ERRINITGENERATOR );
 		Title.LoadString ( IDS_ERROR );
-		GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
+		if ( ! m_patternDGenerator->m_initShowedError )	// Init already said why (see Measure.cpp)
+			GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
 	}
 }
 
@@ -672,7 +675,8 @@ void CPatternDisplay::OnPatternBlackP()
 	{
 		msg.LoadString ( IDS_ERRINITGENERATOR );
 		Title.LoadString ( IDS_ERROR );
-		GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
+		if ( ! m_patternDGenerator->m_initShowedError )	// Init already said why (see Measure.cpp)
+			GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
 	}
 }
 
@@ -689,7 +693,8 @@ void CPatternDisplay::OnPatternColor()
 	{
 		msg.LoadString ( IDS_ERRINITGENERATOR );
 		Title.LoadString ( IDS_ERROR );
-		GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
+		if ( ! m_patternDGenerator->m_initShowedError )	// Init already said why (see Measure.cpp)
+			GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
 	}
 }
 
@@ -722,7 +727,8 @@ void CPatternDisplay::OnPatternPicture()
 	{
 		msg.LoadString ( IDS_ERRINITGENERATOR );
 		Title.LoadString ( IDS_ERROR );
-		GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
+		if ( ! m_patternDGenerator->m_initShowedError )	// Init already said why (see Measure.cpp)
+			GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
 	}
 }
 
@@ -754,7 +760,8 @@ void CPatternDisplay::OnPatternPictSMPTE()
 	{
 		msg.LoadString ( IDS_ERRINITGENERATOR );
 		Title.LoadString ( IDS_ERROR );
-		GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
+		if ( ! m_patternDGenerator->m_initShowedError )	// Init already said why (see Measure.cpp)
+			GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
 	}
 }
 
@@ -786,7 +793,8 @@ void CPatternDisplay::OnPatternPict1956()
 	{
 		msg.LoadString ( IDS_ERRINITGENERATOR );
 		Title.LoadString ( IDS_ERROR );
-		GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
+		if ( ! m_patternDGenerator->m_initShowedError )	// Init already said why (see Measure.cpp)
+			GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
 	}
 }
 
@@ -809,7 +817,8 @@ void CPatternDisplay::OnPatternTestimg()
 	{
 		msg.LoadString ( IDS_ERRINITGENERATOR );
 		Title.LoadString ( IDS_ERROR );
-		GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
+		if ( ! m_patternDGenerator->m_initShowedError )	// Init already said why (see Measure.cpp)
+			GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
 	}
 }
 
@@ -826,7 +835,8 @@ void CPatternDisplay::OnPatternAnimB()
 	{
 		msg.LoadString ( IDS_ERRINITGENERATOR );
 		Title.LoadString ( IDS_ERROR );
-		GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
+		if ( ! m_patternDGenerator->m_initShowedError )	// Init already said why (see Measure.cpp)
+			GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
 	}
 }
 
@@ -843,7 +853,8 @@ void CPatternDisplay::OnPatternAnimW()
 	{
 		msg.LoadString ( IDS_ERRINITGENERATOR );
 		Title.LoadString ( IDS_ERROR );
-		GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
+		if ( ! m_patternDGenerator->m_initShowedError )	// Init already said why (see Measure.cpp)
+			GetColorApp()->InMeasureMessageBox(msg,Title,MB_ICONERROR | MB_OK);
 	}
 }
 

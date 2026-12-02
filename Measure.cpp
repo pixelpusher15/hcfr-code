@@ -7366,6 +7366,7 @@ BOOL CMeasure::AddMeasurement(CSensor *pSensor, CGenerator *pGenerator,  CGenera
 		if(pGenerator->Init() != TRUE)
 		{
 			Title.LoadString ( IDS_ERROR );
+			if (pGenerator->m_initShowedError) return FALSE;	// Init already said why
 			Msg.LoadString ( IDS_ERRINITGENERATOR );
 			GetColorApp()->InMeasureMessageBox(Msg,Title,MB_ICONERROR | MB_OK);
 			return FALSE;

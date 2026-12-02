@@ -7517,7 +7517,8 @@ static void RunT52()
 //   (c) after the restart: a new PID is up, the old PID or silence is not;
 //   (d) RESTARTPGENERATOR refusals;
 //   (e) conf integers: no value is not 0; DV needs both flags read cleanly;
-//   (f) legal black and the DV range note; the DoVi combo mapping.
+//   (f) legal black and the DV range note; the DoVi combo mapping;
+//   (g) the closing black is a full-field RECTANGLE patch, exact text.
 //////////////////////////////////////////////////////////////////////////
 #include "../../libHCFR/PGenProtocol.h"
 
@@ -7677,6 +7678,27 @@ static void RunT53()
                 Fail("T53 (f) DoVi mode row for map mode %d is \"%s\", expected \"%s\"", row[i].mode, got ? got : "(no row)", row[i].text);
         }
     }
+
+    // (g) the closing black is a full-field RECTANGLE patch, never a template
+    {
+        char cmd[96];
+        if (!FullFieldBlackCommand(cmd, sizeof(cmd), false, 3840, 2160)
+            || strcmp(cmd, "RGB=RECTANGLE;3840,2160;100;0,0,0;0,0,0;-1,-1") != 0)
+            Fail("T53 (g) closing black outside DV: got \"%s\"", cmd);
+        if (!FullFieldBlackCommand(cmd, sizeof(cmd), true, 1920, 1080)
+            || strcmp(cmd, "RGB=RECTANGLE;1920,1080;100;16,16,16;16,16,16;-1,-1") != 0)
+            Fail("T53 (g) closing black under DV (code 0 is a red field there): got \"%s\"", cmd);
+        if (!FullFieldBlackCommand(cmd, sizeof(cmd), false, 0, 0)
+            || strcmp(cmd, "RGB=RECTANGLE;1920,1080;100;0,0,0;0,0,0;-1,-1") != 0)
+            Fail("T53 (g) closing black with no stored resolution: got \"%s\"", cmd);
+        if (strstr(cmd, "TEMPLATE") != NULL)
+            Fail("T53 (g) closing black is a template command (Rampecho answers ERR and keeps the patch)");
+        char tiny[8] = "x";
+        if (FullFieldBlackCommand(tiny, sizeof(tiny), false, 3840, 2160) || tiny[0] != 0)
+            Fail("T53 (g) closing black into a too-small buffer did not fail empty");
+        if (FullFieldBlackCommand(NULL, 0, false, 3840, 2160))
+            Fail("T53 (g) closing black into no buffer did not fail");
+    }
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -7810,6 +7832,1267 @@ static void RunT54()
     T54Negative::CheckNonFinite();
     T54Negative::CheckNoData();
     T54Negative::CheckMargin();
+}
+
+//////////////////////////////////////////////////////////////////////////
+// T55: Dolby Vision on the Murideo SEVEN-G (libHCFR/DolbyVisionTunnel.h).
+// Pure assertions, no golden file. Ground truth: the three packets Kyle
+// exported from the device (bench release-4.3/seveng-dv-packets/*.hex), the
+// run-mode-0 packet the device echoed back (bench panel-records/sevengdv2-
+// 20261111-080420.txt), the UART document v2.04 worked examples, the VSIF read
+// back from the device, and the rig-measured tunnel pixel layout.
+//   (a) CRC-32/MPEG-2 known answers;
+//   (b) the packets, byte for byte;
+//   (c) frames: 0x007D with the default packet = the manual's example (D2),
+//       the manual's 0x007F and 0x0080 examples;
+//   (d) the packet's matrices are what they are named;
+//   (e) neutral gray, black, and the seven level-0.5 color patches;
+//   (f) nibble packing round-trips; (g) out-of-range input clamps;
+//   (h) the Dolby VSIF and its checksum; (i) the code -> signal mapping;
+//   (j) the settings combo -> run mode; (k) the reply to a read, found in
+//       what the device actually sent; ... (x) the BT.2020 container.
+//////////////////////////////////////////////////////////////////////////
+#include "../../libHCFR/DolbyVisionTunnel.h"
+
+namespace T55Dv
+{
+    // Kyle's exports, 2026-11-11 (colon hex in the bench files).
+    static const char* kDefaultHex =
+        "000000005b00002566000039932566f927eee2256643d9000001000000080000"
+        "000800000016d525e603450a082fe00619000002a73d59ffff00000000000000"
+        "000c00010100000fff002a02000000060100000fff055500000004040fff0fff"
+        "0000000000000000000000000000000000000000000000000000000099dfa0ef";
+    static const char* kAbsoluteHex =
+        "000000006600002566000039932566f927eee2256643d9000001000000080000"
+        "000800000016d525e603450a082fe00619000002a73d59ffff00000000000000"
+        "000c00010100000fff002a03000000060100000fff055500000004040fff0fff"
+        "00000006ff0100000000000000000000000000000000000000000000179b95f9";
+    static const char* kRelativeHex =
+        "000000006600002566000039932566f927eee2256643d9000001000000080000"
+        "000800000016d525e603450a082fe00619000002a73d59ffff00000000000000"
+        "000c00010100000fff002a03000000060100000fff055500000004040fff0fff"
+        "00000006ff02000000000000000000000000000000000000000000001d4fef89";
+    // Run mode 0 as sent and echoed (ECHO OK) on 2026-11-11.
+    static const char* kMode0Hex =
+        "000000006600002566000039932566f927eee2256643d9000001000000080000"
+        "000800000016d525e603450a082fe00619000002a73d59ffff00000000000000"
+        "000c00010100000fff002a03000000060100000fff055500000004040fff0fff"
+        "00000006ff000000000000000000000000000000000000000000000011d7bc29";
+    // UART document v2.04, Set DolbyVision Metadata example ("D2 is checksum").
+    static const char* kManual007D =
+        "AA0000850000007D00000000005B00002566000039932566F927EEE2256643D9"
+        "000001000000080000000800000016D525E603450A082FE00619000002A73D59"
+        "FFFF00000000000000000C00010100000FFF002A02000000060100000FFF0555"
+        "00000004040FFF0FFF0000000000000000000000000000000000000000000000"
+        "000000000099DFA0EFD2";
+    // UART document v2.04, Set VSIF Mode example ("to set User") and Set VSIF
+    // Packet example.
+    static const char* kManual007F = "AA0000060000007F0001D0";
+    static const char* kManual0080 =
+        "AA00002400000080008101046b030c0000000000000000000000000000000000"
+        "0000000000000000B2";
+    // 0x8080 read-back, 2026-11-11 (sevengdv2 log, "FOUND VSIF").
+    static const char* kFoundVsif =
+        "81011B4B46D00002" "0000000000000000000000000000000000000000000000";
+
+    static std::vector<unsigned char> Hex(const char* s)
+    {
+        std::vector<unsigned char> out;
+        int hi = -1;
+        for (; *s; s++)
+        {
+            int v;
+            if (*s >= '0' && *s <= '9') v = *s - '0';
+            else if (*s >= 'a' && *s <= 'f') v = *s - 'a' + 10;
+            else if (*s >= 'A' && *s <= 'F') v = *s - 'A' + 10;
+            else continue;
+            if (hi < 0) hi = v; else { out.push_back((unsigned char)(hi * 16 + v)); hi = -1; }
+        }
+        return out;
+    }
+
+    static void CheckPacket(const char* what, int runMode, const char* hex)
+    {
+        std::vector<unsigned char> want = Hex(hex);
+        unsigned char got[DolbyVisionTunnel::PACKET_BYTES];
+        DolbyVisionTunnel::BuildMetadataPacket(runMode, got);
+        if (want.size() != 128)
+        {
+            Fail("T55 (b) %s: reference hex is %d bytes, not 128", what, (int)want.size());
+            return;
+        }
+        int diffs = 0, first = -1;
+        for (int i = 0; i < 128; i++)
+            if (got[i] != want[i]) { if (first < 0) first = i; diffs++; }
+        if (diffs)
+            Fail("T55 (b) %s: %d byte(s) differ from the device's, first at %d (got %02X want %02X)",
+                 what, diffs, first, got[first], want[first]);
+        // (a) the device's own trailer is the CRC of its first 124 bytes
+        const unsigned int crc = DolbyVisionTunnel::Crc32Mpeg2(&want[0], 124);
+        const unsigned int tail = ((unsigned int)want[124] << 24) | ((unsigned int)want[125] << 16)
+                                | ((unsigned int)want[126] << 8) | want[127];
+        if (crc != tail)
+            Fail("T55 (a) %s: CRC-32/MPEG-2 of bytes 0..123 = %08X, the device wrote %08X", what, crc, tail);
+    }
+
+    static void CheckPatch(const char* what, const double rgb[3], const int y12[3],
+                           const unsigned char ev[3], const unsigned char od[3])
+    {
+        int ycc[3];
+        DolbyVisionTunnel::SignalToYcc12(rgb, ycc);
+        if (ycc[0] != y12[0] || ycc[1] != y12[1] || ycc[2] != y12[2])
+            Fail("T55 (e) %s: 12-bit Y/Cb/Cr %d/%d/%d, want %d/%d/%d",
+                 what, ycc[0], ycc[1], ycc[2], y12[0], y12[1], y12[2]);
+        unsigned char e[3], o[3];
+        DolbyVisionTunnel::EncodePatch(rgb, e, o);
+        if (memcmp(e, ev, 3) != 0 || memcmp(o, od, 3) != 0)
+            Fail("T55 (e) %s: pixels even (%d,%d,%d) odd (%d,%d,%d), want even (%d,%d,%d) odd (%d,%d,%d)",
+                 what, e[0], e[1], e[2], o[0], o[1], o[2], ev[0], ev[1], ev[2], od[0], od[1], od[2]);
+    }
+}
+
+static void RunT55()
+{
+    using namespace DolbyVisionTunnel;
+    using namespace T55Dv;
+    printf("T55: Dolby Vision tunnel for the Murideo SEVEN-G\n");
+
+    // (a) the catalogue check value of CRC-32/MPEG-2, and the empty message
+    {
+        const unsigned char check[9] = { '1', '2', '3', '4', '5', '6', '7', '8', '9' };
+        if (Crc32Mpeg2(check, 9) != 0x0376E6E7u)
+            Fail("T55 (a) CRC of \"123456789\" = %08X, want 0376E6E7", Crc32Mpeg2(check, 9));
+        if (Crc32Mpeg2(check, 0) != 0xFFFFFFFFu)
+            Fail("T55 (a) CRC of nothing = %08X, want FFFFFFFF", Crc32Mpeg2(check, 0));
+    }
+
+    // (b)
+    CheckPacket("default (no run-mode block)", RUN_MODE_DEFAULT, kDefaultHex);
+    CheckPacket("Absolute / Verify (1)", RUN_MODE_ABSOLUTE, kAbsoluteHex);
+    CheckPacket("Relative / Calibrate (2)", RUN_MODE_RELATIVE, kRelativeHex);
+    CheckPacket("run mode 0 (Perceptual, echoed)", RUN_MODE_PERCEPTUAL, kMode0Hex);
+
+    // (c)
+    {
+        unsigned char pkt[PACKET_BYTES], frame[300];
+        BuildMetadataPacket(RUN_MODE_DEFAULT, pkt);
+        const int n = MurideoFrame(0x007D, pkt, PACKET_BYTES, frame, sizeof(frame));
+        std::vector<unsigned char> want = Hex(kManual007D);
+        if (want.size() != 138 || n != 138 || memcmp(frame, &want[0], 138) != 0)
+            Fail("T55 (c) 0x007D frame of the default packet differs from the manual's example (len %d vs %d)",
+                 n, (int)want.size());
+        else if (frame[n - 1] != 0xD2)
+            Fail("T55 (c) 0x007D frame checksum %02X, want D2", frame[n - 1]);
+        const unsigned char user = 1;
+        std::vector<unsigned char> w7f = Hex(kManual007F);
+        const int n7f = MurideoFrame(0x007F, &user, 1, frame, sizeof(frame));
+        if (w7f.size() != 11 || n7f != 11 || memcmp(frame, &w7f[0], 11) != 0)
+            Fail("T55 (c) 0x007F VSIF mode User frame differs from the manual's example");
+        std::vector<unsigned char> w80 = Hex(kManual0080);
+        if (w80.size() != 41)
+            Fail("T55 (c) manual 0x0080 example is %d bytes, not 41", (int)w80.size());
+        else
+        {
+            const int n80 = MurideoFrame(0x0080, &w80[9], 31, frame, sizeof(frame));
+            if (n80 != 41 || memcmp(frame, &w80[0], 41) != 0)
+                Fail("T55 (c) 0x0080 VSIF packet frame differs from the manual's example");
+        }
+        if (MurideoFrame(0x007D, pkt, 251, frame, sizeof(frame)) != -1 || MurideoFrame(0x007D, pkt, 128, frame, 100) != -1)
+            Fail("T55 (c) an over-long frame was built");
+    }
+
+    // (d) RGB-to-LMS = D65-normalized Hunt-Pointer-Estevez x (P3-D65 RGB -> XYZ),
+    // to 1e-3; YCbCr-to-RGB = video-range luma gain 1.1687, offsets 1/16, 1/2, 1/2.
+    {
+        const double prim[3][2] = { { 0.680, 0.320 }, { 0.265, 0.690 }, { 0.150, 0.060 } };
+        const double wx = 0.3127, wy = 0.3290;
+        double P[3][3], Pinv[3][3];
+        for (int k = 0; k < 3; k++)
+        {
+            P[0][k] = prim[k][0] / prim[k][1];
+            P[1][k] = 1.0;
+            P[2][k] = (1.0 - prim[k][0] - prim[k][1]) / prim[k][1];
+        }
+        const double W[3] = { wx / wy, 1.0, (1.0 - wx - wy) / wy };
+        Detail::Invert3(P, Pinv);
+        double S[3];
+        for (int r = 0; r < 3; r++) S[r] = Pinv[r][0] * W[0] + Pinv[r][1] * W[1] + Pinv[r][2] * W[2];
+        const double HPE[3][3] = { { 0.4002, 0.7076, -0.0808 }, { -0.2263, 1.1653, 0.0457 }, { 0.0, 0.0, 0.9182 } };
+        double lms[3][3];
+        RgbToLmsMatrix(lms);
+        double worst = 0.0;
+        for (int r = 0; r < 3; r++)
+            for (int k = 0; k < 3; k++)
+            {
+                double v = 0.0;
+                for (int i = 0; i < 3; i++) v += HPE[r][i] * P[i][k] * S[k];
+                worst = fmax(worst, fabs(v - lms[r][k]));
+            }
+        if (worst > 1e-3)
+            Fail("T55 (d) RGB-to-LMS is not HPE(D65) x P3-D65: worst element off by %.5f", worst);
+        double m[3][3], off[3], inv[3][3];
+        YccToRgbMatrix(m, off);
+        if (fabs(m[0][0] - 1.1687) > 1e-4 || m[0][0] != m[1][0] || m[0][0] != m[2][0])
+            Fail("T55 (d) luma gain %.5f / %.5f / %.5f, want 1.1687 on every row", m[0][0], m[1][0], m[2][0]);
+        if (off[0] != 1.0 / 16 || off[1] != 0.5 || off[2] != 0.5)
+            Fail("T55 (d) offsets %.6f %.6f %.6f, want 1/16 1/2 1/2", off[0], off[1], off[2]);
+        if (!Detail::Invert3(m, inv))
+            Fail("T55 (d) the YCbCr-to-RGB matrix is singular");
+    }
+
+    // (e) neutral gray 104 (the round-3 rig patch), black, the seven colors
+    {
+        const double s = (104.0 / 256.0 - 1.0 / 16.0) * 1.1687;
+        const double gray[3] = { s, s, s };
+        const int g12[3] = { 1664, 2048, 2048 };
+        const unsigned char gp[3] = { 128, 104, 0 };
+        CheckPatch("neutral 104", gray, g12, gp, gp);
+        const double zero[3] = { 0, 0, 0 };
+        const int k12[3] = { 256, 2048, 2048 };
+        const unsigned char kp[3] = { 128, 16, 0 };
+        CheckPatch("black (signal 0)", zero, k12, kp, kp);
+        // seveng_colorcheck.py --predict (level 0.5) gives the high bytes; byte 3
+        // holds the 12-bit values' low bits, the chroma's in the HIGH nibble and
+        // luma's in the low one. Measured bit by bit on 2026-11-19 (bench
+        // traces/srcrange/byte3-p2.txt: the high nibble tints at constant
+        // luminance, the low nibble raises luminance 4% untinted); with this
+        // layout nibble-n1.txt and hcfr-rig app-67be8663/SEVEN-DV-diag5-orig.chc
+        // match ColourSpace within 0.4% on 13 colors. The swapped order pinned
+        // here from 29ecd35a (R12) rested on an 11-17 run taken with the
+        // generator's cat-0x70 (BT.2020) setting on (hdrpreset-h1.txt).
+        struct Row { const char* name; double u[3]; int y12[3]; unsigned char ev[3], od[3]; };
+        static const Row c[7] = {
+            { "white",   { 1, 1, 1 }, { 2008, 2048, 2048 }, { 128, 125,   8 }, { 128, 125,   8 } },
+            { "red",     { 1, 0, 0 }, {  629, 1843, 2944 }, { 115,  39,  53 }, { 184,  39,   5 } },
+            { "green",   { 0, 1, 0 }, { 1509, 1357, 1234 }, {  84,  94, 213 }, {  77,  94,  37 } },
+            { "blue",    { 0, 0, 1 }, {  382, 2944, 1966 }, { 184,  23,  14 }, { 122,  23, 238 } },
+            { "cyan",    { 0, 1, 1 }, { 1636, 2253, 1152 }, { 140, 102, 212 }, {  72, 102,   4 } },
+            { "magenta", { 1, 0, 1 }, {  755, 2739, 2862 }, { 171,  47,  51 }, { 178,  47, 227 } },
+            { "yellow",  { 1, 1, 0 }, { 1882, 1152, 2130 }, {  72, 117,  10 }, { 133, 117,  42 } } };
+        for (int i = 0; i < 7; i++)
+        {
+            const double rgb[3] = { 0.5 * c[i].u[0], 0.5 * c[i].u[1], 0.5 * c[i].u[2] };
+            CheckPatch(c[i].name, rgb, c[i].y12, c[i].ev, c[i].od);
+        }
+    }
+
+    // (f) every 12-bit Y against a spread of Cb/Cr round-trips through the pixels
+    {
+        int bad = 0;
+        const int chroma[6] = { 0, 1, 15, 2048, 4080, 4095 };
+        for (int y = 0; y < 4096; y++)
+            for (int a = 0; a < 6; a++)
+            {
+                const int in[3] = { y, chroma[a], chroma[5 - a] };
+                unsigned char e[3], o[3];
+                int back[3];
+                TunnelPixels(in, e, o);
+                if (!Ycc12FromTunnelPixels(e, o, back) || back[0] != in[0] || back[1] != in[1] || back[2] != in[2])
+                {
+                    if (bad++ < 5)
+                        Fail("T55 (f) %d/%d/%d did not round-trip (back %d/%d/%d)", in[0], in[1], in[2], back[0], back[1], back[2]);
+                }
+            }
+        // luma's low bits differ between the two pixels (byte 3's low nibble)
+        const unsigned char e[3] = { 128, 104, 0 }, o[3] = { 128, 104, 1 };
+        int back[3];
+        if (Ycc12FromTunnelPixels(e, o, back))
+            Fail("T55 (f) pixels disagreeing on luma accepted");
+        // the rig's nibble probe: luma byte 60, low nibble 15 = 12-bit 975, in byte 3's
+        // low nibble on both pixels (byte3-p2.txt, 2026-11-19: 0F/0F = +4% luminance, no tint)
+        const int probe[3] = { 60 * 16 + 15, 2048, 2048 };
+        unsigned char pe[3], po[3];
+        TunnelPixels(probe, pe, po);
+        if (pe[0] != 128 || pe[1] != 60 || pe[2] != 0x0F || po[2] != 0x0F)
+            Fail("T55 (f) 12-bit 975 not (128, 60, 0x0F): (%d, %d, 0x%02X)", pe[0], pe[1], pe[2]);
+        // chroma low bits in the high nibble: Cb 2048 + 15 on the even pixel only
+        // (byte3-p2.txt: F0 on the even pixel alone tints toward blue at constant luminance)
+        const int cprobe[3] = { 1664, 2048 + 15, 2048 };
+        TunnelPixels(cprobe, pe, po);
+        if (pe[2] != 0xF0 || po[2] != 0x00 || pe[0] != 128 || po[0] != 128)
+            Fail("T55 (f) Cb low bits not in the even pixel's high nibble: even 0x%02X odd 0x%02X", pe[2], po[2]);
+    }
+
+    // (g) out-of-range signals and values clamp
+    {
+        const double lo[3] = { -1, -1, -1 }, hi[3] = { 2, 2, 2 };
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double nn[3] = { nan, nan, nan };
+        int y[3];
+        SignalToYcc12(lo, y);
+        if (y[0] != 0 || y[1] != 2048 || y[2] != 2048)
+            Fail("T55 (g) signal -1 gave %d/%d/%d, want 0/2048/2048", y[0], y[1], y[2]);
+        SignalToYcc12(hi, y);
+        if (y[0] != 4095 || y[1] != 2048 || y[2] != 2048)
+            Fail("T55 (g) signal 2 gave %d/%d/%d, want 4095/2048/2048", y[0], y[1], y[2]);
+        SignalToYcc12(nn, y);
+        if (y[0] != 256 || y[1] != 2048 || y[2] != 2048)
+            Fail("T55 (g) NaN signal gave %d/%d/%d, want black 256/2048/2048", y[0], y[1], y[2]);
+        const double blue2[3] = { 0, 0, 2 };
+        SignalToYcc12(blue2, y);
+        if (y[1] != 4095)
+            Fail("T55 (g) Cb of signal (0,0,2) = %d, want clamped 4095", y[1]);
+        const int wild[3] = { -5, 5000, -1 };
+        unsigned char e[3], o[3];
+        TunnelPixels(wild, e, o);
+        if (e[0] != 255 || e[1] != 0 || e[2] != 0xF0 || o[0] != 0 || o[1] != 0 || o[2] != 0x00)
+            Fail("T55 (g) -5/5000/-1 not clamped to 0/4095/0 in the pixels");
+    }
+
+    // (h)
+    {
+        unsigned char v[VSIF_BYTES];
+        BuildDolbyVsif(v);
+        std::vector<unsigned char> found = Hex(kFoundVsif);
+        if (v[3] != 0x4B)
+            Fail("T55 (h) VSIF checksum %02X, want 4B", v[3]);
+        if (found.size() != 31 || memcmp(v, &found[0], 31) != 0)
+            Fail("T55 (h) VSIF differs from the frame read back from the device (%d bytes)", (int)found.size());
+        unsigned int sum = 0;
+        for (int i = 0; i < VSIF_BYTES; i++) sum += v[i];
+        if ((sum & 0xFF) != 0)
+            Fail("T55 (h) VSIF bytes do not sum to 0 mod 256 (%02X)", sum & 0xFF);
+    }
+
+    // (i)
+    if (SignalFromVideoCode(16, 8) != 0.0 || SignalFromVideoCode(235, 8) != 1.0
+        || SignalFromVideoCode(64, 10) != 0.0 || SignalFromVideoCode(940, 10) != 1.0
+        || fabs(SignalFromVideoCode(126, 8) - 110.0 / 219.0) > 1e-12)
+        Fail("T55 (i) video code -> signal: 16/235 at 8 bits, 64/940 at 10 bits are not 0/1");
+
+    // (j) the settings combo: Off engages nothing; the three modes carry the
+    // rig-measured run modes (Verify = 1, Calibrate = 2, Perceptual = 0)
+    if (SettingEngages(0) || SettingEngages(-1) || SettingEngages(4)
+        || !SettingEngages(1) || !SettingEngages(2) || !SettingEngages(3))
+        Fail("T55 (j) only settings 1..3 engage Dolby Vision");
+    if (RunModeForSetting(1) != RUN_MODE_ABSOLUTE || RunModeForSetting(2) != RUN_MODE_RELATIVE
+        || RunModeForSetting(3) != RUN_MODE_PERCEPTUAL || RunModeForSetting(0) != RUN_MODE_DEFAULT
+        || RunModeForSetting(9) != RUN_MODE_DEFAULT)
+        Fail("T55 (j) setting -> run mode: 1/2/3 not 1/2/0, or Off / unknown not the default");
+
+    // (k) finding the reply to a read in what the device sent (sevengdv2 log,
+    // 2026-11-11): two late acknowledgments before the 0x807D reply; a CR LF
+    // before it on a fresh connection; the 1-byte 0x807F reply
+    {
+        std::vector<unsigned char> acks = Hex(
+            "AB000008000000FFFF7C0000D3AB000008000000FFFF7D0000D2AB0000850000"
+            "007D80000000006600002566000039932566F927EEE2256643D9000001000000"
+            "080000000800000016D525E603450A082FE00619000002A73D59FFFF00000000"
+            "000000000C00010100000FFF002A03000000060100000FFF055500000004040F"
+            "FF0FFF00000006FF010000000000000000000000000000000000000000000017"
+            "9B95F906");
+        std::vector<unsigned char> crlfFirst = Hex(
+            "0D0AAB0000850000007D80000000005B00002566000039932566F927EEE22566"
+            "43D9000001000000080000000800000016D525E603450A082FE00619000002A7"
+            "3D59FFFF00000000000000000C00010100000FFF002A02000000060100000FFF"
+            "055500000004040FFF0FFF000000000000000000000000000000000000000000"
+            "0000000000000099DFA0EF51");
+        std::vector<unsigned char> mode = Hex("AB0000060000007F80014F");
+        unsigned char pkt[PACKET_BYTES];
+        int at = -1, len = -1;
+        BuildMetadataPacket(RUN_MODE_ABSOLUTE, pkt);
+        if (acks.size() != 164 || !MurideoFindReply(&acks[0], (int)acks.size(), 0x807D, &at, &len)
+            || at != 35 || len != 128 || memcmp(&acks[at], pkt, 128) != 0)
+            Fail("T55 (k) 0x807D reply after two acknowledgments not found as the Absolute packet (at %d len %d)", at, len);
+        BuildMetadataPacket(RUN_MODE_DEFAULT, pkt);
+        at = len = -1;
+        if (crlfFirst.size() != 140 || !MurideoFindReply(&crlfFirst[0], (int)crlfFirst.size(), 0x807D, &at, &len)
+            || at != 11 || len != 128 || memcmp(&crlfFirst[at], pkt, 128) != 0)
+            Fail("T55 (k) 0x807D reply after CR LF not found as the default packet (at %d len %d)", at, len);
+        at = len = -1;
+        if (!MurideoFindReply(&mode[0], (int)mode.size(), 0x807F, &at, &len) || len != 1 || mode[at] != 1)
+            Fail("T55 (k) 0x807F reply not read as VSIF mode 1 (User)");
+        if (MurideoFindReply(&mode[0], (int)mode.size(), 0x807D, &at, &len))
+            Fail("T55 (k) a 0x807F reply was taken for 0x807D");
+        if (MurideoFindReply(&acks[0], 26, 0x807D, &at, &len) || MurideoFindReply(&acks[0], 163, 0x807D, &at, &len))
+            Fail("T55 (k) acknowledgments alone, or a truncated reply, taken as the reply");
+        std::vector<unsigned char> bad = crlfFirst;
+        bad[60] ^= 0x01;
+        if (MurideoFindReply(&bad[0], (int)bad.size(), 0x807D, &at, &len))
+            Fail("T55 (k) a reply with a wrong checksum was accepted");
+
+        // five unsolicited acknowledgments before the 0x807D reply (65 bytes of them)
+        std::vector<unsigned char> five;
+        for (int k = 0; k < 5; k++)
+            five.insert(five.end(), acks.begin(), acks.begin() + 13);
+        five.insert(five.end(), crlfFirst.begin() + 2, crlfFirst.end());
+        at = len = -1;
+        if (five.size() != 65 + 138 || !MurideoFindReply(&five[0], (int)five.size(), 0x807D, &at, &len)
+            || at != 65 + 9 || len != 128 || memcmp(&five[at], pkt, 128) != 0)
+            Fail("T55 (k) 0x807D reply after five acknowledgments not found (at %d len %d)", at, len);
+
+        // (l) acknowledgments: AB 00 00 08 00 00 00 FF FF KWlo KWhi status CKSUM
+        if (MurideoFindAck(&acks[0], (int)acks.size(), 0x007C) != 0 || MurideoFindAck(&acks[0], (int)acks.size(), 0x007D) != 0)
+            Fail("T55 (l) the device's 0x007C / 0x007D acknowledgments not read as status 0");
+        if (MurideoFindAck(&acks[0], (int)acks.size(), 0x007F) != -1 || MurideoFindAck(&mode[0], (int)mode.size(), 0x807F) != -1)
+            Fail("T55 (l) an acknowledgment found for a command that has none");
+        std::vector<unsigned char> refused(acks.begin(), acks.begin() + 13);
+        refused[11] = 3;
+        refused[12] = (unsigned char)(refused[12] - 3);		// checksum stays valid
+        if (MurideoFindAck(&refused[0], 13, 0x007C) != 3)
+            Fail("T55 (l) a refusal (status 3) not read as 3");
+        refused[12] ^= 0x10;
+        if (MurideoFindAck(&refused[0], 13, 0x007C) != -1)
+            Fail("T55 (l) an acknowledgment with a wrong checksum was accepted");
+        // R6 (rig 2026-11-17): the late 0x007D acknowledgment arrived as CR LF, then the
+        // frame, then the 0x807D reply on the same connection
+        std::vector<unsigned char> late = Hex("0D0A");
+        late.insert(late.end(), acks.begin() + 13, acks.end());
+        if (late.size() != 153 || MurideoFindAck(&late[0], (int)late.size(), 0x007D) != 0)
+            Fail("T55 (l) a CR LF-prefixed 0x007D acknowledgment not read as status 0");
+        at = len = -1;
+        if (!MurideoFindReply(&late[0], (int)late.size(), 0x807D, &at, &len) || at != 2 + 13 + 9 || len != 128)
+            Fail("T55 (l) the 0x807D reply behind a CR LF-prefixed acknowledgment not found (at %d len %d)", at, len);
+    }
+
+    // (m) HCFR's armed state: VSIF mode User + the Dolby VSIF + one of HCFR's packets
+    {
+        unsigned char v[VSIF_BYTES], p[PACKET_BYTES];
+        BuildDolbyVsif(v);
+        const int modes[3] = { RUN_MODE_PERCEPTUAL, RUN_MODE_ABSOLUTE, RUN_MODE_RELATIVE };
+        for (int m = 0; m < 3; m++)
+        {
+            BuildMetadataPacket(modes[m], p);
+            if (!IsHcfrArmedState(1, v, p))
+                Fail("T55 (m) armed state with run mode %d not recognized", modes[m]);
+            if (IsHcfrArmedState(0, v, p) || IsHcfrArmedState(2, v, p))
+                Fail("T55 (m) VSIF mode Auto / Stop taken for armed");
+        }
+        BuildMetadataPacket(RUN_MODE_DEFAULT, p);
+        if (IsHcfrArmedState(1, v, p))
+            Fail("T55 (m) the device's default packet taken for HCFR's");
+        BuildMetadataPacket(RUN_MODE_ABSOLUTE, p);
+        std::vector<unsigned char> manual = Hex(kManual0080);
+        if (manual.size() != 41)
+            Fail("T55 (m) the manual's 0x0080 example is %d bytes, not 41", (int)manual.size());
+        else if (IsHcfrArmedState(1, &manual[9], p))
+            Fail("T55 (m) another VSIF taken for HCFR's");
+        // a device left armed with a full-range packet (round 3) is HCFR's armed state too; a
+        // full-range packet without a run-mode block is not one HCFR sends
+        for (int m = 0; m < 3; m++)
+        {
+            BuildMetadataPacket(modes[m], p, true);
+            if (!IsHcfrArmedState(1, v, p))
+                Fail("T55 (m) armed state with the full-range packet, run mode %d, not recognized", modes[m]);
+            if (IsHcfrArmedState(0, v, p))
+                Fail("T55 (m) VSIF mode Auto with a full-range packet taken for armed");
+        }
+        BuildMetadataPacket(RUN_MODE_DEFAULT, p, true);
+        if (IsHcfrArmedState(1, v, p))
+            Fail("T55 (m) a full-range packet without a run mode taken for HCFR's");
+        // VSIF mode User + the Dolby VSIF + the device's default packet - the state after a
+        // restore whose 0x007D went back and whose 0x0080 did not - is not armed
+        BuildMetadataPacket(RUN_MODE_ABSOLUTE, p);
+        unsigned char mixed[PACKET_BYTES];
+        BuildMetadataPacket(RUN_MODE_DEFAULT, mixed);
+        if (IsHcfrArmedState(1, v, mixed))
+            Fail("T55 (m) VSIF User + Dolby VSIF + the default packet (half-restored) taken for armed");
+        // The rule: armed = VSIF mode User AND HCFR's VSIF AND one of HCFR's packets. A device
+        // that rebooted keeps its stored VSIF and packet but comes back in VSIF mode Auto
+        // (UART Table-38), which is not sending HCFR's VSIF: with HCFR's VSIF and packet but
+        // mode Auto it is not armed.
+        if (IsHcfrArmedState(0, v, p))
+            Fail("T55 (m) VSIF mode Auto + HCFR's VSIF + HCFR's Absolute packet taken for armed");
+    }
+
+    // (n) the found state's hex form in the INI round-trips; malformed text is refused
+    {
+        unsigned char all[160], back[160];
+        for (int i = 0; i < 160; i++) all[i] = (unsigned char)(i * 37 + 11);
+        char hex[321];
+        BytesToHex(all, 160, hex);
+        if (strlen(hex) != 320 || !HexToBytes(hex, back, 160) || memcmp(all, back, 160) != 0)
+            Fail("T55 (n) 160 bytes do not round-trip through hex");
+        hex[319] = 0;
+        if (HexToBytes(hex, back, 160))
+            Fail("T55 (n) a short hex string accepted");
+        BytesToHex(all, 160, hex);
+        hex[5] = 'G';
+        if (HexToBytes(hex, back, 160))
+            Fail("T55 (n) a non-hex digit accepted");
+        if (HexToBytes("", back, 160))
+            Fail("T55 (n) an empty INI value accepted");
+        std::string longer = std::string(hex).substr(0, 5) + "0" + std::string(hex).substr(6) + "AB";
+        if (HexToBytes(longer.c_str(), back, 160))
+            Fail("T55 (n) a hex string longer than the record accepted");
+    }
+
+    // (o) SEVEN-G frames are byte-identical to the pre-SIX-G builder. Reference: the
+    // MuriBuildFrame of GDIGenerator.cpp at 12f5a0ff (before the SIX-G and DV commits),
+    // transcribed. Every keyword the SEVEN-G paths send (category settings 0x61-0x70, the
+    // 0x008C triplet, the pattern id, the reads, EDID, the DV commands) at every data length
+    // up to the one-byte LEN's limit (250), with fixed-seed data.
+    {
+        struct Old
+        {
+            static std::vector<unsigned char> Frame(int keyword, const std::vector<unsigned char>& data)
+            {
+                std::vector<unsigned char> f;
+                f.push_back(0xAA); f.push_back(0x00); f.push_back(0x00);
+                f.push_back((unsigned char)(5 + data.size()));
+                f.push_back(0x00); f.push_back(0x00); f.push_back(0x00);
+                f.push_back((unsigned char)(keyword & 0xFF));
+                f.push_back((unsigned char)((keyword >> 8) & 0xFF));
+                f.insert(f.end(), data.begin(), data.end());
+                int sum = 0; for (size_t i = 0; i < f.size(); ++i) sum += f[i];
+                f.push_back((unsigned char)((0x100 - (sum & 0xFF)) & 0xFF));
+                return f;
+            }
+        };
+        static const int kws[] = { 0x0061, 0x0062, 0x0063, 0x0064, 0x006F, 0x0070, 0x008C, 0x78FB,
+            0x8061, 0x8062, 0x8063, 0x8064, 0x8065, 0x8066, 0x806F, 0x8070, 0xB838,
+            0x007C, 0x007D, 0x007F, 0x0080, 0x807D, 0x807F, 0x8080 };
+        unsigned int seed = 12345u;
+        int bad = 0, checked = 0;
+        for (size_t k = 0; k < sizeof(kws) / sizeof(kws[0]); k++)
+            for (int n = 0; n <= 250; n++)
+            {
+                std::vector<unsigned char> d(n);
+                for (int i = 0; i < n; i++) { seed = seed * 1103515245u + 12345u; d[i] = (unsigned char)(seed >> 16); }
+                const std::vector<unsigned char> want = Old::Frame(kws[k], d);
+                unsigned char got[260];
+                const int len = MurideoFrame(kws[k], n ? &d[0] : NULL, n, got, (int)sizeof(got));
+                checked++;
+                if (len != (int)want.size() || memcmp(got, &want[0], want.size()) != 0)
+                    if (bad++ < 5)
+                        Fail("T55 (o) keyword 0x%04X, %d data bytes: frame differs from the pre-SIX-G builder", kws[k], n);
+            }
+        if (checked != 24 * 251)
+            Fail("T55 (o) %d frames checked, want %d", checked, 24 * 251);
+    }
+
+    // (p) R8: a found state that is Dolby Vision ON (VSIF mode User + the Dolby VSIF read back
+    // on 11-11) is put back as VSIF mode Auto + the default metadata block; mode Auto or Stop
+    // with the Dolby VSIF, or User with another VSIF, is not DV on
+    {
+        std::vector<unsigned char> dv = Hex(kFoundVsif);
+        std::vector<unsigned char> other = Hex(kManual0080);
+        if (dv.size() != 31 || other.size() != 41)
+            Fail("T55 (p) reference VSIFs are %d / %d bytes, not 31 / 41", (int)dv.size(), (int)other.size());
+        else
+        {
+            if (!FoundStateIsDolbyVisionOn(1, &dv[0]))
+                Fail("T55 (p) VSIF mode User + the Dolby VSIF not taken for DV on");
+            if (FoundStateIsDolbyVisionOn(0, &dv[0]) || FoundStateIsDolbyVisionOn(2, &dv[0]))
+                Fail("T55 (p) VSIF mode Auto / Stop with the Dolby VSIF taken for DV on");
+            if (FoundStateIsDolbyVisionOn(1, &other[9]))
+                Fail("T55 (p) VSIF mode User with the manual's VSIF taken for DV on");
+            unsigned char mode = 1, meta[PACKET_BYTES];
+            BuildMetadataPacket(RUN_MODE_ABSOLUTE, meta);
+            DolbyVisionOffFoundState(&mode, meta);
+            std::vector<unsigned char> want = Hex(kDefaultHex);
+            if (mode != 0 || want.size() != 128 || memcmp(meta, &want[0], 128) != 0)
+                Fail("T55 (p) DV-on found state not put back as VSIF mode Auto + the device's default packet (mode %d)", mode);
+        }
+        // The SETs of an Off (real-gen3-r8, 2026-11-19 10:53:43: a device found holding HCFR's
+        // armed state got only 0x007F 00). Found armed (restoreAll false): the default packet
+        // 0x007D, then 0x007F - no 0x0080, the VSIF stays. A full record: 0x007D, 0x0080, 0x007F.
+        int kw[RESTORE_MAX_SETS];
+        int n = RestoreKeywords(false, kw);
+        if (n != 2 || kw[0] != 0x007D || kw[1] != 0x007F)
+            Fail("T55 (p) Off after a found armed state: %d SETs (%04X %04X), want 0x007D then 0x007F",
+                 n, n > 0 ? kw[0] : 0, n > 1 ? kw[1] : 0);
+        n = RestoreKeywords(true, kw);
+        if (n != 3 || kw[0] != 0x007D || kw[1] != 0x0080 || kw[2] != 0x007F)
+            Fail("T55 (p) Off with a full record: %d SETs, want 0x007D, 0x0080, 0x007F", n);
+        // What a found armed state holds for the 0x007D: HCFR's packet becomes the default one,
+        // and the VSIF mode Auto.
+        {
+            unsigned char v[VSIF_BYTES], armedMeta[PACKET_BYTES];
+            BuildDolbyVsif(v);
+            BuildMetadataPacket(RUN_MODE_ABSOLUTE, armedMeta);
+            unsigned char m = 1;
+            if (!IsHcfrArmedState(m, v, armedMeta))
+                Fail("T55 (p) HCFR's armed Verify state not recognized");
+            DolbyVisionOffFoundState(&m, armedMeta);
+            std::vector<unsigned char> want = Hex(kDefaultHex);
+            if (m != 0 || want.size() != 128 || memcmp(armedMeta, &want[0], 128) != 0)
+                Fail("T55 (p) found armed state not put back as VSIF mode Auto + the default packet");
+        }
+    }
+
+    // (q) the black a settings Apply / "Patterns off" sends is the black of HCFR's patch range
+    // at the frame's depth (rig 2026-11-19 11:20:07: code 0 went out with the page at 16 - 235).
+    // 16 - 235: the 0% code of PiPercentToCode at 8 and 10 bits (16, 64), 16 << 4 = 256 at 12;
+    // 0 - 255: code 0 at every depth. Exact integers.
+    {
+        if (MurideoBlackCode(true, 0) != 16 || MurideoBlackCode(true, 0) != PiPercentToCode(0.0, true, 8))
+            Fail("T55 (q) 16 - 235 black at 8 bits = %d, want 16", MurideoBlackCode(true, 0));
+        if (MurideoBlackCode(true, 1) != 64 || MurideoBlackCode(true, 1) != PiPercentToCode(0.0, true, 10))
+            Fail("T55 (q) 16 - 235 black at 10 bits = %d, want 64", MurideoBlackCode(true, 1));
+        if (MurideoBlackCode(true, 2) != 256)
+            Fail("T55 (q) 16 - 235 black at 12 bits = %d, want 256", MurideoBlackCode(true, 2));
+        for (int d = 0; d <= 2; d++)
+            if (MurideoBlackCode(false, d) != 0 || PiPercentToCode(0.0, false, (d == 1) ? 10 : 8) != 0)
+                Fail("T55 (q) 0 - 255 black at depth byte %d = %d, want 0", d, MurideoBlackCode(false, d));
+    }
+
+    // (r) the found state's INI record: VSIF mode, VSIF, metadata, then the generator's cat-0x70
+    // setting (0 / 1) and its cat-0x6F HDR mode (0 - 10) found before the first engage, each 0xFF
+    // when not recorded - 162 bytes, 324 hex digits. Older records read with the missing fields
+    // not recorded, so Off leaves those settings alone: round 3's 161 bytes / 322 digits (cat 0x70
+    // only) and the build before it's 160 / 320 (neither). Exact bytes; nothing else is a record.
+    {
+        unsigned char v[VSIF_BYTES], m[PACKET_BYTES], v2[VSIF_BYTES], m2[PACKET_BYTES], mode2 = 9;
+        BuildDolbyVsif(v);
+        BuildMetadataPacket(RUN_MODE_RELATIVE, m);
+        if (FOUND_RECORD_V1_BYTES != 160 || FOUND_RECORD_V2_BYTES != 161 || FOUND_RECORD_BYTES != 162
+            || FOUND_GAMUT_NOT_RECORDED != -1 || FOUND_HDR_NOT_RECORDED != -1)
+            Fail("T55 (r) record sizes %d / %d / %d, not-recorded %d / %d: want 160 / 161 / 162 / -1 / -1",
+                 (int)FOUND_RECORD_V1_BYTES, (int)FOUND_RECORD_V2_BYTES, (int)FOUND_RECORD_BYTES,
+                 (int)FOUND_GAMUT_NOT_RECORDED, (int)FOUND_HDR_NOT_RECORDED);
+        char hex[2 * FOUND_RECORD_BYTES + 1];
+        struct Rv { int gamut, hdr; const char* tail; };
+        const Rv rv[] = {
+            { 0, 0, "0000" }, { 1, 0, "0100" }, { 0, 1, "0001" }, { 1, 3, "0103" }, { 0, 10, "000A" },
+            { FOUND_GAMUT_NOT_RECORDED, 2, "FF02" }, { 1, FOUND_HDR_NOT_RECORDED, "01FF" },
+            { FOUND_GAMUT_NOT_RECORDED, FOUND_HDR_NOT_RECORDED, "FFFF" },
+        };
+        for (int k = 0; k < (int)(sizeof(rv) / sizeof(rv[0])); k++)
+        {
+            FoundRecordToHex(1, v, m, rv[k].gamut, rv[k].hdr, hex);
+            int g = 77, h = 77; mode2 = 9;
+            memset(v2, 0, sizeof(v2)); memset(m2, 0, sizeof(m2));
+            if (strlen(hex) != 324 || strcmp(hex + 320, rv[k].tail) != 0)
+                Fail("T55 (r) cat-0x70 %d, cat-0x6F %d written as \"%s\", want 324 digits ending %s",
+                     rv[k].gamut, rv[k].hdr, hex + 320, rv[k].tail);
+            if (!FoundRecordFromHex(hex, &mode2, v2, m2, &g, &h) || mode2 != 1 || g != rv[k].gamut || h != rv[k].hdr
+                || memcmp(v, v2, VSIF_BYTES) != 0 || memcmp(m, m2, PACKET_BYTES) != 0)
+                Fail("T55 (r) record with cat-0x70 %d, cat-0x6F %d does not round-trip (mode %d, %d, %d)",
+                     rv[k].gamut, rv[k].hdr, mode2, g, h);
+        }
+        // the first 320 digits are the record of two builds ago, the first 322 round 3's, byte for byte
+        unsigned char all[161];
+        all[0] = 1; memcpy(all + 1, v, VSIF_BYTES); memcpy(all + 1 + VSIF_BYTES, m, PACKET_BYTES);
+        char old[321], r3[323];
+        BytesToHex(all, 160, old);
+        FoundRecordToHex(1, v, m, 1, 2, hex);
+        all[160] = 1;
+        BytesToHex(all, 161, r3);
+        if (strncmp(hex, old, 320) != 0 || strncmp(hex, r3, 322) != 0)
+            Fail("T55 (r) the first 320 / 322 digits differ from the earlier builds' records");
+        // two builds ago, 320 digits: neither setting recorded
+        int g = 5, h = 5; mode2 = 9;
+        memset(v2, 0, sizeof(v2)); memset(m2, 0, sizeof(m2));
+        if (!FoundRecordFromHex(old, &mode2, v2, m2, &g, &h) || g != FOUND_GAMUT_NOT_RECORDED || h != FOUND_HDR_NOT_RECORDED
+            || mode2 != 1 || memcmp(v, v2, VSIF_BYTES) != 0 || memcmp(m, m2, PACKET_BYTES) != 0)
+            Fail("T55 (r) a 320-digit record not read with both settings not recorded (%d, %d)", g, h);
+        // round 3, 322 digits: cat 0x70 as recorded (00, 01, FF), the HDR mode not recorded
+        const int r3g[3] = { 0, 1, 0xFF };
+        for (int k = 0; k < 3; k++)
+        {
+            all[160] = (unsigned char)r3g[k];
+            BytesToHex(all, 161, r3);
+            const int wantG = (r3g[k] == 0xFF) ? (int)FOUND_GAMUT_NOT_RECORDED : r3g[k];
+            g = 5; h = 5; mode2 = 9;
+            memset(v2, 0, sizeof(v2)); memset(m2, 0, sizeof(m2));
+            if (!FoundRecordFromHex(r3, &mode2, v2, m2, &g, &h) || g != wantG || h != FOUND_HDR_NOT_RECORDED
+                || mode2 != 1 || memcmp(v, v2, VSIF_BYTES) != 0 || memcmp(m, m2, PACKET_BYTES) != 0)
+                Fail("T55 (r) a 322-digit record ending %02X read as cat-0x70 %d, cat-0x6F %d; want %d, not recorded",
+                     r3g[k], g, h, wantG);
+        }
+        // 321, 323 and 326 digits, a bad last digit, an empty value: refused, outputs untouched
+        FoundRecordToHex(1, v, m, 1, 2, hex);
+        const std::string s324(hex);
+        const std::string bad[5] = { s324.substr(0, 321), s324.substr(0, 323), s324 + "00", s324.substr(0, 323) + "G", std::string() };
+        for (int k = 0; k < 5; k++)
+        {
+            mode2 = 9; g = 5; h = 5;
+            if (FoundRecordFromHex(bad[k].c_str(), &mode2, v2, m2, &g, &h) || mode2 != 9 || g != 5 || h != 5)
+                Fail("T55 (r) malformed record %d (%d digits) accepted or outputs changed", k, (int)bad[k].size());
+        }
+    }
+
+    // (s) full range (round 3, HCFR's patch range 0 - 255). Encoder: R'G'B' = code / 255 (or
+    // / 1023); Y' = 0.2126 R' + 0.7152 G' + 0.0722 B', Cb' = (B' - Y') / 1.8556, Cr' = (R' - Y')
+    // / 1.5748; Y = round(4095 Y'), Cb / Cr = round(2048 + 4095 C'), clamped 0..4095 (BT.2100
+    // full-range quantization at 12 bits). Hand-computed, exact integers:
+    //   8-bit gray 128:  Y' = 128/255 = 0.501961, 4095 Y' = 2055.53 -> 2056; Cb = Cr = 2048
+    //   8-bit red 128:   Y' = 0.2126 x 0.501961 = 0.106717 -> 437.006 -> 437;
+    //                    Cb = 2048 - 4095 x 0.106717 / 1.8556 = 1812.494 -> 1812;
+    //                    Cr = 2048 + 4095 x 0.395244 / 1.5748 = 3075.765 -> 3076
+    //   8-bit black 0:   0, 2048, 2048          8-bit white 255: 4095, 2048, 2048
+    //   10-bit gray 512: 4095 x 512/1023 = 2049.501 -> 2050; 10-bit white 1023: 4095
+    //   clamp: 8-bit red 255 gives Cr 2048 + 4095 x 0.7874 / 1.5748 = 4095.5 -> 4095, Y 870.597
+    //   -> 871, Cb 1578.827 -> 1579; 8-bit blue 255 gives Cb 4095.5 -> 4095, Y 295.659 -> 296,
+    //   Cr 1860.256 -> 1860; codes 300 / -5 clamp Y to 4095 / 0.
+    {
+        struct Fr { const char* name; int code[3]; int bits; int y12[3]; };
+        static const Fr f[] = {
+            { "8-bit gray 128",   { 128, 128, 128 },     8, { 2056, 2048, 2048 } },
+            { "8-bit red 128",    { 128,   0,   0 },     8, {  437, 1812, 3076 } },
+            { "8-bit black 0",    {   0,   0,   0 },     8, {    0, 2048, 2048 } },
+            { "8-bit white 255",  { 255, 255, 255 },     8, { 4095, 2048, 2048 } },
+            { "10-bit gray 512",  { 512, 512, 512 },    10, { 2050, 2048, 2048 } },
+            { "10-bit white",     { 1023, 1023, 1023 }, 10, { 4095, 2048, 2048 } },
+            { "8-bit red 255",    { 255,   0,   0 },     8, {  871, 1579, 4095 } },
+            { "8-bit blue 255",   {   0,   0, 255 },     8, {  296, 4095, 1860 } },
+            { "8-bit code 300",   { 300, 300, 300 },     8, { 4095, 2048, 2048 } },
+            { "8-bit code -5",    {  -5,  -5,  -5 },     8, {    0, 2048, 2048 } } };
+        for (size_t k = 0; k < sizeof(f) / sizeof(f[0]); k++)
+        {
+            int y[3];
+            FullRangeCodeToYcc12(f[k].code, f[k].bits, y);
+            if (y[0] != f[k].y12[0] || y[1] != f[k].y12[1] || y[2] != f[k].y12[2])
+                Fail("T55 (s) %s: Y/Cb/Cr %d/%d/%d, want %d/%d/%d", f[k].name, y[0], y[1], y[2],
+                     f[k].y12[0], f[k].y12[1], f[k].y12[2]);
+        }
+        // the pixels, in the measured byte-3 layout (chroma low bits high, luma low bits low)
+        unsigned char e[3], o[3];
+        const int gray[3] = { 128, 128, 128 }, red[3] = { 128, 0, 0 }, black[3] = { 0, 0, 0 };
+        EncodeFullRangePatch(gray, 8, e, o);
+        if (e[0] != 128 || e[1] != 128 || e[2] != 0x08 || o[0] != 128 || o[1] != 128 || o[2] != 0x08)
+            Fail("T55 (s) gray 128 pixels (%d,%d,%d) (%d,%d,%d), want (128,128,8) twice", e[0], e[1], e[2], o[0], o[1], o[2]);
+        EncodeFullRangePatch(red, 8, e, o);			// Y 437 = 27:5, Cb 1812 = 113:4, Cr 3076 = 192:4
+        if (e[0] != 113 || e[1] != 27 || e[2] != 0x45 || o[0] != 192 || o[1] != 27 || o[2] != 0x45)
+            Fail("T55 (s) red 128 pixels (%d,%d,%d) (%d,%d,%d), want (113,27,0x45) (192,27,0x45)", e[0], e[1], e[2], o[0], o[1], o[2]);
+        EncodeFullRangePatch(black, 8, e, o);
+        if (e[0] != 128 || e[1] != 0 || e[2] != 0 || o[0] != 128 || o[1] != 0 || o[2] != 0)
+            Fail("T55 (s) full-range black pixels not (128,0,0) twice");
+
+        // The full-range packet: the matrix from Kr 0.2126, Kb 0.0722 (Kg 0.7152) at 1/8192 -
+        // 1 -> 8192; 2(1 - Kr) = 1.5748 -> 12900.76 -> 12901; 2Kb(1 - Kb)/Kg = 0.187324 ->
+        // 1534.56 -> -1535; 2Kr(1 - Kr)/Kg = 0.468124 -> 3834.87 -> -3835; 2(1 - Kb) = 1.8556 ->
+        // 15201.08 -> 15201 - and offsets luma 0, chroma 1/2 = 0x08000000.
+        static const int wantM[9] = { 8192, 0, 12901, 8192, -1535, -3835, 8192, 15201, 0 };
+        static const unsigned int wantOff[3] = { 0u, 0x08000000u, 0x08000000u };
+        const int modes[4] = { RUN_MODE_DEFAULT, RUN_MODE_PERCEPTUAL, RUN_MODE_ABSOLUTE, RUN_MODE_RELATIVE };
+        for (int mi = 0; mi < 4; mi++)
+        {
+            unsigned char lp[PACKET_BYTES], lp2[PACKET_BYTES], fp[PACKET_BYTES];
+            BuildMetadataPacket(modes[mi], lp);
+            BuildMetadataPacket(modes[mi], lp2, false);
+            BuildMetadataPacket(modes[mi], fp, true);
+            if (memcmp(lp, lp2, PACKET_BYTES) != 0)
+                Fail("T55 (s) run mode %d: the 16 - 235 packet differs from the default-argument one", modes[mi]);
+            for (int k = 0; k < 9; k++)
+            {
+                const int v = (short)((fp[7 + 2 * k] << 8) | fp[8 + 2 * k]);
+                if (v != wantM[k])
+                    Fail("T55 (s) run mode %d: full-range matrix element %d = %d, want %d", modes[mi], k, v, wantM[k]);
+            }
+            for (int k = 0; k < 3; k++)
+            {
+                const unsigned int v = ((unsigned int)fp[25 + 4 * k] << 24) | ((unsigned int)fp[26 + 4 * k] << 16)
+                                     | ((unsigned int)fp[27 + 4 * k] << 8) | fp[28 + 4 * k];
+                if (v != wantOff[k])
+                    Fail("T55 (s) run mode %d: full-range offset %d = %08X, want %08X", modes[mi], k, v, wantOff[k]);
+            }
+            // everything else as in the 16 - 235 packet: bytes 0..6 and 37..123
+            int diffs = 0;
+            for (int b = 0; b < 124; b++)
+                if ((b < 7 || b >= 37) && fp[b] != lp[b]) diffs++;
+            if (diffs)
+                Fail("T55 (s) run mode %d: %d byte(s) outside the matrix and offsets differ from the 16 - 235 packet", modes[mi], diffs);
+            if (fp[68] != 1)
+                Fail("T55 (s) run mode %d: the \"full range\" byte (68) is %d, want 1 (as in the 16 - 235 packet)", modes[mi], fp[68]);
+            // its own CRC
+            const unsigned int crc = Crc32Mpeg2(fp, 124);
+            const unsigned int tail = ((unsigned int)fp[124] << 24) | ((unsigned int)fp[125] << 16)
+                                    | ((unsigned int)fp[126] << 8) | fp[127];
+            if (crc != tail)
+                Fail("T55 (s) run mode %d: full-range packet CRC %08X, trailer %08X", modes[mi], crc, tail);
+        }
+        // the 16 - 235 packets are byte for byte the device's (as in (b)), with the argument given
+        unsigned char lp[PACKET_BYTES];
+        BuildMetadataPacket(RUN_MODE_ABSOLUTE, lp, false);
+        std::vector<unsigned char> want = Hex(kAbsoluteHex);
+        if (want.size() != 128 || memcmp(lp, &want[0], 128) != 0)
+            Fail("T55 (s) the 16 - 235 Verify packet is no longer the device's 128 bytes");
+        // the full-range Verify packet is byte for byte the one the rig's full-range run sent and
+        // the device echoed (bench traces/srcrange/srcrange-full2.txt, variant X2, 2026-11-19
+        // 13:35; gray 0.95 - 1.02 and colors 0.977 - 1.027 of the legal run, srcrange-full2.csv)
+        static const char* kFullX2Hex =
+            "000000006600002000000032652000fa01f10520003b61000000000000080000"
+            "000800000016d525e603450a082fe00619000002a73d59ffff00000000000000"
+            "000c00010100000fff002a03000000060100000fff055500000004040fff0fff"
+            "00000006ff01000000000000000000000000000000000000000000008f9ed18f";
+        BuildMetadataPacket(RUN_MODE_ABSOLUTE, lp, true);
+        std::vector<unsigned char> x2 = Hex(kFullX2Hex);
+        if (x2.size() != 128 || memcmp(lp, &x2[0], 128) != 0)
+            Fail("T55 (s) the full-range Verify packet differs from the rig's X2 packet");
+    }
+
+    // (t) the order of a whole restore (RestoreSteps): the DV SETs, the normal black, then the
+    // found HDR mode (cat 0x6F), then the found cat-0x70 value LAST - neither before the black
+    // (rig 2026-11-19 16:10:36, bench traces/real-gen5-bt2020/transcript.log: HEX70NUM1 then the
+    // black read back HEX70NUM0). A value of 0 or not recorded sends no command for that
+    // setting. Exact sequences.
+    {
+        struct Rs { bool all; int gamut; int hdr; int n; int want[RESTORE_MAX_STEPS]; };
+        const int B = RESTORE_STEP_NORMAL_BLACK;
+        const int NG = FOUND_GAMUT_NOT_RECORDED, NH = FOUND_HDR_NOT_RECORDED;
+        const Rs rs[] = {
+            { true,  1,  0,  5, { 0x007D, 0x0080, 0x007F, B, 0x0070 } },
+            { false, 1,  0,  4, { 0x007D, 0x007F, B, 0x0070 } },
+            { true,  0,  0,  4, { 0x007D, 0x0080, 0x007F, B } },
+            { true,  NG, NH, 4, { 0x007D, 0x0080, 0x007F, B } },
+            { false, 0,  NH, 3, { 0x007D, 0x007F, B } },
+            { true,  1,  2,  6, { 0x007D, 0x0080, 0x007F, B, 0x006F, 0x0070 } },
+            { false, 1,  10, 5, { 0x007D, 0x007F, B, 0x006F, 0x0070 } },
+            { true,  0,  3,  5, { 0x007D, 0x0080, 0x007F, B, 0x006F } },
+            { true,  NG, 1,  5, { 0x007D, 0x0080, 0x007F, B, 0x006F } },
+            { true,  1,  NH, 5, { 0x007D, 0x0080, 0x007F, B, 0x0070 } },
+        };
+        for (int k = 0; k < (int)(sizeof(rs) / sizeof(rs[0])); k++)
+        {
+            int got[RESTORE_MAX_STEPS];
+            const int n = RestoreSteps(rs[k].all, rs[k].gamut, rs[k].hdr, got);
+            bool same = (n == rs[k].n);
+            for (int s = 0; same && s < n; s++) if (got[s] != rs[k].want[s]) same = false;
+            if (!same)
+                Fail("T55 (t) restore %d (record %s, cat-0x70 %d, cat-0x6F %d): %d steps, last two %d %d, want %d steps ending %d %d",
+                     k, rs[k].all ? "full" : "R8", rs[k].gamut, rs[k].hdr, n, n > 1 ? got[n - 2] : 0, n > 0 ? got[n - 1] : 0,
+                     rs[k].n, rs[k].want[rs[k].n - 2], rs[k].want[rs[k].n - 1]);
+        }
+        if (RESTORE_STEP_NORMAL_BLACK >= 0 || RESTORE_MAX_STEPS != 6)
+            Fail("T55 (t) black step %d / max steps %d: want a negative marker / 6", (int)RESTORE_STEP_NORMAL_BLACK, (int)RESTORE_MAX_STEPS);
+    }
+
+    // (u) the settings Apply, one output item (ApplyItemSends / ApplyItemStores; Kyle,
+    // 2026-11-20): sent when the dialog shows a value the device, read at the Apply, does not
+    // hold or did not report; stored when shown and the device holds it - it landed, or it was
+    // read equal. "(unchanged)" is neither. The stored value is no input: a value equal to it
+    // and to what the dialog opened with is still sent when the device differs (rig 2026-11-20
+    // 11:05). Exact truth table.
+    {
+        const int U = APPLY_ITEM_UNCHANGED, X = APPLY_ITEM_UNREADABLE;
+        struct Ai { int shown, device; bool landed, send, store; };
+        const Ai ai[] = {
+            {  1,  0, false, true,  false },   // differs: sent; not taken (a failed Apply): not stored
+            {  1,  0, true,  true,  true  },   // differs, sent and taken: stored
+            {  1,  1, false, false, true  },   // agrees: not sent, stored all the same
+            {  0,  0, false, false, true  },   // agrees at 0 (0 is a value, not "unchanged")
+            {  0,  1, true,  true,  true  },
+            {  1,  X, false, true,  false },   // not reported: sent; stored only once taken
+            {  1,  X, true,  true,  true  },
+            {  U,  3, false, false, false },   // "(unchanged)": neither, whatever the device holds
+            {  U,  X, false, false, false },
+            {  U,  X, true,  false, false },
+            { 20, 32, true,  true,  true  },   // timing id 20 (1080p 60Hz) over a device at 32
+            { 32, 32, false, false, true  },
+        };
+        for (int k = 0; k < (int)(sizeof(ai) / sizeof(ai[0])); k++)
+        {
+            const bool s = ApplyItemSends(ai[k].shown, ai[k].device);
+            const bool t = ApplyItemStores(ai[k].shown, ai[k].device, ai[k].landed);
+            if (s != ai[k].send || t != ai[k].store)
+                Fail("T55 (u) item %d (shown %d, device %d, landed %d): send %d store %d, want %d %d",
+                     k, ai[k].shown, ai[k].device, (int)ai[k].landed, (int)s, (int)t, (int)ai[k].send, (int)ai[k].store);
+        }
+        if (APPLY_ITEM_UNCHANGED >= 0 || APPLY_ITEM_UNREADABLE >= 0)
+            Fail("T55 (u) the unchanged / unreadable markers %d / %d are not negative", (int)APPLY_ITEM_UNCHANGED, (int)APPLY_ITEM_UNREADABLE);
+    }
+
+    // (v) HcfrArmedMode names the packet on an armed device: each of HCFR's twelve packets
+    // (three run modes x two ranges x two containers) under VSIF mode User and the Dolby VSIF
+    // gives back its own run mode, range and container; the twelve are distinct; VSIF mode
+    // Auto, the default packet or another VSIF is not armed and leaves the outputs as they were.
+    // IsHcfrArmedState agrees on each.
+    {
+        unsigned char v[VSIF_BYTES], p[PACKET_BYTES];
+        unsigned char all12[12][PACKET_BYTES];
+        BuildDolbyVsif(v);
+        const int modes[3] = { RUN_MODE_PERCEPTUAL, RUN_MODE_ABSOLUTE, RUN_MODE_RELATIVE };
+        const char* cname[2] = { "P3-D65", "BT.2020" };
+        for (int c = 0; c < CONTAINER_COUNT; c++)
+        for (int full = 0; full < 2; full++)
+            for (int m = 0; m < 3; m++)
+            {
+                BuildMetadataPacket(modes[m], p, full != 0, c);
+                memcpy(all12[c * 6 + full * 3 + m], p, PACKET_BYTES);
+                int rm = 99, ct = 99; bool fr = (full == 0);
+                if (!HcfrArmedMode(1, v, p, &rm, &fr, &ct) || rm != modes[m] || fr != (full != 0) || ct != c)
+                    Fail("T55 (v) run mode %d, %s range, %s: armed state read as run mode %d, %s range, container %d",
+                         modes[m], full ? "full" : "video", cname[c], rm, fr ? "full" : "video", ct);
+                if (!IsHcfrArmedState(1, v, p))
+                    Fail("T55 (v) run mode %d, %s range, %s: IsHcfrArmedState disagrees", modes[m], full ? "full" : "video", cname[c]);
+                rm = 99; fr = true; ct = 99;
+                if (HcfrArmedMode(0, v, p, &rm, &fr, &ct) || rm != 99 || !fr || ct != 99)
+                    Fail("T55 (v) run mode %d, %s range, %s under VSIF mode Auto: taken for armed or outputs touched",
+                         modes[m], full ? "full" : "video", cname[c]);
+            }
+        for (int a = 0; a < 12; a++)
+            for (int b = a + 1; b < 12; b++)
+                if (memcmp(all12[a], all12[b], PACKET_BYTES) == 0)
+                    Fail("T55 (v) packets %d and %d of the twelve are the same bytes", a, b);
+        int rm = 99; bool fr = true;
+        BuildMetadataPacket(RUN_MODE_DEFAULT, p);
+        if (HcfrArmedMode(1, v, p, &rm, &fr) || rm != 99 || !fr)
+            Fail("T55 (v) the default packet taken for armed or outputs touched (run mode %d)", rm);
+        BuildMetadataPacket(RUN_MODE_ABSOLUTE, p);
+        v[5] ^= 0x01;
+        if (HcfrArmedMode(1, v, p, &rm, &fr) || rm != 99 || !fr)
+            Fail("T55 (v) another VSIF taken for armed or outputs touched (run mode %d)", rm);
+    }
+
+    // (w) the Dolby Vision choice at a settings Apply (DvApplyActionFor / DvApplyNeedsRead):
+    // compared with the device's state read at the Apply, never with the stored choice. Rig
+    // 2026-11-20 11:05: Verify stored and shown, the device not armed - the Apply must engage.
+    {
+        const int A = DV_DEVICE_ARMED, N = DV_DEVICE_NOT_ARMED, X = DV_DEVICE_UNREADABLE;
+        const int PE = RUN_MODE_PERCEPTUAL, AB = RUN_MODE_ABSOLUTE, RE = RUN_MODE_RELATIVE, D = RUN_MODE_DEFAULT;
+        const int NOTHING = DV_APPLY_NOTHING, CONFIRM = DV_APPLY_CONFIRM, ENGAGE = DV_APPLY_ENGAGE,
+                  OFF = DV_APPLY_OFF, NOREPLY = DV_APPLY_NO_REPLY;
+        // cont / devCont: the container the choice would declare and the one on the device. The
+        // rows that name none leave both value-initialized: 0 = CONTAINER_P3_D65 (checked below).
+        const int P3 = CONTAINER_P3_D65, B2 = CONTAINER_BT2020;
+        struct Dv { int setting; bool full; int device, devMode; bool devFull, record; int want; int cont, devCont; };
+        const Dv dv[] = {
+            { 1, false, N, D,  false, false, ENGAGE  },   // the 11:05 case, no record
+            { 1, false, N, D,  false, true,  ENGAGE  },   // the 11:05 case, a record (INI / this session)
+            { 1, false, A, AB, false, false, CONFIRM },   // armed this way by an earlier session
+            { 1, false, A, AB, false, true,  CONFIRM },
+            { 2, false, A, RE, false, true,  CONFIRM },
+            { 3, true,  A, PE, true,  true,  CONFIRM },
+            { 1, true,  A, AB, true,  false, CONFIRM },
+            { 1, false, A, RE, false, true,  ENGAGE  },   // another run mode
+            { 2, false, A, AB, false, true,  ENGAGE  },
+            { 3, false, A, AB, false, false, ENGAGE  },
+            { 1, true,  A, AB, false, true,  ENGAGE  },   // the other range
+            { 1, false, A, AB, true,  true,  ENGAGE  },
+            { 1, false, X, D,  false, false, NOREPLY },   // engaging, reads unanswered
+            { 2, true,  X, D,  false, true,  NOREPLY },
+            { 0, false, A, AB, false, true,  OFF     },   // Off, a record
+            { 0, false, N, D,  false, true,  OFF     },   // a record: the Off path whatever the device holds
+            { 0, false, X, D,  false, true,  OFF     },   // a record: no read made
+            { 0, false, A, RE, true,  false, OFF     },   // HCFR's armed state, no record (R8)
+            { 0, false, N, D,  false, false, NOTHING },   // nothing of HCFR's
+            { 0, true,  N, D,  false, false, NOTHING },
+            { 0, false, X, D,  false, false, NOREPLY },   // Off, no record, reads unanswered
+            { 4, false, N, D,  false, false, NOTHING },   // a value no build wrote reads as Off
+            { -1, false, A, AB, false, false, OFF    },
+            // the container (Kyle, 2026-11-20): armed with the reference's container confirms;
+            // armed with the other one - the reference changed since the engage - arms again
+            { 1, false, A, AB, false, true,  CONFIRM, B2, B2 },
+            { 2, true,  A, RE, true,  false, CONFIRM, B2, B2 },
+            { 1, false, A, AB, false, true,  ENGAGE,  B2, P3 },   // P3 on the device, Rec2020 now
+            { 1, false, A, AB, false, true,  ENGAGE,  P3, B2 },
+            { 3, true,  A, PE, true,  true,  ENGAGE,  B2, P3 },
+            { 1, false, N, D,  false, true,  ENGAGE,  B2, P3 },
+            { 0, false, A, AB, false, false, OFF,     P3, B2 },   // Off: a device armed in BT.2020 is HCFR's (R8)
+            { 0, false, N, D,  false, false, NOTHING, B2, P3 },
+        };
+        if (CONTAINER_P3_D65 != 0)
+            Fail("T55 (w) CONTAINER_P3_D65 is %d: the rows without a container are not P3-D65", (int)CONTAINER_P3_D65);
+        for (int k = 0; k < (int)(sizeof(dv) / sizeof(dv[0])); k++)
+        {
+            const int got = DvApplyActionFor(dv[k].setting, dv[k].full, dv[k].cont, dv[k].device, dv[k].devMode,
+                                             dv[k].devFull, dv[k].devCont, dv[k].record);
+            if (got != dv[k].want)
+                Fail("T55 (w) row %d (choice %d, %s range, container %d, device %d run mode %d %s container %d, record %d): action %d, want %d",
+                     k, dv[k].setting, dv[k].full ? "full" : "video", dv[k].cont, dv[k].device, dv[k].devMode,
+                     dv[k].devFull ? "full" : "video", dv[k].devCont, (int)dv[k].record, got, dv[k].want);
+        }
+        struct Nr { int setting; bool record, want; };
+        const Nr nr[] = { { 0, true, false }, { 0, false, true }, { 1, true, true }, { 2, false, true }, { 3, true, true } };
+        for (int k = 0; k < (int)(sizeof(nr) / sizeof(nr[0])); k++)
+            if (DvApplyNeedsRead(nr[k].setting, nr[k].record) != nr[k].want)
+                Fail("T55 (w) needs-read for choice %d, record %d: %d, want %d", nr[k].setting, (int)nr[k].record,
+                     (int)!nr[k].want, (int)nr[k].want);
+        if (NOTHING == CONFIRM || CONFIRM == ENGAGE || ENGAGE == OFF || OFF == NOREPLY || NOTHING == NOREPLY || A == N || N == X || A == X)
+            Fail("T55 (w) the action / device markers are not distinct");
+    }
+
+    // (x) the BT.2020 container (Kyle, 2026-11-20). The packet declares the TRANSPORT of the
+    // active reference: UHDTV (DCI-P3/D65) -> the device's P3-D65 packet; UHDTV2 (Rec2020),
+    // with UHDTV3 / UHDTV4 that travel in it -> the BT.2020 packet; anything else -> none.
+    // Rig (bench traces/srcrange/container-c1.txt, Verify, A80J): the BT.2020 Verify packet
+    // below with the colors re-coded for BT.2020 read like the P3 control (luminance within
+    // 1.0%, xy within 0.0008).
+    {
+        const int P3 = CONTAINER_P3_D65, B2 = CONTAINER_BT2020, NONE = CONTAINER_NONE;
+        // (x1) standard -> container, by the transport standard alone
+        if ((int)STANDARD_UHDTV_P3 != (int)UHDTV || (int)STANDARD_UHDTV_BT2020 != (int)UHDTV2)
+            Fail("T55 (x1) the header's standard numbers %d / %d are not UHDTV / UHDTV2 (%d / %d)",
+                 (int)STANDARD_UHDTV_P3, (int)STANDARD_UHDTV_BT2020, (int)UHDTV, (int)UHDTV2);
+        for (int s = -1; s <= (int)CC6 + 1; s++)
+        {
+            const int want = (s == (int)UHDTV) ? P3 : (s == (int)UHDTV2) ? B2 : NONE;
+            if (ContainerForTransportStandard(s) != want)
+                Fail("T55 (x1) transport standard %d -> container %d, want %d", s, ContainerForTransportStandard(s), want);
+        }
+        // through ContainerTransportReference, every standard but CUSTOM (constructing one
+        // overwrites primariesRec601, MATH-007; T10 leaves it out for the same reason) and CC6
+        // (unused); and with other whites (the white never enters the packet)
+        struct Cs { ColorStandard std; int want; };
+        const Cs cs[] = { { PALSECAM, NONE }, { SDTV, NONE }, { HDTV, NONE }, { HDTVa, NONE }, { HDTVb, NONE },
+                          { sRGB, NONE }, { UHDTV, P3 }, { UHDTV2, B2 }, { UHDTV3, B2 }, { UHDTV4, B2 } };
+        const WhiteTarget whites[3] = { D65, D50, D93 };
+        for (int k = 0; k < (int)(sizeof(cs) / sizeof(cs[0])); k++)
+            for (int w = 0; w < 3; w++)
+            {
+                CColorReference ref(cs[k].std, whites[w]);
+                const int got = ContainerForTransportStandard(ContainerTransportReference(ref).m_standard);
+                if (got != cs[k].want)
+                    Fail("T55 (x1) reference %d, white %d: container %d, want %d", (int)cs[k].std, (int)whites[w], got, cs[k].want);
+            }
+
+        // (x2) the BT.2020 packet's YCbCr-to-RGB matrices, from Kr 0.2627, Kb 0.0593 (Kg 0.6780) at
+        // 1/8192. Limited, with the device packet's gains (luma 4095/3504, chroma 4095/3584):
+        //   luma 1.168664 x 8192 = 9573.70 -> 9574; 2(1 - Kr) x 4095/3584 = 1.684846 -> 13802.26 ->
+        //   13802; 2Kb(1 - Kb)/Kg x 4095/3584 = 0.188015 -> 1540.22 -> -1540; 2Kr(1 - Kr)/Kg x
+        //   4095/3584 = 0.652816 -> 5347.87 -> -5348; 2(1 - Kb) x 4095/3584 = 2.149647 -> 17609.90
+        //   -> 17610. Full: 1 -> 8192; 1.4746 -> 12079.92 -> 12080; 0.164553 -> 1348.02 -> -1348;
+        //   0.571353 -> 4680.53 -> -4681; 1.8814 -> 15412.43 -> 15412.
+        // Offsets: limited 1/16, 1/2, 1/2; full 0, 1/2, 1/2 (2^-28 units), as in the P3 packets.
+        // (x3) its RGB-to-LMS matrix at 1/16384: 7222, 8771, 390 / 2654, 12429, 1300 / 0, 422, 15961.
+        static const int wantLim[9] = { 9574, 0, 13802, 9574, -1540, -5348, 9574, 17610, 0 };
+        static const int wantFull[9] = { 8192, 0, 12080, 8192, -1348, -4681, 8192, 15412, 0 };
+        static const unsigned int offLim[3] = { 0x01000000u, 0x08000000u, 0x08000000u };
+        static const unsigned int offFull[3] = { 0u, 0x08000000u, 0x08000000u };
+        static const int wantLms[9] = { 7222, 8771, 390, 2654, 12429, 1300, 0, 422, 15961 };
+        const int modes[4] = { RUN_MODE_DEFAULT, RUN_MODE_PERCEPTUAL, RUN_MODE_ABSOLUTE, RUN_MODE_RELATIVE };
+        for (int mi = 0; mi < 4; mi++)
+            for (int full = 0; full < 2; full++)
+            {
+                unsigned char p3[PACKET_BYTES], b2[PACKET_BYTES];
+                BuildMetadataPacket(modes[mi], p3, full != 0, P3);
+                BuildMetadataPacket(modes[mi], b2, full != 0, B2);
+                const int* wm = full ? wantFull : wantLim;
+                const unsigned int* wo = full ? offFull : offLim;
+                for (int k = 0; k < 9; k++)
+                {
+                    const int v = (short)((b2[7 + 2 * k] << 8) | b2[8 + 2 * k]);
+                    if (v != wm[k])
+                        Fail("T55 (x2) run mode %d, %s: BT.2020 YCbCr-to-RGB element %d = %d, want %d",
+                             modes[mi], full ? "full" : "limited", k, v, wm[k]);
+                    const int l = (short)((b2[37 + 2 * k] << 8) | b2[38 + 2 * k]);
+                    if (l != wantLms[k])
+                        Fail("T55 (x3) run mode %d, %s: BT.2020 RGB-to-LMS element %d = %d, want %d",
+                             modes[mi], full ? "full" : "limited", k, l, wantLms[k]);
+                }
+                for (int k = 0; k < 3; k++)
+                {
+                    const unsigned int v = ((unsigned int)b2[25 + 4 * k] << 24) | ((unsigned int)b2[26 + 4 * k] << 16)
+                                         | ((unsigned int)b2[27 + 4 * k] << 8) | b2[28 + 4 * k];
+                    if (v != wo[k])
+                        Fail("T55 (x2) run mode %d, %s: BT.2020 offset %d = %08X, want %08X",
+                             modes[mi], full ? "full" : "limited", k, v, wo[k]);
+                }
+                // every other byte as in the P3-D65 packet of the same run mode and range: 0..6,
+                // the offsets 25..36, 55..123
+                int diffs = 0;
+                for (int b = 0; b < 124; b++)
+                    if ((b < 7 || (b >= 25 && b < 37) || b >= 55) && b2[b] != p3[b]) diffs++;
+                if (diffs)
+                    Fail("T55 (x2) run mode %d, %s: %d byte(s) outside the two matrices differ from the P3-D65 packet",
+                         modes[mi], full ? "full" : "limited", diffs);
+                const unsigned int crc = Crc32Mpeg2(b2, 124);
+                const unsigned int tail = ((unsigned int)b2[124] << 24) | ((unsigned int)b2[125] << 16)
+                                        | ((unsigned int)b2[126] << 8) | b2[127];
+                if (crc != tail)
+                    Fail("T55 (x2) run mode %d, %s: BT.2020 packet CRC %08X, trailer %08X", modes[mi], full ? "full" : "limited", crc, tail);
+            }
+        // (x3) the RGB-to-LMS matrix from first principles, as (d) does for P3: D65-normalized
+        // Hunt-Pointer-Estevez x (BT.2020 RGB -> XYZ: primaries 0.708 0.292, 0.170 0.797, 0.131
+        // 0.046, white D65 0.3127 0.3290). Every element rounds to the packet's integer, and the
+        // packet's matrix is within 1e-3 of the derivation.
+        {
+            const double prim[3][2] = { { 0.708, 0.292 }, { 0.170, 0.797 }, { 0.131, 0.046 } };
+            const double wx = 0.3127, wy = 0.3290;
+            double Pm[3][3], Pinv[3][3];
+            for (int k = 0; k < 3; k++)
+            {
+                Pm[0][k] = prim[k][0] / prim[k][1];
+                Pm[1][k] = 1.0;
+                Pm[2][k] = (1.0 - prim[k][0] - prim[k][1]) / prim[k][1];
+            }
+            const double W[3] = { wx / wy, 1.0, (1.0 - wx - wy) / wy };
+            Detail::Invert3(Pm, Pinv);
+            double S[3];
+            for (int r = 0; r < 3; r++) S[r] = Pinv[r][0] * W[0] + Pinv[r][1] * W[1] + Pinv[r][2] * W[2];
+            const double HPE[3][3] = { { 0.4002, 0.7076, -0.0808 }, { -0.2263, 1.1653, 0.0457 }, { 0.0, 0.0, 0.9182 } };
+            double lms[3][3];
+            RgbToLmsMatrix(lms, B2);
+            double worst = 0.0;
+            for (int r = 0; r < 3; r++)
+                for (int k = 0; k < 3; k++)
+                {
+                    double v = 0.0;
+                    for (int i = 0; i < 3; i++) v += HPE[r][i] * Pm[i][k] * S[k];
+                    worst = fmax(worst, fabs(v - lms[r][k]));
+                    const int rounded = (int)floor(v * 16384.0 + 0.5);
+                    if (rounded != wantLms[r * 3 + k])
+                        Fail("T55 (x3) HPE(D65) x BT.2020 element %d,%d = %.3f / 16384, rounds to %d, want %d",
+                             r, k, v * 16384.0, rounded, wantLms[r * 3 + k]);
+                }
+            if (worst > 1e-3)
+                Fail("T55 (x3) RGB-to-LMS is not HPE(D65) x BT.2020: worst element off by %.5f", worst);
+            double m[3][3], off[3], inv[3][3];
+            YccToRgbMatrix(m, off, B2);
+            if (!Detail::Invert3(m, inv))
+                Fail("T55 (x3) the BT.2020 YCbCr-to-RGB matrix is singular");
+        }
+
+        // (x4) the limited BT.2020 Verify packet, byte for byte the one the rig sent and the
+        // device echoed (container-c1.txt, variant T, 2026-11-20 11:45; CRC B5FA74A5), and the
+        // CRC-32/MPEG-2 of the three run modes' limited BT.2020 packets: B3B65D75 (0), B5FA74A5
+        // (1), BF2E0ED5 (2). Only the Verify one went to the device; the other two are the
+        // orchestrator's figures from the same construction (bench seveng_container.py), which
+        // this code reproduces independently.
+        {
+            static const char* kBt2020VerifyHex =
+                "000000006600002566000035ea2566f9fceb1c256644ca00000100000008000000"
+                "080000001c36224301860a5e308d0514000001a63e59ffff00000000000000000c"
+                "00010100000fff002a03000000060100000fff055500000004040fff0fff000000"
+                "06ff0100000000000000000000000000000000000000000000b5fa74a5";
+            unsigned char p[PACKET_BYTES];
+            BuildMetadataPacket(RUN_MODE_ABSOLUTE, p, false, B2);
+            std::vector<unsigned char> want = Hex(kBt2020VerifyHex);
+            if (want.size() != 128 || memcmp(p, &want[0], 128) != 0)
+                Fail("T55 (x4) the BT.2020 Verify packet differs from the rig's (container-c1.txt, variant T; %d bytes)", (int)want.size());
+            const int rm[3] = { RUN_MODE_PERCEPTUAL, RUN_MODE_ABSOLUTE, RUN_MODE_RELATIVE };
+            const unsigned int wantCrc[3] = { 0xB3B65D75u, 0xB5FA74A5u, 0xBF2E0ED5u };
+            for (int k = 0; k < 3; k++)
+            {
+                BuildMetadataPacket(rm[k], p, false, B2);
+                const unsigned int tail = ((unsigned int)p[124] << 24) | ((unsigned int)p[125] << 16)
+                                        | ((unsigned int)p[126] << 8) | p[127];
+                if (tail != wantCrc[k])
+                    Fail("T55 (x4) limited BT.2020 packet, run mode %d: CRC %08X, want %08X", rm[k], tail, wantCrc[k]);
+            }
+        }
+
+        // (x5) the limited encoder under the BT.2020 packet: the inverse of its matrix (the
+        // integers above / 8192) plus the offsets, x 4096, rounded. The rig's "T red" patch,
+        // R'G'B' 0.4743, 0.2376, 0 (container-c1.txt: frame bytes 5E 4E 09 / 9C 4E B9):
+        //   Y 1257.29 -> 1257, Cb 1503.63 -> 1504, Cr 2506.52 -> 2507; 1257 = 78:9, 1504 = 94:0,
+        //   2507 = 156:11 -> even (94, 78, 0x09), odd (156, 78, 0xB9 = 185).
+        // Gray and black have no chroma and the same luma gain and offset as P3: black 256, 2048,
+        // 2048; 0.5 gray 2008.37 -> 2008. Green 0.5: 1444.11, 1402.06, 1223.85 -> 1444, 1402, 1224.
+        {
+            struct Ev { const char* name; double rgb[3]; int y12[3]; unsigned char ev[3], od[3]; };
+            static const Ev ev[] = {
+                { "rig T red", { 0.4743, 0.2376, 0.0 }, { 1257, 1504, 2507 }, { 94, 78, 9 }, { 156, 78, 185 } },
+                { "black",     { 0.0, 0.0, 0.0 },       {  256, 2048, 2048 }, { 128, 16, 0 }, { 128, 16, 0 } },
+                { "gray 0.5",  { 0.5, 0.5, 0.5 },       { 2008, 2048, 2048 }, { 128, 125, 8 }, { 128, 125, 8 } },
+                { "green 0.5", { 0.0, 0.5, 0.0 },       { 1444, 1402, 1224 }, { 87, 90, 0xA4 }, { 76, 90, 0x84 } } };
+            for (int k = 0; k < (int)(sizeof(ev) / sizeof(ev[0])); k++)
+            {
+                int y[3];
+                SignalToYcc12(ev[k].rgb, y, B2);
+                if (y[0] != ev[k].y12[0] || y[1] != ev[k].y12[1] || y[2] != ev[k].y12[2])
+                    Fail("T55 (x5) BT.2020 %s: Y/Cb/Cr %d/%d/%d, want %d/%d/%d", ev[k].name, y[0], y[1], y[2],
+                         ev[k].y12[0], ev[k].y12[1], ev[k].y12[2]);
+                unsigned char e[3], o[3];
+                EncodePatch(ev[k].rgb, e, o, B2);
+                if (memcmp(e, ev[k].ev, 3) != 0 || memcmp(o, ev[k].od, 3) != 0)
+                    Fail("T55 (x5) BT.2020 %s: pixels (%d,%d,%d) (%d,%d,%d), want (%d,%d,%d) (%d,%d,%d)", ev[k].name,
+                         e[0], e[1], e[2], o[0], o[1], o[2], ev[k].ev[0], ev[k].ev[1], ev[k].ev[2], ev[k].od[0], ev[k].od[1], ev[k].od[2]);
+            }
+        }
+
+        // (x6) the full-range encoder with BT.2020's Kr, Kb (Cb' = (B' - Y') / 1.8814, Cr' =
+        // (R' - Y') / 1.4746), hand-computed:
+        //   8-bit gray 128: 2055.53 -> 2056, 2048, 2048 (no chroma: as for P3)
+        //   8-bit red 128:  Y' = 0.2627 x 0.501961 = 0.131865 -> 539.99 -> 540; Cb 2048 - 539.99 /
+        //                   1.8814 = 1760.99 -> 1761; Cr 2048 + 4095 x 0.370096 / 1.4746 = 3075.76
+        //                   -> 3076 (pure red's Cr is R'/2 whatever Kr: as for P3)
+        //   8-bit green 128: Y' = 0.6780 x 0.501961 -> 1393.65 -> 1394; Cb 1307.25 -> 1307; Cr
+        //                   1102.90 -> 1103
+        //   8-bit blue 255: Y 242.83 -> 243; Cb 4095.5 -> clamped 4095; Cr 1883.32 -> 1883
+        //   10-bit red 512: 538.40 -> 538, 1761.83 -> 1762, 3072.75 -> 3073
+        {
+            struct Fr { const char* name; int code[3]; int bits; int y12[3]; };
+            static const Fr f[] = {
+                { "8-bit gray 128",  { 128, 128, 128 }, 8,  { 2056, 2048, 2048 } },
+                { "8-bit red 128",   { 128,   0,   0 }, 8,  {  540, 1761, 3076 } },
+                { "8-bit green 128", {   0, 128,   0 }, 8,  { 1394, 1307, 1103 } },
+                { "8-bit blue 255",  {   0,   0, 255 }, 8,  {  243, 4095, 1883 } },
+                { "10-bit red 512",  { 512,   0,   0 }, 10, {  538, 1762, 3073 } },
+                { "8-bit black 0",   {   0,   0,   0 }, 8,  {    0, 2048, 2048 } } };
+            for (int k = 0; k < (int)(sizeof(f) / sizeof(f[0])); k++)
+            {
+                int y[3];
+                FullRangeCodeToYcc12(f[k].code, f[k].bits, y, B2);
+                if (y[0] != f[k].y12[0] || y[1] != f[k].y12[1] || y[2] != f[k].y12[2])
+                    Fail("T55 (x6) BT.2020 %s: Y/Cb/Cr %d/%d/%d, want %d/%d/%d", f[k].name, y[0], y[1], y[2],
+                         f[k].y12[0], f[k].y12[1], f[k].y12[2]);
+            }
+            unsigned char e[3], o[3];
+            const int green[3] = { 0, 128, 0 };		// Y 1394 = 87:2, Cb 1307 = 81:11, Cr 1103 = 68:15
+            EncodeFullRangePatch(green, 8, e, o, B2);
+            if (e[0] != 81 || e[1] != 87 || e[2] != 0xB2 || o[0] != 68 || o[1] != 87 || o[2] != 0xF2)
+                Fail("T55 (x6) BT.2020 full-range green 128 pixels (%d,%d,0x%02X) (%d,%d,0x%02X), want (81,87,0xB2) (68,87,0xF2)",
+                     e[0], e[1], e[2], o[0], o[1], o[2]);
+        }
+
+        // (x7) the P3-D65 bytes do not change: with the container given explicitly - and with
+        // CONTAINER_NONE, which the header builds as P3-D65 - the packets are the device's (b)
+        // and the rig's X2 (s), and the two encoders give the same pixels as the default
+        // argument (which (b), (e), (s) pin to the device's and the rig's bytes) over a grid of
+        // 11^3 signals and 9^3 codes. The BT.2020 encoder differs on chromatic ones (it is used).
+        {
+            const char* hexes[4] = { kDefaultHex, kMode0Hex, kAbsoluteHex, kRelativeHex };
+            for (int k = 0; k < 4; k++)
+            {
+                std::vector<unsigned char> want = Hex(hexes[k]);
+                unsigned char p[PACKET_BYTES], q[PACKET_BYTES];
+                BuildMetadataPacket(modes[k], p, false, P3);
+                BuildMetadataPacket(modes[k], q, false, NONE);
+                if (want.size() != 128 || memcmp(p, &want[0], 128) != 0 || memcmp(q, &want[0], 128) != 0)
+                    Fail("T55 (x7) run mode %d: the P3-D65 packet with the container given is not the device's", modes[k]);
+            }
+            static const char* kFullX2Hex =
+                "000000006600002000000032652000fa01f10520003b61000000000000080000"
+                "000800000016d525e603450a082fe00619000002a73d59ffff00000000000000"
+                "000c00010100000fff002a03000000060100000fff055500000004040fff0fff"
+                "00000006ff01000000000000000000000000000000000000000000008f9ed18f";
+            std::vector<unsigned char> x2 = Hex(kFullX2Hex);
+            unsigned char p[PACKET_BYTES];
+            BuildMetadataPacket(RUN_MODE_ABSOLUTE, p, true, P3);
+            if (x2.size() != 128 || memcmp(p, &x2[0], 128) != 0)
+                Fail("T55 (x7) the full-range P3-D65 Verify packet with the container given is not the rig's X2");
+            int diff = 0, differs2020 = 0;
+            for (int r = 0; r <= 10; r++)
+                for (int g = 0; g <= 10; g++)
+                    for (int b = 0; b <= 10; b++)
+                    {
+                        const double rgb[3] = { r / 10.0, g / 10.0, b / 10.0 };
+                        unsigned char e1[3], o1[3], e2[3], o2[3], e3[3], o3[3];
+                        EncodePatch(rgb, e1, o1);
+                        EncodePatch(rgb, e2, o2, P3);
+                        EncodePatch(rgb, e3, o3, B2);
+                        if (memcmp(e1, e2, 3) || memcmp(o1, o2, 3)) diff++;
+                        if (memcmp(e1, e3, 3) || memcmp(o1, o3, 3)) differs2020++;
+                    }
+            for (int r = 0; r <= 8; r++)
+                for (int g = 0; g <= 8; g++)
+                    for (int b = 0; b <= 8; b++)
+                    {
+                        const int code[3] = { r * 32 - (r == 8), g * 32 - (g == 8), b * 32 - (b == 8) };
+                        unsigned char e1[3], o1[3], e2[3], o2[3];
+                        EncodeFullRangePatch(code, 8, e1, o1);
+                        EncodeFullRangePatch(code, 8, e2, o2, P3);
+                        if (memcmp(e1, e2, 3) || memcmp(o1, o2, 3)) diff++;
+                    }
+            if (diff)
+                Fail("T55 (x7) %d P3-D65 patches differ between the default and the explicit container", diff);
+            if (differs2020 < 1000)
+                Fail("T55 (x7) only %d of 1331 signals encode differently under BT.2020", differs2020);
+        }
+    }
+
+    // (y) the patch-window pattern select sent after every SEVEN-G Dolby Vision patch: the
+    // 12 bytes the rig sent (2026-11-20, bench traces/srcrange/pattern-s4.txt), and its
+    // acknowledgment read out of the reply the device gave, a status frame behind it
+    {
+        const std::vector<unsigned char> want = Hex("AA0000070000006200" "1A00D3");
+        unsigned char got[PATTERN_SELECT_FRAME_BYTES + 4];
+        memset(got, 0xEE, sizeof(got));
+        const int n = MurideoPatchWindowSelectFrame(got);
+        if (want.size() != 12 || n != 12 || memcmp(got, &want[0], 12) != 0)
+            Fail("T55 (y) the 0x0062 1A 00 frame: %d bytes %02X %02X .. %02X %02X %02X, want the rig's AA 00 00 07 00 00 00 62 00 1A 00 D3",
+                 n, got[0], got[3], got[7], got[9], got[11]);
+        if (PATTERN_SELECT_KEYWORD != 0x0062 || kPatchWindowPattern[0] != 26 || kPatchWindowPattern[1] != 0)
+            Fail("T55 (y) the pattern select is not keyword 0x0062 with pattern 26, second byte 0");
+        const std::vector<unsigned char> reply = Hex("AB00000800000" "0FFFF620000ED" "AB000007000000" "62801A0052");
+        if (reply.size() != 25 || MurideoFindAck(&reply[0], (int)reply.size(), PATTERN_SELECT_KEYWORD) != 0)
+            Fail("T55 (y) the rig's 0x0062 acknowledgment not read as status 0");
+        if (MurideoFindAck(&reply[0], (int)reply.size(), 0x007C) != -1)
+            Fail("T55 (y) the 0x0062 acknowledgment taken for a 0x007C one");
+    }
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -12383,6 +13666,7 @@ int main(int argc, char* argv[])
     RunT52();
     RunT53();
     RunT54();
+    RunT55();
     RunT58();
     RunT59();
     RunT60();

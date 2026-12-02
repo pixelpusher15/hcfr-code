@@ -1150,17 +1150,44 @@ LRESULT CMainFrame::OnBkgndMeasureReady(WPARAM wParam, LPARAM lParam)
 	return 0;
 }
 
-// The background thread stopped on an invalid reading (datasetdoc.cpp): its
-// reason, shown on the UI thread.
+// The background thread stopped on an invalid reading, or on a patch that never
+// reached the generator (datasetdoc.cpp): its reason, shown on the UI thread.
+//
+// One stop can have two reasons that arrive a moment apart, in either order: why the run
+// stopped (wParam 0) and that the run-end black could not be sent, so the last pattern may
+// still be up (wParam 1, CGDIGenerator::Release). They are shown in ONE box, the stop
+// reason first: each arrival is kept and a short timer restarted, and the box goes up when
+// nothing more has come for kStopReasonWaitMs. The black's attempt (one reopen) can take
+// a second or two after the stop reason, hence the wait.
+static CString s_stopReason[2];
+static const UINT_PTR kStopReasonTimer = 0x5B01;
+static const UINT kStopReasonWaitMs = 2500;
+static void CALLBACK StopReasonTimerProc ( HWND hWnd, UINT, UINT_PTR idEvent, DWORD )
+{
+	::KillTimer ( hWnd, idEvent );
+	CString text = s_stopReason[0];
+	if ( ! text.IsEmpty () && ! s_stopReason[1].IsEmpty () ) text += _T("\n\n");
+	text += s_stopReason[1];
+	s_stopReason[0].Empty (); s_stopReason[1].Empty ();
+	if ( text.IsEmpty () ) return;
+	CString title;
+	title.LoadString ( IDS_ERROR );
+	GetColorApp()->InMeasureMessageBox ( text, title, MB_OK | MB_ICONERROR );
+}
+
 LRESULT CMainFrame::OnBkgndMeasureStopped(WPARAM wParam, LPARAM lParam)
 {
 	CString * pReason = (CString *) lParam;
 	if ( pReason )
 	{
-		CString title;
-		title.LoadString ( IDS_ERROR );
-		GetColorApp()->InMeasureMessageBox ( *pReason, title, MB_OK | MB_ICONERROR );
+		CString & slot = s_stopReason[ wParam == 1 ? 1 : 0 ];
+		if ( slot != *pReason )		// the same reason twice is said once
+		{
+			if ( ! slot.IsEmpty () ) slot += _T("\n\n");
+			slot += *pReason;
+		}
 		delete pReason;
+		::SetTimer ( m_hWnd, kStopReasonTimer, kStopReasonWaitMs, StopReasonTimerProc );
 	}
 	return 0;
 }

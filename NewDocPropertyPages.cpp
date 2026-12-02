@@ -27,6 +27,8 @@
 #include "RadioExchange.h"
 #include "ArgyllMeterWrapper.h"
 
+extern void ArgyllExcludeActiveGeneratorComPorts();	// ArgyllSensor.cpp
+
 #ifdef _DEBUG
 #undef THIS_FILE
 static char BASED_CODE THIS_FILE[] = __FILE__;
@@ -134,6 +136,9 @@ void CSensorSelectionPropPage::DoDataExchange(CDataExchange* pDX)
 	DDX_Control(pDX, IDC_SENSORCHOICE_COMBO, m_sensorChoiceCtrl);
     if(m_sensorChoiceCtrl.GetCount() == 0)
     {
+        // Shared with CArgyllSensor::Serialize - see ArgyllSensor.cpp.
+        ArgyllExcludeActiveGeneratorComPorts();
+
         std::string errorMessage;
         ArgyllMeterWrapper::ArgyllMeterWrappers argyllMeters = ArgyllMeterWrapper::getDetectedMeters(errorMessage);
         if(!errorMessage.empty())
@@ -145,6 +150,11 @@ void CSensorSelectionPropPage::DoDataExchange(CDataExchange* pDX)
             AddSensor(argyllMeters[i]->getMeterName().c_str(), (int)argyllMeters[i]);
         }
         AddSensor(_T("Simulated sensor"), 1);
+        // Never run on hardware: the list says so. The sensor's own name (GetName) has no
+        // suffix, and the saved default still selects it - CB_SELECTSTRING matches a prefix.
+        CString unverified; unverified.LoadString(IDS_DEVICE_UNVERIFIED);
+        AddSensor(CString(_T("Colorimetry Research CR-100/250/300")) + unverified, 7);
+        AddSensor(CString(_T("Admesy PCM2X / Prometheus")) + unverified, 8);
 #ifdef USE_NON_FREE_CODE //all should run under ArgyllCMS license
         AddSensor(_T("Spyder II"), 2);
         AddSensor(_T("Eye One"), 4);
@@ -258,6 +268,12 @@ LPCSTR CSensorSelectionPropPage::GetThcFileSubDir ( int nSensorID )
 
 		case 6:
 			 return "Etalon_S3";
+
+		case 7:
+			 return "Etalon_CRI";
+
+		case 8:
+			 return "Etalon_Admesy";
 
 		default:
             return "Etalon_Argyll";
