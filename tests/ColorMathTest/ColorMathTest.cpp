@@ -7607,6 +7607,26 @@ static void RunT53()
     if (!DoviStateFromConf("", "1", true) || DoviStateFromConf("", "1", false)
         || !DoviStateFromConf("1", "OK", true) || !DoviStateFromConf("2", "1", true))
         Fail("T53 (e) DV state: an unreadable flag changed the known state");
+    // The stated signal mode decides where a generator reports one. Rampecho 3.0.15, measured
+    // 2026-12-01: "dv" with IS_STD_DOVI alone (standard transport) and with IS_LL_DOVI alone
+    // (Low Latency); "sdr", "hdr10", "hlg" with both flags 0. PGenerator 1.6 answers "None".
+    if (DoviFromSignalMode("dv") != 1 || DoviFromSignalMode("DV") != 1 || DoviFromSignalMode("sdr") != 0
+        || DoviFromSignalMode("hdr10") != 0 || DoviFromSignalMode("hlg") != 0)
+        Fail("T53 (e) signal mode: one of the four words not read");
+    if (DoviFromSignalMode("None") != -1 || DoviFromSignalMode("") != -1 || DoviFromSignalMode(NULL) != -1
+        || DoviFromSignalMode("d") != -1 || DoviFromSignalMode("dvx") != -1 || DoviFromSignalMode("hdr10plus") != -1
+        || DoviFromSignalMode("1") != -1)
+        Fail("T53 (e) signal mode: an unknown reply read as a mode");
+    if (!DoviStateFromStatus("dv", "1", "0", false) || !DoviStateFromStatus("dv", "0", "1", false)
+        || !DoviStateFromStatus("dv", "", "", false))
+        Fail("T53 (e) DV state: a stated Dolby Vision mode not read as Dolby Vision");
+    if (DoviStateFromStatus("sdr", "0", "0", true) || DoviStateFromStatus("hdr10", "0", "0", true)
+        || DoviStateFromStatus("hlg", "0", "0", true) || DoviStateFromStatus("hdr10", "1", "1", true))
+        Fail("T53 (e) DV state: a stated other mode read as Dolby Vision");
+    if (!DoviStateFromStatus("None", "1", "1", false) || DoviStateFromStatus("None", "1", "0", true)
+        || DoviStateFromStatus("None", "0", "0", true) || !DoviStateFromStatus("", "", "1", true)
+        || DoviStateFromStatus("", "", "1", false))
+        Fail("T53 (e) DV state: without a stated mode the both-flags rule not kept");
 
     // (f)
     if (LegalBlackCode(false, 8) != 0 || LegalBlackCode(false, 10) != 0)

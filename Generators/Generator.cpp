@@ -253,8 +253,11 @@ static void PgReadDoviState(SOCKET s)
 {
 	CString a = PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_IS_STD_DOVI"), "GET_PGENERATOR_CONF_IS_STD_DOVI");
 	CString b = PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_IS_LL_DOVI"), "GET_PGENERATOR_CONF_IS_LL_DOVI");
+	// The stated signal mode decides where the generator reports one (Rampecho: its flags name
+	// the transport and are never both set); the flags decide elsewhere (PGenerator 1.6).
+	CString m = PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_SIGNAL_MODE"), "GET_PGENERATOR_CONF_SIGNAL_MODE");
 	// A lost reply must not turn a known DV state off (black would go out as 0 = red field).
-	g_pgenDovi = PGenProtocol::DoviStateFromConf((LPCTSTR)a, (LPCTSTR)b, !!g_pgenDovi) ? TRUE : FALSE;
+	g_pgenDovi = PGenProtocol::DoviStateFromStatus((LPCTSTR)m, (LPCTSTR)a, (LPCTSTR)b, !!g_pgenDovi) ? TRUE : FALSE;
 }
 int CGenerator::PGenBlackCode(int bits) { return PGenProtocol::LegalBlackCode(!!g_pgenDovi, bits); }
 
@@ -397,7 +400,10 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 
 	CString status = _T("SDR");
 	CString doviRow;	// the readout's DoVi mode row; stays empty outside Dolby Vision
-	if (isLLDov == "1" && isStdDov == "1")   // both flags: STD alone is SDR on the wire
+	CString sigMode = PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_SIGNAL_MODE"), "GET_PGENERATOR_CONF_SIGNAL_MODE");
+	// The stated signal mode where there is one, else both flags (STD alone is SDR on the
+	// wire of a PGenerator 1.6) - PGenProtocol::DoviStateFromStatus.
+	if (PGenProtocol::DoviStateFromStatus((LPCTSTR)sigMode, (LPCTSTR)isStdDov, (LPCTSTR)isLLDov, false))
 	{
 		status = _T("Dolby Vision");
 		// Verify / Absolute and Calibrate / Relative behave completely differently,
@@ -649,6 +655,7 @@ int CGenerator::QueryPGeneratorModes(CStringArray& labels, CArray<int,int>& ids,
 	st.isHdr       = atoi((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_IS_HDR"), "GET_PGENERATOR_CONF_IS_HDR"));
 	st.isLLDovi    = atoi((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_IS_LL_DOVI"), "GET_PGENERATOR_CONF_IS_LL_DOVI"));
 	st.isStdDovi   = atoi((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_IS_STD_DOVI"), "GET_PGENERATOR_CONF_IS_STD_DOVI"));
+	st.signalDovi  = PGenProtocol::DoviFromSignalMode((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_SIGNAL_MODE"), "GET_PGENERATOR_CONF_SIGNAL_MODE"));
 	st.eotf        = atoi((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_EOTF"), "GET_PGENERATOR_CONF_EOTF"));
 	st.primaries   = atoi((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_PRIMARIES"), "GET_PGENERATOR_CONF_PRIMARIES"));
 	// -1 = no value (empty or bare "OK:" reply), which atoi would read as 0 = Perceptual
