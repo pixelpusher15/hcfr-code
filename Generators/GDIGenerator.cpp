@@ -2810,7 +2810,9 @@ namespace {
 		for (size_t k = 0; k + 15 <= reply.size(); ++k)
 			if ((BYTE)reply[k] == 0xAB && (BYTE)reply[k + 7] == 0xA2 && (BYTE)reply[k + 8] == 0x80)
 			{
-				int eotf = ((BYTE)reply[k + 10] == 0x87) ? (BYTE)reply[k + 14] : -1;
+				// The EOTF is bits 2-0 of Data Byte 1 (CTA-861-G section 6.9, Dynamic Range and
+				// Mastering InfoFrame); bits 7-3 are reserved and must not change the label.
+				int eotf = ((BYTE)reply[k + 10] == 0x87) ? ((BYTE)reply[k + 14] & 0x07) : -1;
 				CString note; note.Format(_T("HDR slot %d: %s"), slot + 1, (LPCTSTR)SixGEotfName(eotf));
 				MuriTraceNote(note);
 				return eotf;
