@@ -2257,6 +2257,7 @@
 // Next free above every local and remote branch and worktree on 2026-11-17
 // (seveng-dv ends at 60222).
 #define IDS_GEN_PATCH_LOST_RUN_STOPPED  60230
+#define IDS_DEVICE_UNVERIFIED            60233
 #define IDS_GEN_END_BLACK_NOT_SENT       60304
 #define IDC_PROFILE_PANE                1558
 #define IDC_COMBO_DE_TOLERANCE          1549

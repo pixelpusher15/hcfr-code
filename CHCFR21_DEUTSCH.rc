@@ -4326,6 +4326,7 @@ BEGIN
     IDS_GEN_NETWORK_LINK_LOST       "Der Generator antwortet nicht mehr über das Netzwerk.\nPrüfen Sie die Verbindung und wählen Sie Wiederholen, oder Abbrechen, um die Sequenz zu beenden."
     IDS_GEN_PATCH_LOST_RUN_STOPPED  "Das Muster hat den %s nicht erreicht, daher wurden die kontinuierlichen Messungen gestoppt.\nPrüfen Sie die Verbindung zum Generator und starten Sie die Messungen erneut."
     IDS_GEN_END_BLACK_NOT_SENT      "HCFR konnte den %s nicht erreichen, um am Ende des Messlaufs Schwarz anzuzeigen; das letzte Muster ist möglicherweise noch auf dem Bildschirm.\nVerbinden Sie den Generator wieder und zeigen Sie ein schwarzes Muster an, oder schalten Sie das Display aus."
+    IDS_DEVICE_UNVERIFIED           " (nicht verifiziert)"
     IDS_GEN_CONFIGURED              "(konfiguriert)"
     IDS_GEN_DVDO_CONNECTED          "Verbunden mit dem DVDO AVLab TPG an %s (%s) - Testbilder über AA-Volltripel."
     IDS_GEN_DVDO_NO_RESPOND         "%s geöffnet, aber kein DVDO AVLab hat geantwortet - falscher Anschluss, oder Gerät aus?"
