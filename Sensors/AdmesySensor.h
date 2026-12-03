@@ -15,9 +15,10 @@
 // CAdmesySensor: Admesy colorimeters (PCM2X, Prometheus and the rest of the SCPI
 // family), read as tristimulus XYZ.
 //
-// Clean-room implementation from Admesy's published SCPI command set (IEEE 488.2):
-//   *IDN?          -> Manufacturer,Model,Serial,Firmware
-//   :MEASure:XYZ   -> X,Y,Z,Clip,Noise   (Clip 1 = saturated, Noise 1 = low light)
+// Clean-room implementation from Admesy's published SCPI command set (IEEE 488.2), as given
+// in the "PCM2X Operating Manual" 1.0.1 (Admesy, 2025-10-27):
+//   *IDN?          -> {manufacturer_name} {model_name}, e.g. "Admesy B.V. pcm2x" (section 8.1.1)
+//   :MEASure:XYZ   -> X,Y,Z,Clip,Noise   (Clip 1 = saturated, Noise 1 = low light; 8.4.2)
 // No vendor source is used.
 //
 // Transport, chosen at Init, so the owner never has to change drivers:
@@ -46,21 +47,28 @@ public:
 	DECLARE_SERIAL(CAdmesySensor);
 
 	CAdmesySensor();
-	virtual ~CAdmesySensor();
+	virtual ~CAdmesySensor() override;
 
-	virtual void Copy(CSensor* p);
-	virtual void Serialize(CArchive& archive);
+	virtual void Copy(CSensor* p) override;
+	virtual void Serialize(CArchive& archive) override;
 
-	virtual BOOL Init(BOOL bForSimultaneousMeasures);
-	virtual BOOL Release();
-	virtual CColor MeasureColorInternal(const ColorRGBDisplay& aRGBValue);
+	virtual BOOL Init(BOOL bForSimultaneousMeasures) override;
+	virtual BOOL Release() override;
+	// The base's exact signature: CSensor::MeasureColor calls MeasureColorInternal(aRGBValue),
+	// which binds to the two-parameter virtual through its default argument. A one-parameter
+	// declaration only hid it, so the base's noDataColor came back for every reading.
+	// 'override' makes that mistake a compile error.
+	virtual CColor MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int displaymode = 0) override;
 
-	virtual LPCSTR GetStandardSubDir() { return "Etalon_Admesy"; }
+	virtual LPCSTR GetStandardSubDir() override { return "Etalon_Admesy"; }
 
 private:
 	bool Query(const char* cmd, DWORD timeoutMs, CString& reply, CString& error);
 	bool OpenWinUsb();
 	bool UsbTmcQuery(const std::string& tx, DWORD timeoutMs, std::string& rx, CString& error);
+	void UsbTmcAbortBulkIn(unsigned char tag);
+	void UsbTmcDrainBulkIn();
+	void UsbTmcClear();
 	void Close();
 
 	enum Transport { kNone, kSerial, kWinUsb, kVisa };
@@ -70,4 +78,6 @@ private:
 	HANDLE			m_usbFile;				// WinUSB: the device file and its interface handle
 	void*			m_usbIf;
 	unsigned char	m_epIn, m_epOut, m_tag;	// bulk pipes and the USBTMC bTag (1-255)
+	unsigned short	m_inMaxPacket;			// Bulk-IN wMaxPacketSize: a shorter packet ends a transfer
+	unsigned char	m_ifNum;				// USBTMC interface number (wIndex of the interface requests)
 };

@@ -33,8 +33,12 @@ static char THIS_FILE[]=__FILE__;
 #define new DEBUG_NEW
 #endif
 
+extern BOOL g_bTerminateThread;		// set when the user stops a continuous measure (datasetdoc.cpp)
+
 namespace
 {
+	CString LS(UINT id) { CString s; s.LoadString(id); return s; }
+
 	const char* const kDevice = "Admesy";
 	const char* const kTitle  = "Admesy";
 	const char* const kUsbTag = "VID_23CF";
@@ -75,7 +79,10 @@ namespace
 		{
 			if (dll) return true;
 			UINT oldMode = SetErrorMode(SEM_NOOPENFILEERRORBOX);
-			dll = LoadLibraryA("visa32.dll");
+			// From the system directory only (SysWOW64 for this 32-bit process, where a VISA
+			// installation puts its 32-bit visa32.dll): never a same-named DLL from the
+			// current directory or the application folder.
+			dll = LoadLibraryExA("visa32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
 			SetErrorMode(oldMode);
 			if (!dll) return false;
 			OpenDefaultRM = (PFN_viOpenDefaultRM)GetProcAddress(dll, "viOpenDefaultRM");
@@ -129,7 +136,7 @@ namespace
 IMPLEMENT_SERIAL(CAdmesySensor, COneDeviceSensor, 1);
 
 CAdmesySensor::CAdmesySensor() : m_transport(kNone), m_visaRm(0), m_visaVi(0),
-	m_usbFile(INVALID_HANDLE_VALUE), m_usbIf(NULL), m_epIn(0), m_epOut(0), m_tag(0)
+	m_usbFile(INVALID_HANDLE_VALUE), m_usbIf(NULL), m_epIn(0), m_epOut(0), m_tag(0), m_inMaxPacket(64), m_ifNum(0)
 {
 	SetName(_T("Admesy PCM2X / Prometheus"));
 	m_port.m_bQuiet = TRUE;
@@ -202,12 +209,13 @@ bool CAdmesySensor::OpenWinUsb()
 	USB_INTERFACE_DESCRIPTOR id;
 	memset(&id, 0, sizeof(id));
 	WinUsb_QueryInterfaceSettings(wi, 0, &id);
+	m_ifNum = id.bInterfaceNumber;
 	m_epIn = m_epOut = 0;
 	for (UCHAR i = 0; i < id.bNumEndpoints; ++i)
 	{
 		WINUSB_PIPE_INFORMATION pi;
 		if (!WinUsb_QueryPipe(wi, 0, i, &pi) || pi.PipeType != UsbdPipeTypeBulk) continue;
-		if (USB_ENDPOINT_DIRECTION_IN(pi.PipeId)) { if (!m_epIn) m_epIn = pi.PipeId; }
+		if (USB_ENDPOINT_DIRECTION_IN(pi.PipeId)) { if (!m_epIn) { m_epIn = pi.PipeId; if (pi.MaximumPacketSize) m_inMaxPacket = pi.MaximumPacketSize; } }
 		else if (!m_epOut) m_epOut = pi.PipeId;
 	}
 	CString s;
@@ -222,6 +230,105 @@ bool CAdmesySensor::OpenWinUsb()
 	}
 	m_transport = kWinUsb;
 	return true;
+}
+
+// Read and log whatever is waiting on Bulk-IN until a short or empty packet ends it, or
+// nothing arrives for 200 ms. Used after an abort, so a reply that arrives late cannot be
+// read as the answer to the next request and leave every later reading one message behind.
+void CAdmesySensor::UsbTmcDrainBulkIn()
+{
+	WINUSB_INTERFACE_HANDLE wi = (WINUSB_INTERFACE_HANDLE)m_usbIf;
+	ULONG ms = 200;
+	WinUsb_SetPipePolicy(wi, m_epIn, PIPE_TRANSFER_TIMEOUT, sizeof(ms), &ms);
+	std::vector<BYTE> buf(12 + kMaxIn + 64);
+	std::string stale;
+	for (int i = 0; i < 64; ++i)
+	{
+		ULONG got = 0;
+		if (!WinUsb_ReadPipe(wi, m_epIn, &buf[0], (ULONG)buf.size(), &got, NULL)) break;
+		stale.append((const char*)&buf[0], got);
+		if (got == 0 || (got % m_inMaxPacket) != 0) break;		// short packet: transfer complete
+	}
+	if (!stale.empty())
+	{
+		DeviceTranscriptBytes(kDevice, "RX", stale);
+		Note(_T("USBTMC: discarded the Bulk-IN bytes above after the abort"));
+	}
+}
+
+// Abort a Bulk-IN transfer that timed out, per USB-IF USBTMC 1.0 section 4.2.1.4
+// (INITIATE_ABORT_BULK_IN) and 4.2.1.5 (CHECK_ABORT_BULK_IN_STATUS). Both are class
+// requests to the Bulk-IN endpoint (bmRequestType 0xA2). INITIATE carries the bTag of the
+// transfer and answers USBTMC_status + bTag; on STATUS_SUCCESS (0x01) the host reads Bulk-IN
+// until a short packet, then asks CHECK until it stops answering STATUS_PENDING (0x02),
+// reading Bulk-IN again whenever bmAbortBulkIn.D0 says data is still queued.
+// STATUS_TRANSFER_NOT_IN_PROGRESS (0x81) means the transfer had already ended: whatever it
+// sent is still drained. This changes no instrument setting.
+void CAdmesySensor::UsbTmcAbortBulkIn(unsigned char tag)
+{
+	WINUSB_INTERFACE_HANDLE wi = (WINUSB_INTERFACE_HANDLE)m_usbIf;
+	WinUsb_AbortPipe(wi, m_epIn);		// cancel the host side first
+	WINUSB_SETUP_PACKET sp;
+	sp.RequestType = 0xA2; sp.Request = 3 /*INITIATE_ABORT_BULK_IN*/; sp.Value = tag; sp.Index = m_epIn; sp.Length = 2;
+	BYTE r[8] = { 0 };
+	ULONG n = 0;
+	BOOL ok = WinUsb_ControlTransfer(wi, sp, r, 2, &n, NULL);
+	CString s;
+	s.Format(_T("USBTMC: INITIATE_ABORT_BULK_IN tag %u -> %s status 0x%02X"), (unsigned)tag, ok ? _T("ok") : _T("failed"), (unsigned)r[0]);
+	Note(s);
+	UsbTmcDrainBulkIn();
+	if (ok && n >= 1 && r[0] == 0x01)
+	{
+		for (int i = 0; i < 20; ++i)
+		{
+			sp.Request = 4 /*CHECK_ABORT_BULK_IN_STATUS*/; sp.Value = 0; sp.Length = 8;
+			memset(r, 0, sizeof(r)); n = 0;
+			if (!WinUsb_ControlTransfer(wi, sp, r, 8, &n, NULL) || n < 2) break;
+			if (r[0] != 0x02) break;			// no longer pending
+			if (r[1] & 0x01) UsbTmcDrainBulkIn();	// the device still holds data for the host
+			else Sleep(50);
+		}
+		s.Format(_T("USBTMC: CHECK_ABORT_BULK_IN_STATUS -> status 0x%02X"), (unsigned)r[0]);
+		Note(s);
+	}
+	// The abort ends the transfer the host gave up on, but not the work behind it: a
+	// :MEASure:XYZ still integrating would finish after the abort and be handed to the next
+	// request as its answer. A clear drops the device's input and output buffers.
+	UsbTmcClear();
+}
+
+// USBTMC 1.0 section 4.2.1.6 INITIATE_CLEAR (bRequest 5) and 4.2.1.7 CHECK_CLEAR_STATUS
+// (bRequest 6), both class requests to the interface (bmRequestType 0xA1). INITIATE_CLEAR
+// answers USBTMC_status (STATUS_SUCCESS 0x01 when the clear started); CHECK_CLEAR_STATUS
+// answers USBTMC_status and bmClear, STATUS_PENDING (0x02) while the device is still
+// clearing, with bmClear.D0 = 1 when it wants the host to read Bulk-IN meanwhile. When the
+// clear has completed, the host clears the Bulk-OUT halt (the note to 4.2.1.6), which
+// WinUsb_ResetPipe sends as CLEAR_FEATURE(ENDPOINT_HALT). Bounded: at most 40 polls.
+// This drops pending I/O; it changes no instrument setting.
+void CAdmesySensor::UsbTmcClear()
+{
+	WINUSB_INTERFACE_HANDLE wi = (WINUSB_INTERFACE_HANDLE)m_usbIf;
+	WINUSB_SETUP_PACKET sp;
+	sp.RequestType = 0xA1; sp.Request = 5 /*INITIATE_CLEAR*/; sp.Value = 0; sp.Index = m_ifNum; sp.Length = 1;
+	BYTE r[2] = { 0 };
+	ULONG n = 0;
+	BOOL ok = WinUsb_ControlTransfer(wi, sp, r, 1, &n, NULL);
+	CString s;
+	s.Format(_T("USBTMC: INITIATE_CLEAR -> %s status 0x%02X"), ok ? _T("ok") : _T("failed"), (unsigned)r[0]);
+	Note(s);
+	if (!(ok && n >= 1 && r[0] == 0x01)) return;
+	for (int i = 0; i < 40; ++i)
+	{
+		sp.Request = 6 /*CHECK_CLEAR_STATUS*/; sp.Length = 2;
+		r[0] = r[1] = 0; n = 0;
+		if (!WinUsb_ControlTransfer(wi, sp, r, 2, &n, NULL) || n < 1) break;
+		if (r[0] != 0x02) break;			// no longer pending
+		if (n >= 2 && (r[1] & 0x01)) UsbTmcDrainBulkIn();
+		else Sleep(50);
+	}
+	s.Format(_T("USBTMC: CHECK_CLEAR_STATUS -> status 0x%02X"), (unsigned)r[0]);
+	Note(s);
+	WinUsb_ResetPipe(wi, m_epOut);		// CLEAR_FEATURE(ENDPOINT_HALT) on Bulk-OUT, per 4.2.1.6
 }
 
 bool CAdmesySensor::UsbTmcQuery(const std::string& tx, DWORD timeoutMs, std::string& rx, CString& error)
@@ -264,13 +371,16 @@ bool CAdmesySensor::UsbTmcQuery(const std::string& tx, DWORD timeoutMs, std::str
 		{
 			error.Format(_T("WinUSB read failed or timed out after %lu ms (Windows error %lu)"),
 				(unsigned long)timeoutMs, (unsigned long)GetLastError());
-			WinUsb_AbortPipe(wi, m_epIn);
-			WinUsb_ResetPipe(wi, m_epIn);
+			UsbTmcAbortBulkIn(m_tag);		// so a late reply cannot answer the next request
 			return false;
 		}
 		if (got < 12 || buf[0] != kDevDepMsgIn || buf[1] != m_tag || buf[2] != (BYTE)~m_tag)
 		{
 			error.Format(_T("USBTMC: unexpected response header (%lu bytes)"), (unsigned long)got);
+			// Out of step with the probe (a message that belongs to another request): drop
+			// what is queued on both sides before failing, so the next read starts clean.
+			UsbTmcDrainBulkIn();
+			UsbTmcClear();
 			return false;
 		}
 		ULONG size = buf[4] | (buf[5] << 8) | (buf[6] << 16) | ((ULONG)buf[7] << 24);
@@ -327,8 +437,17 @@ bool CAdmesySensor::Query(const char* cmd, DWORD timeoutMs, CString& reply, CStr
 		DWORD start = GetTickCount();
 		while (GetTickCount() - start < timeoutMs)
 		{
+			if (g_bTerminateThread) break;
 			BYTE b;
-			if (!m_port.ReadByte(b)) continue;
+			if (!m_port.ReadByte(b))		// one read times out after ~100 ms
+			{
+				// A read that fails at once usually means the port went away; ClearCommError
+				// then fails too. Otherwise never spin.
+				DWORD errs = 0; COMSTAT st;
+				if (!ClearCommError(m_port.hComm, &errs, &st)) break;
+				Sleep(1);
+				continue;
+			}
 			rx.push_back((char)b);
 			if (b == '\n') break;
 		}
@@ -356,6 +475,7 @@ BOOL CAdmesySensor::Init(BOOL bForSimultaneousMeasures)
 
 	// Which Windows driver owns the probe is the first fact a field report needs.
 	CString drivers = UsbDescribeDrivers(kUsbTag);
+	drivers.Replace(_T("\r\n"), _T(" | "));		// one transcript line, whatever the device count
 	Note(drivers.IsEmpty() ? CString(_T("no present USB device with VID_23CF")) : _T("USB: ") + drivers);
 
 	CString com = GetConfig()->GetProfileString("AdmesySensor", "ComPort", "");
@@ -420,20 +540,16 @@ BOOL CAdmesySensor::Init(BOOL bForSimultaneousMeasures)
 
 	if (m_transport == kNone)
 	{
-		GetColorApp()->InMeasureMessageBox(_T("No Admesy probe could be reached.\n")
-			_T("Over USB, HCFR uses Admesy's libusbtmc driver, and no other program may have the probe open. ")
-			_T("If the probe uses NI-VISA instead, switch it to Admesy's driver in Device Manager; or, if you hold your own ")
-			_T("NI-VISA license (NI requires one for use with non-NI software), set [AdmesySensor] UseVisa=1 in ColorHCFR.ini.\n")
-			_T("For RS-232, set [AdmesySensor] ComPort=COMx (and Baud) in ColorHCFR.ini.\n")
-			_T("DeviceTranscript.log, next to ColorHCFR.log, records what was found."), kTitle, MB_ICONERROR | MB_OK);
+		GetColorApp()->InMeasureMessageBox(LS(IDS_ADMESY_NOT_REACHED), kTitle, MB_ICONERROR | MB_OK);
 		return FALSE;
 	}
 
 	CString idn, err;
-	if (!Query("*IDN?", 3000, idn, err))
+	if (!Query("*IDN?", 3000, idn, err))		// manual 8.1.1
 	{
 		Close();
-		GetColorApp()->InMeasureMessageBox(_T("The Admesy probe did not identify itself:\n") + err, kTitle, MB_ICONERROR | MB_OK);
+		CString msg; msg.Format(LS(IDS_ADMESY_NO_IDENTIFY), (LPCTSTR)err);
+		GetColorApp()->InMeasureMessageBox(msg, kTitle, MB_ICONERROR | MB_OK);
 		return FALSE;
 	}
 	Note(_T("identity ") + idn);
@@ -446,16 +562,26 @@ BOOL CAdmesySensor::Release()
 	return COneDeviceSensor::Release();
 }
 
-CColor CAdmesySensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue)
+CColor CAdmesySensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int /*displaymode*/)
 {
+	// A failed read reports itself through the measure validity and the error string, which
+	// the sweep turns into its Abort/Retry/Ignore box ("An error occurred:" + this text).
+	// A box from here as well would stack a second modal box on every failed patch.
+	SetMeasureValidity(TRUE);
+	SetErrorString(CString());
 	if (m_transport == kNone && !Init(FALSE))
+	{
+		SetMeasureValidity(FALSE);
 		return noDataColor;
+	}
 
 	DWORD measureMs = (DWORD)GetConfig()->GetProfileInt("AdmesySensor", "MeasureTimeoutMs", 30000);
 	CString reply, err;
-	if (!Query(":MEASure:XYZ", measureMs, reply, err))
+	if (!Query(":MEASure:XYZ", measureMs, reply, err))		// manual 8.4.2
 	{
-		GetColorApp()->InMeasureMessageBox(_T("The Admesy probe did not return a measurement:\n") + err, kTitle, MB_ICONERROR | MB_OK);
+		CString msg; msg.Format(LS(IDS_ADMESY_NO_MEASUREMENT), (LPCTSTR)err);
+		SetMeasureValidity(FALSE);
+		SetErrorString(msg);
 		return noDataColor;
 	}
 	std::vector<CString> f = SplitCsv(reply);
@@ -464,8 +590,9 @@ CColor CAdmesySensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue)
 		sscanf_s((LPCSTR)f[2], "%lf", &Z) != 1)
 	{
 		Note(_T("could not read X,Y,Z,Clip,Noise from \"") + reply + _T("\""));
-		GetColorApp()->InMeasureMessageBox(_T("The Admesy probe answered with something that is not a measurement:\n") + reply,
-			kTitle, MB_ICONERROR | MB_OK);
+		CString msg; msg.Format(LS(IDS_ADMESY_NOT_MEASUREMENT), (LPCTSTR)reply);
+		SetMeasureValidity(FALSE);
+		SetErrorString(msg);
 		return noDataColor;
 	}
 	// Clip = saturated: the reading is wrong and is discarded. Noise = low light: a warning
@@ -477,8 +604,8 @@ CColor CAdmesySensor::MeasureColorInternal(const ColorRGBDisplay& aRGBValue)
 	Note(s);
 	if (clip)
 	{
-		GetColorApp()->InMeasureMessageBox(_T("The Admesy probe reports saturation (Clip) on this patch; the reading was discarded."),
-			kTitle, MB_ICONWARNING | MB_OK);
+		SetMeasureValidity(FALSE);
+		SetErrorString(LS(IDS_ADMESY_CLIP));
 		return noDataColor;
 	}
 	return CColor(X, Y, Z);
