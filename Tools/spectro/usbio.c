@@ -87,14 +87,17 @@ static int icoms_usb_wait_io(
 
 /* Include the USB implementation dependent function implementations */
 #ifdef NT
-# if !defined(EN_LIBUSB0) && !defined(EN_USBDK)
-#  error "One or both of USE_LIBUSB0 and USE_USBDK must be set in Jamtop!"
+# if !defined(EN_LIBUSB0) && !defined(EN_USBDK) && !defined(EN_WINUSB)
+#  error "At least one of EN_LIBUSB0, EN_USBDK, or EN_WINUSB must be defined!"
 # endif
 # ifdef EN_LIBUSB0
 #  include "usbio_w0.c"		/* libusb0.sys based */
 # endif
 # ifdef EN_USBDK
 #  include "usbio_dk.c"		/* UsbDk based */
+# endif
+# ifdef EN_WINUSB
+#  include "usbio_wu.c"		/* Native Windows WinUSB based */
 # endif
 # include "usbio_nt.c"		/* multiplexing shims */
 #endif
