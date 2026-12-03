@@ -399,7 +399,9 @@ void ArgyllExcludeActiveGeneratorComPorts()
     }
     // Likewise an Admesy probe on RS-232 (AdmesySensor), while it is the configured sensor.
     // Over USB it is not a COM port.
-    if (GetConfig()->GetProfileString("Defaults", "Sensor", "") == _T("Admesy PCM2X / Prometheus"))
+    // Matched as a prefix: the remembered choice is the list entry's text, which carries a
+    // localized "(unverified)" suffix while the driver is unproven on hardware.
+    if (GetConfig()->GetProfileString("Defaults", "Sensor", "").Find(_T("Admesy PCM2X / Prometheus")) == 0)
     {
         CString admCom = GetConfig()->GetProfileString("AdmesySensor", "ComPort", "");
         if (!admCom.IsEmpty()) genPorts.push_back((LPCSTR)admCom);
