@@ -389,7 +389,9 @@ void ArgyllExcludeActiveGeneratorComPorts()
     // or the one Windows gave its USB vendor id - the same lookup CCRISensor::Init makes.
     // Gated like the generators above: only while it is the configured sensor (the new-
     // document wizard's remembered choice), so a stale key cannot hide a real meter.
-    if (GetConfig()->GetProfileString("Defaults", "Sensor", "") == _T("Colorimetry Research CR-100/250/300"))
+    // Matched as a prefix: the remembered choice is the list entry's text, which carries a
+    // localized "(unverified)" suffix while the driver is unproven on hardware.
+    if (GetConfig()->GetProfileString("Defaults", "Sensor", "").Find(_T("Colorimetry Research CR-100/250/300")) == 0)
     {
         CString criCom = GetConfig()->GetProfileString("CRISensor", "ComPort", "");
         if (criCom.IsEmpty()) criCom = UsbFindComPort("VID_2799");
