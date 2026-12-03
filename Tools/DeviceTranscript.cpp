@@ -23,17 +23,19 @@ namespace
 	// Callers include the generator's status worker thread as well as the UI and
 	// measurement threads, so every append is serialized.
 	CRITICAL_SECTION s_cs;
-	bool s_csInit = false;
-	LONG s_csOnce = 0;
+	INIT_ONCE s_csOnce = INIT_ONCE_STATIC_INIT;
 
+	BOOL CALLBACK InitLock(PINIT_ONCE, PVOID, PVOID*)
+	{
+		InitializeCriticalSection(&s_cs);
+		return TRUE;
+	}
+
+	// The first caller initializes the lock; any caller racing it waits inside
+	// InitOnceExecuteOnce instead of spinning on a flag.
 	void Lock()
 	{
-		if (InterlockedCompareExchange(&s_csOnce, 1, 0) == 0)
-		{
-			InitializeCriticalSection(&s_cs);
-			s_csInit = true;
-		}
-		while (!s_csInit) Sleep(0);
+		InitOnceExecuteOnce(&s_csOnce, InitLock, NULL, NULL);
 		EnterCriticalSection(&s_cs);
 	}
 
