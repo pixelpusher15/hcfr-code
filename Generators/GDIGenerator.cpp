@@ -614,7 +614,8 @@ CString CGDIGenerator_MuriKey(LPCSTR muriKey);
 const char* CGDIGenerator_MuriModelName();
 const char* CGDIGenerator_MuriModelNameOf(int model);
 static int MuriSessionColorSpace();
-static bool MuriRunStartTiming(CString& msgOut);	// the stored resolution, when the device is in another (below)
+static bool MuriProveAtRunStart(bool useNet, const CString& ip, const CString& comPort, int& timingOut);	// SEVEN-G run-start proof (below)
+static bool MuriRunStartTiming(CString& msgOut, const int* timingRead = NULL);	// the stored resolution, when the device is in another (below)
 
 BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 {
@@ -780,6 +781,25 @@ BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 			MuriSetTcpPort((m_muriTcpPort > 0) ? m_muriTcpPort : 23);	// raw-TCP port for colour patches
 			BOOL connected = MuriConnect(m_muriUseNetwork != 0, m_muriIp, m_muriComPort);
 			SixGStartSweep();		// the SIX-G's first patch must be answered - see SixGCmdRgbTriplet
+			// SEVEN-G: a normal patch is write-only, so an open port (or an adopted address) is not
+			// a device - with the wrong COM port selected and something on it that takes bytes, every
+			// patch would be "sent" and the run would measure whatever is on screen. Before the run
+			// sends anything, the device must answer the timing read (MuriProveAtRunStart); if it does
+			// not, Init fails with the connect box below. The value read serves MuriRunStartTiming, so
+			// the timing is still read once per run. The SIX-G keeps its own proof, the first patch of
+			// the sweep (SixGCmdRgbTriplet). [Debug] MuriProveAtInit=0 is the escape for a device that
+			// turns out not to answer the read in some state: the run then starts unproven, as before.
+			int proofTiming = -1;
+			bool proofRead = false;
+			if ( connected && m_nDisplayMode == DISPLAY_MURIDEO && GetConfig()->GetProfileInt("Debug", "MuriProveAtInit", 1) != 0 )
+			{
+				proofRead = true;
+				if ( ! MuriProveAtRunStart(m_muriUseNetwork != 0, m_muriIp, m_muriComPort, proofTiming) )
+				{
+					MuriDisconnect();		// release what MuriConnect opened (the serial port)
+					connected = FALSE;		// the IDS_GEN_MURI_INIT_FAIL box below, once (m_initShowedError)
+				}
+			}
 			// MuriColorSpaceId absent: nothing in this configuration ever told the device a color
 			// space, so ask the device for the one it is in and re-assert THAT with every patch.
 			// Session only, never persisted - it is the device's state, not a choice made here.
@@ -814,7 +834,7 @@ BOOL CGDIGenerator::Init(UINT nbMeasure, bool isSpecial)
 				CString msg;
 				// First the resolution: the stored one goes back when the device is in another
 				// (MuriRunStartTiming); it leaves Dolby Vision for that, and the step below engages again.
-				if ( ! MuriRunStartTiming(msg) )
+				if ( ! MuriRunStartTiming(msg, proofRead ? &proofTiming : NULL) )
 				{
 					if ( msg.IsEmpty() )
 						msg = LS(m_nDisplayMode == DISPLAY_SIXG ? IDS_GEN_SIXG_INIT_FAIL : IDS_GEN_MURI_INIT_FAIL);
@@ -4739,6 +4759,51 @@ static bool MuriApplyRead(const int shown[5], int dev[5], bool send[5])
 	MuriTraceNote(note);
 	return any;
 }
+// Run start (CGDIGenerator::Init), SEVEN-G: prove that the device is on the far end before the
+// run sends it anything. A normal 0x008C patch is write-only, and MuriConnect proves nothing:
+// the network arm only records the address, and an open COM port says nothing about what is
+// attached (a wrong port with another device on it takes every byte). The proof is the read
+// MuriRunStartTiming makes, on the transport MuriConnect selected: serial, the 0x8061 timing
+// read (an 0xAB-framed answer, as MuriSerialIdentify and the settings Apply ask it); network,
+// the WebReq.CGI VIDEOGEN status (MuriReadDevState), which must carry at least one field a
+// Murideo reports - any web server answers HTTP, so a body alone is not the device. Read-only:
+// nothing the device holds changes. One retry after a short pause; a serial write that failed
+// released the port (MuriSerialXfer), so the retry reopens it first. timingOut is the timing
+// read (-1 when the device answered without reporting one) for MuriRunStartTiming. Returns
+// false when neither attempt was answered, with a transcript note; Init then fails.
+static bool MuriProveAtRunStart(bool useNet, const CString& ip, const CString& comPort, int& timingOut)
+{
+	CSingleLock lock ( &s_genSerialLock, TRUE );
+	timingOut = -1;
+	for (int attempt = 0; attempt < 2; ++attempt)
+	{
+		if (attempt == 1)
+		{
+			Sleep(300);
+			if (!s_muriUseNet && !s_muriOpen && !MuriConnect(useNet, ip, comPort)) break;
+		}
+		if (!s_muriUseNet)
+		{
+			timingOut = MuriSerialReadValue(0x8061);
+			if (timingOut >= 0) return true;
+		}
+		else
+		{
+			MuriDevState st;
+			if (MuriReadDevState(st) && (st.timing >= 0 || st.cs >= 0 || st.depth >= 0 || st.hdr >= 0 || st.gamut >= 0))
+			{
+				timingOut = st.timing;
+				return true;
+			}
+		}
+	}
+	timingOut = -1;
+	MuriTraceNote(s_muriUseNet
+		? _T("Run start: the identity read (VIDEOGEN status) went unanswered twice - the run does not start")
+		: _T("Run start: the identity read (0x8061 timing) went unanswered twice - the run does not start"));
+	return false;
+}
+
 // Run start (CGDIGenerator::Init): the resolution the device is in against the one stored for it.
 // A built-in pattern picked on the generator - at its front panel or web page, to aim a probe -
 // can carry its own timing: pattern 40 took a SEVEN-G from 2160p 23.98 to 1080p 60, and the
@@ -4756,13 +4821,17 @@ static bool MuriApplyRead(const int shown[5], int dev[5], bool send[5])
 // can take 15 s, and its user raises the key).
 // Returns false with msgOut when the device did not take the command or could not leave Dolby
 // Vision; the run does not start. A change made on the generator DURING a run is not seen.
-static bool MuriRunStartTiming(CString& msgOut)
+// timingRead: the timing Init's run-start proof already read (MuriProveAtRunStart; -1 when
+// the device answered without reporting one), so the device is not asked twice. NULL: read it.
+static bool MuriRunStartTiming(CString& msgOut, const int* timingRead)
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
 	const int want = GetConfig()->GetProfileInt("GDIGenerator", CGDIGenerator_MuriKey("MuriTimingId"), -1);
 	if (want < 0) return true;
 	int have = -1;
-	if (!s_muriUseNet)
+	if (timingRead)
+		have = *timingRead;
+	else if (!s_muriUseNet)
 		have = MuriSerialReadValue(0x8061);
 	else
 	{
