@@ -375,7 +375,8 @@ instType inst_enum(char *name) {
 		return instSpyderX;
 	else if (strcmp(name, "Datacolor SpyderX2") == 0)
 		return instSpyderX2;
-	else if (strcmp(name, "GretagMacbeth Spyder 2024") == 0)
+	else if (strcmp(name, "Datacolor Spyder 2024") == 0
+	      || strcmp(name, "GretagMacbeth Spyder 2024") == 0)
 		return instSpyder2024;
 	else if (strcmp(name, "GretagMacbeth Huey") == 0)
 		return instHuey;
