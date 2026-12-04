@@ -154,6 +154,7 @@ void CSensorSelectionPropPage::DoDataExchange(CDataExchange* pDX)
         // suffix, and the saved default still selects it - CB_SELECTSTRING matches a prefix.
         CString unverified; unverified.LoadString(IDS_DEVICE_UNVERIFIED);
         AddSensor(CString(_T("Colorimetry Research CR-100/250/300")) + unverified, 7);
+        AddSensor(CString(_T("Admesy PCM2X / Prometheus")) + unverified, 8);
 #ifdef USE_NON_FREE_CODE //all should run under ArgyllCMS license
         AddSensor(_T("Spyder II"), 2);
         AddSensor(_T("Eye One"), 4);
@@ -270,6 +271,9 @@ LPCSTR CSensorSelectionPropPage::GetThcFileSubDir ( int nSensorID )
 
 		case 7:
 			 return "Etalon_CRI";
+
+		case 8:
+			 return "Etalon_Admesy";
 
 		default:
             return "Etalon_Argyll";
