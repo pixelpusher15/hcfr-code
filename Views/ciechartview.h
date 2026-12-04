@@ -234,6 +234,10 @@ protected:
 	double	m_chartdE10;
 	BOOL	m_chartSelValid;
 	ColorXYZ	m_chartSel;
+	// CMeasure::SweepShownGeneration at the last full DrawChart: a sweep that
+	// has started a series since then makes the next realtime pass a full
+	// render (OnUpdate), so the series' previous readings leave the chart.
+	unsigned int	m_chartSweepGen;
 
 	// Pinch-to-zoom state: distance between the two touch points and the
 	// zoom factor captured when the gesture began (GF_BEGIN).

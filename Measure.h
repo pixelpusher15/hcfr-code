@@ -149,6 +149,7 @@ struct CSatLevelSet
 
 
 #include "FailedReadingRule.h"
+#include "SweepShownRule.h"
 
 class CMeasure : public CObject
 {
@@ -235,6 +236,20 @@ public:
 	// left as it was; MeasureAllSaturationScales wipes it at its start but reads
 	// the color checker only in its last leg, and never with bPrimaryOnly).
 	BOOL	m_bCCSweepLive;
+	// What the CIE chart shows of the series a running sweep measures
+	// (libHCFR/SweepShownRule.h): the series it has started and the slots it
+	// has written with a passed reading in this run. The sweeps record it
+	// (BeginSeries where a series starts, NoteWritten beside each live-array
+	// write); SweepActiveGuard resets it when a sweep starts and on every exit,
+	// so outside a sweep nothing is filtered. Written only by the sweeps and the
+	// guard; the chart reads it through the two functions below.
+	SweepShownRule::State	m_sweepShown;
+	// Whether the CIE chart draws slot 'slot' of 'series' (a SweepShownRule
+	// series): always outside a sweep (m_binMeasure off).
+	bool SweepSlotShown ( int series, int slot ) const { return m_sweepShown.SlotShown ( m_binMeasure != FALSE, series, slot ); }
+	// Changes each time a sweep starts a series: a chart rendered before it
+	// still shows that series' previous readings.
+	unsigned int SweepShownGeneration () const { return m_sweepShown.Generation (); }
 	volatile BOOL	m_bAbortSweep;
 	BOOL	bDisplayRT;
 	UINT	m_bpreV10;
