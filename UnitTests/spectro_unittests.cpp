@@ -1,6 +1,7 @@
 #include <cppunit/config/SourcePrefix.h>
 #include <cppunit/extensions/HelperMacros.h>
 #include <cstddef>
+#include <cstring>
 #ifndef SALONEINSTLIB
 #define SALONEINSTLIB
 #endif
@@ -23,6 +24,7 @@ class THIS_TEST_CASE : public CPPUNIT_NS::TestFixture
     CPPUNIT_TEST_SUITE(THIS_TEST_CASE);
     CPPUNIT_TEST( floatConversion );
     CPPUNIT_TEST( spyd2024CalInfoBounds );
+    CPPUNIT_TEST( spyder2024InstEnumRoundTrip );
     CPPUNIT_TEST_SUITE_END();
 
 public:
@@ -45,6 +47,14 @@ protected:
         const size_t calSlots = sizeof(((spydX2 *)0)->cinfo) / sizeof(SpX2calinfo);
         CPPUNIT_ASSERT( calSlots >= (size_t)SPYD2024_NOCALIBS );
         CPPUNIT_ASSERT( offsetof(spydX2, ix) >= offsetof(spydX2, cinfo) + sizeof(SpX2calinfo) * (size_t)SPYD2024_NOCALIBS );
+    }
+
+    void spyder2024InstEnumRoundTrip()
+    {
+        CPPUNIT_ASSERT_EQUAL( 0, strcmp("Datacolor Spyder 2024", inst_name(instSpyder2024)) );
+        CPPUNIT_ASSERT_EQUAL( instSpyder2024, inst_enum((char *)"Datacolor Spyder 2024") );
+        CPPUNIT_ASSERT_EQUAL( instSpyder2024, inst_enum((char *)"GretagMacbeth Spyder 2024") );
+        CPPUNIT_ASSERT_EQUAL( instSpyder2024, inst_enum(inst_name(instSpyder2024)) );
     }
 };
 

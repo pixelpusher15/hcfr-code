@@ -12368,6 +12368,195 @@ static void RunT64()
     T64Itp::CheckWhiteIndependence();
 }
 
+#include "../../libHCFR/SweepShownRule.h"
+
+//////////////////////////////////////////////////////////////////////////
+// T71 - what the CIE diagram shows of a series while a sweep measures it
+// (libHCFR/SweepShownRule.h). Pure assertions, no golden file.
+//
+// The defect: during a saturation sweep the chart kept the previous run's
+// points of the series being measured and added the new ones beside them,
+// so a step showed twice until the sweep ended. Before the fix every slot of
+// every series was drawn whatever the sweep state, i.e. IsShown was "true"
+// for every input; the hidden cases below fail against that. The chart
+// re-renders once when a series starts because the generation changes; a
+// rule without that change leaves the retained chart, old points and all.
+namespace T71Shown
+{
+    using namespace SweepShownRule;
+
+    // A slot count for the synthetic sweeps: HCFR's default saturation steps.
+    const int kSteps = 5;
+
+    static void Expect(bool got, bool want, const char * what, int series, int slot)
+    {
+        if (got != want)
+            Fail("T71 %s: series %d slot %d shown=%d, expected %d", what, series, slot, (int)got, (int)want);
+    }
+
+    // The decision itself, every input.
+    static void CheckTruthTable()
+    {
+        struct Row { bool running, started, written, shown; } rows[] =
+        {
+            { false, false, false, true  },     // no sweep: everything shows
+            { false, false, true,  true  },
+            { false, true,  false, true  },     // after the sweep: kept readings show
+            { false, true,  true,  true  },
+            { true,  false, false, true  },     // a series the sweep has not started
+            { true,  false, true,  true  },
+            { true,  true,  false, false },     // the previous run's reading: hidden
+            { true,  true,  true,  true  },     // this run's reading
+        };
+        for (int k = 0; k < (int)(sizeof(rows) / sizeof(rows[0])); k++)
+        {
+            bool got = IsShown(rows[k].running, rows[k].started, rows[k].written);
+            if (got != rows[k].shown)
+                Fail("T71 IsShown(running %d, started %d, written %d) = %d, expected %d",
+                     (int)rows[k].running, (int)rows[k].started, (int)rows[k].written, (int)got, (int)rows[k].shown);
+        }
+    }
+
+    // A fresh state filters nothing, running or not.
+    static void CheckFresh()
+    {
+        State st;
+        if (st.Generation() != 0)
+            Fail("T71 fresh generation %u, expected 0", st.Generation());
+        for (int s = 0; s < SERIES_COUNT; s++)
+            for (int i = 0; i < kSteps; i++)
+            {
+                Expect(st.SlotShown(true, s, i), true, "fresh, running", s, i);
+                Expect(st.SlotShown(false, s, i), true, "fresh, idle", s, i);
+            }
+    }
+
+    // A single-color saturation sweep (MeasureRedSatScale): red starts, its
+    // slots appear as they are read; slot 3 fails and keeps the previous
+    // reading, which stays hidden mid-sweep and shows again at the end.
+    static void CheckSingleSeries()
+    {
+        State st;
+        st.BeginSeries(SAT_RED);
+        if (st.Generation() != 1)
+            Fail("T71 generation after one series start %u, expected 1", st.Generation());
+        for (int i = 0; i < kSteps; i++)
+            Expect(st.SlotShown(true, SAT_RED, i), false, "red started, nothing read", SAT_RED, i);
+        // The other series are not measured: they stay as they are.
+        for (int s = 0; s < SERIES_COUNT; s++)
+            if (s != SAT_RED)
+                for (int i = 0; i < kSteps; i++)
+                    Expect(st.SlotShown(true, s, i), true, "series not in the sweep", s, i);
+
+        st.NoteWritten(SAT_RED, 0);
+        st.NoteWritten(SAT_RED, 1);
+        st.NoteWritten(SAT_RED, 2);
+        Expect(st.SlotShown(true, SAT_RED, 0), true, "red slot read this run", SAT_RED, 0);
+        Expect(st.SlotShown(true, SAT_RED, 2), true, "red slot read this run", SAT_RED, 2);
+        Expect(st.SlotShown(true, SAT_RED, 3), false, "red slot not read yet", SAT_RED, 3);
+        Expect(st.SlotShown(true, SAT_RED, 4), false, "red slot not read yet", SAT_RED, 4);
+        // Slot 3 fails (kept, not written); slot 4 passes.
+        st.NoteWritten(SAT_RED, 4);
+        Expect(st.SlotShown(true, SAT_RED, 3), false, "red slot kept after a failed reading, mid-sweep", SAT_RED, 3);
+        Expect(st.SlotShown(true, SAT_RED, 4), true, "red slot read this run", SAT_RED, 4);
+        // The sweep ends (m_binMeasure down): every slot shows, the kept one too.
+        for (int i = 0; i < kSteps; i++)
+            Expect(st.SlotShown(false, SAT_RED, i), true, "red after the sweep", SAT_RED, i);
+        // The guard resets the state: nothing filtered even if a later
+        // unrelated sweep is running.
+        st.Reset();
+        for (int i = 0; i < kSteps; i++)
+            Expect(st.SlotShown(true, SAT_RED, i), true, "red after reset", SAT_RED, i);
+        if (st.Generation() != 1)
+            Fail("T71 Reset moved the generation to %u, expected 1", st.Generation());
+    }
+
+    // A multi-series sweep (MeasureAllSaturationScales): red, then green ...
+    // A series' previous points leave when ITS leg starts, not before; the
+    // earlier legs keep this run's readings.
+    static void CheckMultiSeries()
+    {
+        State st;
+        st.BeginSeries(SAT_RED);
+        for (int i = 0; i < kSteps; i++)
+            st.NoteWritten(SAT_RED, i);
+        Expect(st.SlotShown(true, SAT_GREEN, 0), true, "green before its leg", SAT_GREEN, 0);
+        Expect(st.SlotShown(true, CC24, 0), true, "color checker before its leg", CC24, 0);
+        unsigned int g1 = st.Generation();
+
+        st.BeginSeries(SAT_GREEN);
+        if (st.Generation() == g1)
+            Fail("T71 a second series start left the generation at %u", g1);
+        for (int i = 0; i < kSteps; i++)
+        {
+            Expect(st.SlotShown(true, SAT_RED, i), true, "red leg done, this run's", SAT_RED, i);
+            Expect(st.SlotShown(true, SAT_GREEN, i), false, "green leg started", SAT_GREEN, i);
+            Expect(st.SlotShown(true, SAT_BLUE, i), true, "blue before its leg", SAT_BLUE, i);
+        }
+        st.NoteWritten(SAT_GREEN, 0);
+        Expect(st.SlotShown(true, SAT_GREEN, 0), true, "green slot read this run", SAT_GREEN, 0);
+        Expect(st.SlotShown(true, SAT_GREEN, 1), false, "green slot not read yet", SAT_GREEN, 1);
+
+        // The color checker leg, with a permuted slot (MCD writes slot i+6).
+        st.BeginSeries(CC24);
+        st.NoteWritten(CC24, 6);
+        Expect(st.SlotShown(true, CC24, 6), true, "color checker slot read this run", CC24, 6);
+        Expect(st.SlotShown(true, CC24, 0), false, "color checker slot not read yet", CC24, 0);
+
+        // A cancel mid-leg: the guard resets; every slot shows.
+        st.Reset();
+        for (int s = 0; s < SERIES_COUNT; s++)
+            for (int i = 0; i < kSteps; i++)
+                Expect(st.SlotShown(true, s, i), true, "after a cancel", s, i);
+
+        // The next sweep's first series start differs from every generation
+        // the chart may have recorded in the previous one.
+        unsigned int gLast = st.Generation();
+        st.BeginSeries(SAT_RED);
+        if (st.Generation() <= gLast)
+            Fail("T71 next sweep's generation %u not past %u", st.Generation(), gLast);
+        // And a series restarted in a new sweep forgets the previous sweep's
+        // written slots.
+        for (int i = 0; i < kSteps; i++)
+            Expect(st.SlotShown(true, SAT_RED, i), false, "red restarted in a new sweep", SAT_RED, i);
+    }
+
+    // Bad input is never filtered and never recorded.
+    static void CheckBadInput()
+    {
+        State st;
+        st.BeginSeries(-1);
+        st.BeginSeries(SERIES_COUNT);
+        if (st.Generation() != 0)
+            Fail("T71 an unknown series moved the generation to %u", st.Generation());
+        Expect(st.SlotShown(true, -1, 0), true, "unknown series", -1, 0);
+        Expect(st.SlotShown(true, SERIES_COUNT, 0), true, "unknown series", SERIES_COUNT, 0);
+        // A write to a series not started is ignored: it stays unfiltered,
+        // and starting it later still hides that slot.
+        st.NoteWritten(GRAY, 2);
+        Expect(st.SlotShown(true, GRAY, 2), true, "gray not started", GRAY, 2);
+        st.BeginSeries(GRAY);
+        Expect(st.SlotShown(true, GRAY, 2), false, "gray started after a stray write", GRAY, 2);
+        st.NoteWritten(GRAY, -1);
+        Expect(st.SlotShown(true, GRAY, -1), false, "negative slot of a started series", GRAY, -1);
+        // A slot far past the ones read so far.
+        st.NoteWritten(GRAY, 100);
+        Expect(st.SlotShown(true, GRAY, 100), true, "gray slot 100 read", GRAY, 100);
+        Expect(st.SlotShown(true, GRAY, 99), false, "gray slot 99 not read", GRAY, 99);
+        Expect(st.SlotShown(true, GRAY, 101), false, "gray slot 101 not read", GRAY, 101);
+    }
+}
+
+static void RunT71()
+{
+    printf("T71 CIE diagram mid-sweep: the swept series shows this run only...\n");
+    T71Shown::CheckTruthTable();
+    T71Shown::CheckFresh();
+    T71Shown::CheckSingleSeries();
+    T71Shown::CheckMultiSeries();
+    T71Shown::CheckBadInput();
+}
+
 int main(int argc, char* argv[])
 {
     const char* mode = (argc > 1) ? argv[1] : "verify";
@@ -12422,6 +12611,7 @@ int main(int argc, char* argv[])
     RunT62();
     RunT63();
     RunT64();
+    RunT71();
 
     if (g_failures)
     {

@@ -224,7 +224,7 @@ struct SweepActiveGuard
     CMeasure * m_pMeasure;
     SweepActiveGuard(CMeasure * p, const char * name) : m_owned(!g_bMeasureSweepActive), m_pMeasure(p)
     {
-        if (m_owned) { g_bMeasureSweepActive = TRUE; p->m_bAbortSweep = FALSE; PerfSweepBegin(name); }
+        if (m_owned) { g_bMeasureSweepActive = TRUE; p->m_bAbortSweep = FALSE; p->m_sweepShown.Reset(); PerfSweepBegin(name); }
     }
     // Clearing m_binMeasure here covers every early return (ESC cancel, sensor
     // abort, init failure); success paths still clear it explicitly before
@@ -242,6 +242,9 @@ struct SweepActiveGuard
             PerfSweepEnd();
             m_pMeasure->m_binMeasure = FALSE;
             m_pMeasure->m_bCCSweepLive = FALSE;
+            // Every exit, success or not: the CIE chart shows every slot of
+            // every series again (SweepShownRule.h).
+            m_pMeasure->m_sweepShown.Reset();
             m_pMeasure->m_bAbortSweep = FALSE;
             m_pMeasure->m_bProfileCapturing = FALSE;
             g_bMeasureSweepActive = FALSE;
@@ -2669,6 +2672,7 @@ BOOL CMeasure::MeasureGrayScale(CSensor *pSensor, CGenerator *pGenerator, CDataS
 	
 	m_binMeasure = TRUE;
 	m_currentIndex = 0;
+	m_sweepShown.BeginSeries ( SweepShownRule::GRAY );	// the CIE chart: this run's readings only (SweepShownRule.h)
 	for(int i=(CheckBlackOverride()?1:0);i<size;i++)
 	{
 		if (i>0)
@@ -2697,7 +2701,10 @@ BOOL CMeasure::MeasureGrayScale(CSensor *pSensor, CGenerator *pGenerator, CDataS
 				// by the slot's previous reading before the live write below and the commit
 				// loop after the sweep, so Abort and Ignore leave that reading in place.
 				if ( kept.Note ( i, FailedReadingRule::KeepPassedReading ( measuredColor[i], PreviousReading ( m_grayMeasureArray[i] ), pSensor->IsMeasureValid() != FALSE ) ) )	// the live array: a passed reading only
+				{
 					m_grayMeasureArray[i] = measuredColor[i];
+					m_sweepShown.NoteWritten ( SweepShownRule::GRAY, i );
+				}
 				
 				if ( bUseLuxValues )
 				{
@@ -2910,6 +2917,7 @@ BOOL CMeasure::MeasureGrayScaleAndColors(CSensor *pSensor, CGenerator *pGenerato
 
 	m_binMeasure = TRUE;
 	m_currentIndex = 0;
+	m_sweepShown.BeginSeries ( SweepShownRule::GRAY );	// the CIE chart: this run's readings only (SweepShownRule.h)
 	for(int i=(CheckBlackOverride()?1:0);i<size;i++)
 	{
 		if (i>0)
@@ -2935,7 +2943,10 @@ BOOL CMeasure::MeasureGrayScaleAndColors(CSensor *pSensor, CGenerator *pGenerato
 
 				measuredColor[i] = PumpedRead(asyncMeasure, pSensor, ColorRGBDisplay(GetGrayPercent ( i, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235() )));
 				if ( kept.Note ( i, FailedReadingRule::KeepPassedReading ( measuredColor[i], PreviousReading ( m_grayMeasureArray[i] ), pSensor->IsMeasureValid() != FALSE ) ) )	// the live array: a passed reading only
+				{
 					m_grayMeasureArray[i] = measuredColor[i];
+					m_sweepShown.NoteWritten ( SweepShownRule::GRAY, i );
+				}
 				
 				if ( bUseLuxValues )
 				{
@@ -3701,6 +3712,7 @@ BOOL CMeasure::MeasureRedSatScale(CSensor *pSensor, CGenerator *pGenerator, CDat
 
 	m_binMeasure = TRUE;
 	m_currentIndex = 0;
+	m_sweepShown.BeginSeries ( SweepShownRule::SAT_RED );	// the CIE chart: this run's readings only (SweepShownRule.h)
     for(int i=((GetConfig()->m_CCMode == MCD && pGenerator->GetName() == str && GetConfig()->m_GammaOffsetType != 5 )?1:0);i<size;i++)
 	{
 		if (i>0)
@@ -3725,7 +3737,10 @@ BOOL CMeasure::MeasureRedSatScale(CSensor *pSensor, CGenerator *pGenerator, CDat
 
 				measuredColor[i] = PumpedRead(asyncMeasure, pSensor, GenColors[i], displaymode);
 				if ( kept.Note ( i, FailedReadingRule::KeepPassedReading ( measuredColor[i], PreviousReading ( m_redSatMeasureArray[i] ), pSensor->IsMeasureValid() != FALSE ) ) )	// the live array: a passed reading only
+				{
 					m_redSatMeasureArray[i] = measuredColor[i];
+					m_sweepShown.NoteWritten ( SweepShownRule::SAT_RED, i );
+				}
 				
 				if ( bUseLuxValues )
 				{
@@ -3881,6 +3896,7 @@ BOOL CMeasure::MeasureGreenSatScale(CSensor *pSensor, CGenerator *pGenerator, CD
 
 	m_binMeasure = TRUE;
 	m_currentIndex = 0;
+	m_sweepShown.BeginSeries ( SweepShownRule::SAT_GREEN );	// the CIE chart: this run's readings only (SweepShownRule.h)
 	for(int i=((GetConfig()->m_CCMode == MCD && pGenerator->GetName() == str && GetConfig()->m_GammaOffsetType != 5)?1:0);i<size;i++)
 	{
 		if (i>0)
@@ -3905,7 +3921,10 @@ BOOL CMeasure::MeasureGreenSatScale(CSensor *pSensor, CGenerator *pGenerator, CD
 
 				measuredColor[i] = PumpedRead(asyncMeasure, pSensor, GenColors[i], displaymode);
 				if ( kept.Note ( i, FailedReadingRule::KeepPassedReading ( measuredColor[i], PreviousReading ( m_greenSatMeasureArray[i] ), pSensor->IsMeasureValid() != FALSE ) ) )	// the live array: a passed reading only
+				{
 					m_greenSatMeasureArray[i] = measuredColor[i];
+					m_sweepShown.NoteWritten ( SweepShownRule::SAT_GREEN, i );
+				}
 				
 				if ( bUseLuxValues )
 				{
@@ -4062,6 +4081,7 @@ BOOL CMeasure::MeasureBlueSatScale(CSensor *pSensor, CGenerator *pGenerator, CDa
 
 	m_binMeasure = TRUE;
 	m_currentIndex = 0;
+	m_sweepShown.BeginSeries ( SweepShownRule::SAT_BLUE );	// the CIE chart: this run's readings only (SweepShownRule.h)
     for(int i=((GetConfig()->m_CCMode == MCD && pGenerator->GetName() == str && GetConfig()->m_GammaOffsetType != 5)?1:0);i<size;i++)
 	{
 		if (i>0)
@@ -4087,7 +4107,10 @@ BOOL CMeasure::MeasureBlueSatScale(CSensor *pSensor, CGenerator *pGenerator, CDa
 
 				measuredColor[i] = PumpedRead(asyncMeasure, pSensor, GenColors[i], displaymode);
 				if ( kept.Note ( i, FailedReadingRule::KeepPassedReading ( measuredColor[i], PreviousReading ( m_blueSatMeasureArray[i] ), pSensor->IsMeasureValid() != FALSE ) ) )	// the live array: a passed reading only
+				{
 					m_blueSatMeasureArray[i] = measuredColor[i];
+					m_sweepShown.NoteWritten ( SweepShownRule::SAT_BLUE, i );
+				}
 				
 				if ( bUseLuxValues )
 				{
@@ -4244,6 +4267,7 @@ BOOL CMeasure::MeasureYellowSatScale(CSensor *pSensor, CGenerator *pGenerator, C
 
 	m_binMeasure = TRUE;
 	m_currentIndex = 0;
+	m_sweepShown.BeginSeries ( SweepShownRule::SAT_YELLOW );	// the CIE chart: this run's readings only (SweepShownRule.h)
     for(int i=((GetConfig()->m_CCMode == MCD && pGenerator->GetName() == str && GetConfig()->m_GammaOffsetType != 5)?1:0);i<size;i++)
 	{
 		if (i>0)
@@ -4268,7 +4292,10 @@ BOOL CMeasure::MeasureYellowSatScale(CSensor *pSensor, CGenerator *pGenerator, C
 
 				measuredColor[i] = PumpedRead(asyncMeasure, pSensor, GenColors[i], displaymode);
 				if ( kept.Note ( i, FailedReadingRule::KeepPassedReading ( measuredColor[i], PreviousReading ( m_yellowSatMeasureArray[i] ), pSensor->IsMeasureValid() != FALSE ) ) )	// the live array: a passed reading only
+				{
 					m_yellowSatMeasureArray[i] = measuredColor[i];
+					m_sweepShown.NoteWritten ( SweepShownRule::SAT_YELLOW, i );
+				}
 				
 				if ( bUseLuxValues )
 				{
@@ -4426,6 +4453,7 @@ BOOL CMeasure::MeasureCyanSatScale(CSensor *pSensor, CGenerator *pGenerator, CDa
 
 	m_binMeasure = TRUE;
 	m_currentIndex = 0;
+	m_sweepShown.BeginSeries ( SweepShownRule::SAT_CYAN );	// the CIE chart: this run's readings only (SweepShownRule.h)
     for(int i=((GetConfig()->m_CCMode == MCD && pGenerator->GetName() == str && GetConfig()->m_GammaOffsetType != 5)?1:0);i<size;i++)
 	{
 		if (i>0)
@@ -4451,7 +4479,10 @@ BOOL CMeasure::MeasureCyanSatScale(CSensor *pSensor, CGenerator *pGenerator, CDa
 
 				measuredColor[i] = PumpedRead(asyncMeasure, pSensor, GenColors[i], displaymode);
 				if ( kept.Note ( i, FailedReadingRule::KeepPassedReading ( measuredColor[i], PreviousReading ( m_cyanSatMeasureArray[i] ), pSensor->IsMeasureValid() != FALSE ) ) )	// the live array: a passed reading only
+				{
 					m_cyanSatMeasureArray[i] = measuredColor[i];
+					m_sweepShown.NoteWritten ( SweepShownRule::SAT_CYAN, i );
+				}
 				
 				if ( bUseLuxValues )
 				{
@@ -4609,6 +4640,7 @@ BOOL CMeasure::MeasureMagentaSatScale(CSensor *pSensor, CGenerator *pGenerator, 
 
 	m_binMeasure = TRUE;
 	m_currentIndex = 0;
+	m_sweepShown.BeginSeries ( SweepShownRule::SAT_MAGENTA );	// the CIE chart: this run's readings only (SweepShownRule.h)
     for(int i=((GetConfig()->m_CCMode == MCD && pGenerator->GetName() == str && GetConfig()->m_GammaOffsetType != 5)?1:0);i<size;i++)
 	{
 		if (i>0)
@@ -4634,7 +4666,10 @@ BOOL CMeasure::MeasureMagentaSatScale(CSensor *pSensor, CGenerator *pGenerator, 
 
 				measuredColor[i] = PumpedRead(asyncMeasure, pSensor, GenColors[i], displaymode);
 				if ( kept.Note ( i, FailedReadingRule::KeepPassedReading ( measuredColor[i], PreviousReading ( m_magentaSatMeasureArray[i] ), pSensor->IsMeasureValid() != FALSE ) ) )	// the live array: a passed reading only
+				{
 					m_magentaSatMeasureArray[i] = measuredColor[i];
+					m_sweepShown.NoteWritten ( SweepShownRule::SAT_MAGENTA, i );
+				}
 				
 				if ( bUseLuxValues )
 				{
@@ -4944,6 +4979,7 @@ BOOL CMeasure::MeasureCC24SatScale(CSensor *pSensor, CGenerator *pGenerator, CDa
 		m_cc24SatMeasureArray[i] = noDataColor;
 	m_binMeasure = TRUE;
 	m_bCCSweepLive = TRUE;	// the live array is this run's (Measure.h)
+	m_sweepShown.BeginSeries ( SweepShownRule::CC24 );	// the CIE chart renders once without the previous run (SweepShownRule.h)
 	m_currentIndex = 0;
 	for(int i=0;i<size;i++)
 	{
@@ -5003,6 +5039,7 @@ BOOL CMeasure::MeasureCC24SatScale(CSensor *pSensor, CGenerator *pGenerator, CDa
 				{
 					StampCCProvenance ( measuredColor[nSlot], nSlot );
 					m_cc24SatMeasureArray[nSlot] = measuredColor[nSlot];
+					m_sweepShown.NoteWritten ( SweepShownRule::CC24, nSlot );
 				}
 
 				if ( bUseLuxValues )
@@ -5889,6 +5926,9 @@ BOOL CMeasure::MeasureAllSaturationScales(CSensor *pSensor, CGenerator *pGenerat
 		if ( j == 6 )
 			m_bCCSweepLive = TRUE;
 		m_currentIndex = 0;
+		// The CIE chart: from here this leg's series shows this run's readings
+		// only (SweepShownRule.h; SAT_RED + hue follows SatArray's order).
+		m_sweepShown.BeginSeries ( j < 6 ? SweepShownRule::SAT_RED + j : (int) SweepShownRule::CC24 );
 		if (j>0)
 			GetConfig()->m_isSettling=FALSE;
 		else
@@ -5951,6 +5991,8 @@ BOOL CMeasure::MeasureAllSaturationScales(CSensor *pSensor, CGenerator *pGenerat
 						if ( ! kept.IsKept ( j*size+i ) && (i+j*size)>=3*size)
 							{ m_cc24SatMeasureArray[ccSlot] = measuredColor[j*size+i]; if ( ! kept.IsKept ( j*size+i ) ) StampCCProvenance ( m_cc24SatMeasureArray[ccSlot], ccSlot ); }
 					}
+					if ( ! kept.IsKept ( j*size+i ) )	// the slot written live above
+						m_sweepShown.NoteWritten ( j < 6 ? SweepShownRule::SAT_RED + j : (int) SweepShownRule::CC24, j < 6 ? i : ccSlot );
 					if ( bUseLuxValues )
 					{
 						switch ( GetLuxMeasure ( & dLuxValue ) )
@@ -6169,6 +6211,9 @@ BOOL CMeasure::MeasurePrimarySecondarySaturationScales(CSensor *pSensor, CGenera
 	for ( j = 0 ; j < ( bPrimaryOnly ? 3 : 6 ) ; j ++ )
 	{
 		m_currentIndex = 0;
+		// The CIE chart: from here this leg's series shows this run's readings
+		// only (SweepShownRule.h; SAT_RED + hue follows SatArray's order).
+		m_sweepShown.BeginSeries ( SweepShownRule::SAT_RED + j );
 		for ( i = 0 ; i < size  ; i ++ )
 		{
 		if (i>0)
@@ -6208,6 +6253,8 @@ BOOL CMeasure::MeasurePrimarySecondarySaturationScales(CSensor *pSensor, CGenera
 						if ( ! kept.IsKept ( j*size+i ) && (i+j*size)<size*6&&(i+j*size)>=5*size)
 							m_magentaSatMeasureArray[i] = measuredColor[5*size+i];
 					}
+					if ( ! kept.IsKept ( j*size+i ) )	// the slot written live above
+						m_sweepShown.NoteWritten ( SweepShownRule::SAT_RED + j, i );
 					
 					if ( bUseLuxValues )
 					{
