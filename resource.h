@@ -2130,6 +2130,11 @@
 #define IDS_GEN_DVDO_NO_RESPOND           59719
 #define IDS_GEN_DVDO_NO_STATUS            59720
 #define IDS_GEN_MURI_BAD_IP             59721
+#define IDS_CRI_NOT_FOUND                 60070
+#define IDS_CRI_OPEN_FAIL                 60071
+#define IDS_CRI_NO_IDENTIFY               60072
+#define IDS_CRI_NO_MEASUREMENT            60073
+#define IDS_CRI_NOT_XYZ                   60074
 #define IDS_CSV_FILE_NOT_FOUND          59630
 #define IDS_CSV_RANGE_EXTENDED_WARN     59631
 #define IDS_PP_MEASURINGREFS            59634
@@ -2252,6 +2257,7 @@
 // Next free above every local and remote branch and worktree on 2026-11-17
 // (seveng-dv ends at 60222).
 #define IDS_GEN_PATCH_LOST_RUN_STOPPED  60230
+#define IDS_DEVICE_UNVERIFIED            60233
 #define IDS_GEN_END_BLACK_NOT_SENT       60304
 #define IDC_PROFILE_PANE                1558
 #define IDC_COMBO_DE_TOLERANCE          1549
