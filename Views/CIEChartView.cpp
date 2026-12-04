@@ -2196,6 +2196,10 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 
 		for(int i=0;i<nSize;i++)
 		{
+			// Mid-sweep, a gray this run has not read yet is the previous
+			// run's: not drawn (CMeasure::SweepSlotShown, SweepShownRule.h).
+			if ( ! pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::GRAY, i ) )
+				continue;
 			CString str;
 			Msg.LoadString ( IDS_GRAYIRE );
 			str.Format(Msg,(int)(pDoc->GetMeasure()->GetGrayReadingLevel ( GRAY_SERIES_GRAYSCALE, i )+0.5));	// its stamped drive, else slot i
@@ -2284,42 +2288,42 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
 			// Draw a target only for a step that has been measured.
-			if ( pDoc->GetMeasure()->GetRedSat(i).isValid() )
+			if ( pDoc->GetMeasure()->GetRedSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_RED, i ) )
 				DrawAlphaBitmap(pDC,RedPointRef,&m_redSatRefBitmap,rect,pTooltip,pWnd);
 			Msg.LoadString ( IDS_GREENSATPERCENTREF );
 			str.Format(Msg, (i*100/(pDoc->GetMeasure()->GetSaturationSize()-1)));
 			CCIEGraphPoint GreenPointRef(pDoc->GetMeasure()->GetRefSat(1, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetGreenSat(i).isValid() )
+			if ( pDoc->GetMeasure()->GetGreenSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_GREEN, i ) )
 				DrawAlphaBitmap(pDC,GreenPointRef,&m_greenSatRefBitmap,rect,pTooltip,pWnd);
 						Msg.LoadString ( IDS_BLUESATPERCENTREF );
 			str.Format(Msg, (i*100/(pDoc->GetMeasure()->GetSaturationSize()-1)));
 			CCIEGraphPoint BluePointRef(pDoc->GetMeasure()->GetRefSat(2, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetBlueSat(i).isValid() )
+			if ( pDoc->GetMeasure()->GetBlueSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_BLUE, i ) )
 				DrawAlphaBitmap(pDC,BluePointRef,&m_blueSatRefBitmap,rect,pTooltip,pWnd);
 			Msg.LoadString ( IDS_YELLOWSATPERCENTREF );
 			str.Format(Msg, (i*100/(pDoc->GetMeasure()->GetSaturationSize()-1)));
 			CCIEGraphPoint YellowPointRef(pDoc->GetMeasure()->GetRefSat(3, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetYellowSat(i).isValid() )
+			if ( pDoc->GetMeasure()->GetYellowSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_YELLOW, i ) )
 				DrawAlphaBitmap(pDC,YellowPointRef,&m_yellowSatRefBitmap,rect,pTooltip,pWnd);
 			Msg.LoadString ( IDS_CYANSATPERCENTREF );
 			str.Format(Msg, (i*100/(pDoc->GetMeasure()->GetSaturationSize()-1)));
 			CCIEGraphPoint CyanPointRef(pDoc->GetMeasure()->GetRefSat(4, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCyanSat(i).isValid() )
+			if ( pDoc->GetMeasure()->GetCyanSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_CYAN, i ) )
 				DrawAlphaBitmap(pDC,CyanPointRef,&m_cyanSatRefBitmap,rect,pTooltip,pWnd);
 			Msg.LoadString ( IDS_MAGENTASATPERCENTREF );
 			str.Format(Msg, (i*100/(pDoc->GetMeasure()->GetSaturationSize()-1)));
 			CCIEGraphPoint MagentaPointRef(pDoc->GetMeasure()->GetRefSat(5, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetMagentaSat(i).isValid() )
+			if ( pDoc->GetMeasure()->GetMagentaSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_MAGENTA, i ) )
 				DrawAlphaBitmap(pDC,MagentaPointRef,&m_magentaSatRefBitmap,rect,pTooltip,pWnd);
 			}
 
@@ -2602,6 +2606,9 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 	isSat = TRUE;
 	if(m_doShowSaturationScale) 
 	{
+		// Mid-sweep, a step this run has not read yet is the previous run's:
+		// not drawn (CMeasure::SweepSlotShown, SweepShownRule.h).
+		const CMeasure * pSweep = pDoc->GetMeasure();
 		CString str,cc24str;
 		for(int i=0;i<pDoc->GetMeasure()->GetSaturationSize();i++)
 		{
@@ -2614,7 +2621,8 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint RedPointRef(pDoc->GetMeasure()->GetRefSat(0, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			DrawAlphaBitmap(pDC,RedPoint,&m_redPrimaryBitmap,rect,pTooltip,pWnd,&RedPointRef, FALSE, dE10, FALSE);
+			if ( pSweep->SweepSlotShown ( SweepShownRule::SAT_RED, i ) )
+				DrawAlphaBitmap(pDC,RedPoint,&m_redPrimaryBitmap,rect,pTooltip,pWnd,&RedPointRef, FALSE, dE10, FALSE);
 
 			Msg.LoadString ( IDS_GREENSATPERCENT );
 			str.Format(Msg, (i*100/(pDoc->GetMeasure()->GetSaturationSize()-1)));
@@ -2624,7 +2632,8 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint GreenPointRef(pDoc->GetMeasure()->GetRefSat(1, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			DrawAlphaBitmap(pDC,GreenPoint,&m_greenPrimaryBitmap,rect,pTooltip,pWnd,&GreenPointRef, FALSE, dE10);
+			if ( pSweep->SweepSlotShown ( SweepShownRule::SAT_GREEN, i ) )
+				DrawAlphaBitmap(pDC,GreenPoint,&m_greenPrimaryBitmap,rect,pTooltip,pWnd,&GreenPointRef, FALSE, dE10);
 
 			Msg.LoadString ( IDS_BLUESATPERCENT );
 			str.Format(Msg, (i*100/(pDoc->GetMeasure()->GetSaturationSize()-1)));
@@ -2634,7 +2643,8 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint BluePointRef(pDoc->GetMeasure()->GetRefSat(2, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			DrawAlphaBitmap(pDC,BluePoint,&m_bluePrimaryBitmap,rect,pTooltip,pWnd,&BluePointRef, FALSE, dE10);
+			if ( pSweep->SweepSlotShown ( SweepShownRule::SAT_BLUE, i ) )
+				DrawAlphaBitmap(pDC,BluePoint,&m_bluePrimaryBitmap,rect,pTooltip,pWnd,&BluePointRef, FALSE, dE10);
 
 			Msg.LoadString ( IDS_YELLOWSATPERCENT );
 			str.Format(Msg, (i*100/(pDoc->GetMeasure()->GetSaturationSize()-1)));
@@ -2644,7 +2654,8 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint YellowPointRef(pDoc->GetMeasure()->GetRefSat(3, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			DrawAlphaBitmap(pDC,YellowPoint,&m_yellowSecondaryBitmap,rect,pTooltip,pWnd,&YellowPointRef, FALSE, dE10);
+			if ( pSweep->SweepSlotShown ( SweepShownRule::SAT_YELLOW, i ) )
+				DrawAlphaBitmap(pDC,YellowPoint,&m_yellowSecondaryBitmap,rect,pTooltip,pWnd,&YellowPointRef, FALSE, dE10);
 
 			Msg.LoadString ( IDS_CYANSATPERCENT );
 			str.Format(Msg, (i*100/(pDoc->GetMeasure()->GetSaturationSize()-1)));
@@ -2654,7 +2665,8 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint CyanPointRef(pDoc->GetMeasure()->GetRefSat(4, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			DrawAlphaBitmap(pDC,CyanPoint,&m_cyanSecondaryBitmap,rect,pTooltip,pWnd,&CyanPointRef, FALSE, dE10);
+			if ( pSweep->SweepSlotShown ( SweepShownRule::SAT_CYAN, i ) )
+				DrawAlphaBitmap(pDC,CyanPoint,&m_cyanSecondaryBitmap,rect,pTooltip,pWnd,&CyanPointRef, FALSE, dE10);
 
 			Msg.LoadString ( IDS_MAGENTASATPERCENT );
 			str.Format(Msg, (i*100/(pDoc->GetMeasure()->GetSaturationSize()-1)));
@@ -2664,7 +2676,8 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint MagPointRef(pDoc->GetMeasure()->GetRefSat(5, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			DrawAlphaBitmap(pDC,MagentaPoint,&m_magentaSecondaryBitmap,rect,pTooltip,pWnd,&MagPointRef, FALSE, dE10);
+			if ( pSweep->SweepSlotShown ( SweepShownRule::SAT_MAGENTA, i ) )
+				DrawAlphaBitmap(pDC,MagentaPoint,&m_magentaSecondaryBitmap,rect,pTooltip,pWnd,&MagPointRef, FALSE, dE10);
 		}
 	}
 	if(m_doShowCCScale)
@@ -3079,6 +3092,7 @@ CCIEChartView::CCIEChartView()
 	m_bRealtimeIncrement = FALSE;
 	m_bRunShownSeen = FALSE;
 	m_bChartDirty = TRUE;
+	m_chartSweepGen = 0;
 	m_bResizeSettling = FALSE;
 	m_chartW = 0;
 	m_chartH = 0;
@@ -3229,6 +3243,13 @@ void CCIEChartView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 				m_runShownSeen = now;
 				m_bRunShownSeen = TRUE;
 			}
+			// The sweep has started a series since the retained chart was
+			// rendered (CMeasure::SweepShownGeneration): the chart still shows
+			// that series' previous readings, which DrawChart leaves out while
+			// the sweep runs (SweepShownRule.h). One full render per series
+			// start; the incremental dot again from the next patch.
+			if ( GetDocument()->GetMeasure()->SweepShownGeneration() != m_chartSweepGen )
+				m_bRealtimeIncrement = FALSE;
 		}
 		RedrawWindow( NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW );
 		// The flag must not outlive the synchronous repaint above: if the paint
@@ -3363,6 +3384,7 @@ void CCIEChartView::OnDraw(CDC* pDC)
 		m_chartdE10 = curdE10;
 		m_chartSelValid = selValid;
 		m_chartSel = selColor;
+		m_chartSweepGen = pDoc->GetMeasure()->SweepShownGeneration();
 		m_bChartDirty = FALSE;
 	}
 	m_bRealtimeIncrement = FALSE;

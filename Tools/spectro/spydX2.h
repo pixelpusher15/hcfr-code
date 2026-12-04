@@ -134,7 +134,7 @@ struct _spydX2 {
 	inst_disptypesel *dtlist;	/* Display Type list */
 	int ndtlist;				/* Number of valid dtlist entries */
 
-	SpX2calinfo cinfo[SPYDX2_NOCALIBS];	/* cal & meas setup info indexed by native ix */
+	SpX2calinfo cinfo[SPYD2024_NOCALIBS];	/* cal & meas setup info indexed by native ix (up to 7 on Spyder 2024) */
 	
 	int ix;						/* current native cal index */
 	int cbid;					/* current calibration base ID, 0 if not a base */
