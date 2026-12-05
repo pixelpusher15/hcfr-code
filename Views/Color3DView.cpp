@@ -2280,6 +2280,18 @@ void C3DColorView::AppendNewFreeMeasures()
 			AppendMeasure( c, whiteY, ref, dET, markT, true, ywForDE, lbl, SRC_FREE, i );
 			continue;
 		}
+		if ( freeRef.kind == FREE_REF_WHITE_BALANCE )
+		{
+			// A white-balance reading (not displayed, near the white): no
+			// level, stamped or from its column, and no gamma/EOTF target in
+			// any dE_gray setting - the white at its own luminance, so its dE
+			// is the chromaticity error alone (the grid's figure) and its
+			// marker sits at its own luminance.
+			const CColor dET = WhiteBalanceReference( wRef, c[1], gsWhiteY );
+			const CColor markT = WhiteBalanceReference( wRef, c[1], whiteY );
+			AppendMeasure( c, whiteY, ref, dET, markT, true, gsWhiteY, lbl, SRC_FREE, i );
+			continue;
+		}
 
 		CColor refC = ( freeRef.kind == FREE_REF_COLOR ) ? freeRef.reference : noDataColor;
 		// refC stays invalid when nothing matches: no recognisable target, so

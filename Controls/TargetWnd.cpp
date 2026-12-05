@@ -111,7 +111,9 @@ void CTargetWnd::Refresh(BOOL m_b16_235, int minCol, int nSize, int m_DisplayMod
 		{
 			// A free measure (#304): the target is the reference the measures
 			// grid gives the selected reading (CMeasure::GetFreeMeasureReference),
-			// the white for a gray, its color reference for a color. With none
+			// the white for a gray and for a white-balance reading (centered on
+			// the white with its dot and dx/dy offsets; its dE is the levels
+			// pane's chromaticity-only figure), its color reference for a color. With none
 			// there is no dE figure and no xy offsets (bFreeNoReference, below):
 			// offsets from the white would judge the reading as a gray. A free measure
 			// stands for no patch: m_testClr is left as it is and the test

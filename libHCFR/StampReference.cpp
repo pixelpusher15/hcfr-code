@@ -175,6 +175,21 @@ int FreeMeasureStampStateOf ( const CColor & aReading )
 FreeMeasureMatch MatchFreeMeasureReading ( int stampState, int stampKind, const double drive[3], double dxyWhite, const double dxyTargets[6] )
 {
 	if ( stampState == FREE_STAMP_NOT_DISPLAYED )
-		return FreeMeasureMatch ();   // no reference
+	{
+		// Nothing says what was on the screen: near the white it is read for
+		// white balance (no level), anywhere else it has no reference.
+		FreeMeasureMatch m;
+		if ( dxyWhite < kFreeMeasureChromaMatch )
+			m.kind = FREE_REF_WHITE_BALANCE;
+		return m;
+	}
 	return MatchFreeMeasure ( stampKind, drive, dxyWhite, dxyTargets );
+}
+
+CColor WhiteBalanceReference ( const CColor & white, double readingY, double yWhite )
+{
+	const ColorxyY w ( white.GetXYZValue () );
+	CColor ref;
+	ref.SetxyYValue ( ColorxyY ( w[0], w[1], ( yWhite > 0.0 ) ? readingY / yWhite : readingY ) );
+	return ref;
 }

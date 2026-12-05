@@ -4972,6 +4972,18 @@ void CMainView::UpdateGrid()
 	                    YWhite = aColor [ 1 ];
 					 }
 					 }
+					 else if ( freeRef.kind == FREE_REF_WHITE_BALANCE )
+					 {
+						// Not displayed, near the white: a white-balance reading.
+						// A gray with no level - never its column's (x), never a
+						// gamma/EOTF target - judged against the white at its own
+						// luminance (the perfect-gamma form), so its dE is the
+						// chromaticity error alone whatever m_dE_gray says.
+						bSpecialRef = FALSE;
+						isGS = TRUE;
+						refColor = WhiteBalanceReference ( GetColorReference().GetWhite(), aColor [ 1 ], YWhite );
+						refColor_for_color_comp = refColor;
+					 }
 					 else if ( freeRef.kind == FREE_REF_COLOR )
 					 {
 						refColor = freeRef.reference;
@@ -8539,6 +8551,17 @@ void CMainView::UpdateMeasurementsAfterBkgndMeasure ()
 				{
 					YWhite = MeasuredColor [ 1 ];
 			}
+		}
+		else if ( freeRef.kind == FREE_REF_WHITE_BALANCE )
+		{
+			// A white-balance reading (UpdateGrid case 2): no level - not the
+			// column's (last_Col) - and no gamma/EOTF target; the white at its
+			// own luminance, chromaticity only.
+			bSpecialRef = FALSE;
+			isGS = TRUE;
+			if ( YWhite <= 0.0 )
+				YWhite = GetConfig()->m_TargetMaxL;	// UpdateGrid's YWhiteGray with no gray scale
+			refColor = WhiteBalanceReference ( GetColorReference().GetWhite(), MeasuredColor [ 1 ], YWhite );
 		}
 		else if ( freeRef.kind == FREE_REF_COLOR )
 		{

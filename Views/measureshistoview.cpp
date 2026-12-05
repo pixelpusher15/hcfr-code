@@ -304,6 +304,9 @@ void CMeasuresHistoView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 		// the per-patch white (m_dE_gray 0) is a local: written into YWhite it was
 		// loop-carried into the next patch's reference (as rgbhistoview fixed)
 		double YWhitePatch = YWhite;
+		// The one free-measures rule (CMeasure::GetFreeMeasureReference); see
+		// the dE point below. A white-balance reading takes no level at all.
+		const FreeMeasureReference freeRef = GetDocument()->GetMeasure()->GetFreeMeasureReference ( reading );
 		//check for GS measurement
 		if (GetDocument()->GetMeasure()->GetGray(0).isValid()) 
 		{
@@ -343,7 +346,9 @@ void CMeasuresHistoView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 			}
 			//RGB plots now include luminance offset when grayscale dE handling includes it
 			double fact;
-			if ( GetConfig ()->m_dE_gray == 0 )
+			if ( freeRef.kind == FREE_REF_WHITE_BALANCE )
+				fact = 1.0;		// at its own luminance: tint only, no column level
+			else if ( GetConfig ()->m_dE_gray == 0 )
 			{
 				// Use actual gray luminance as correct reference (absolute)
 	    		YWhitePatch = aColor [ 2 ];
@@ -376,9 +381,11 @@ void CMeasuresHistoView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 		// its stamped level (ReadingGrayProp; the tracked column's level only
 		// for a reading with no stamped level); a color against its own
 		// reference, as the grid's dE cell for it; a reading with no
-		// reference (stamped as not displayed, or matching nothing) gets no
-		// dE point, as the grid prints no dE for it.
-		const FreeMeasureReference freeRef = GetDocument()->GetMeasure()->GetFreeMeasureReference ( reading );
+		// reference (stamped as not displayed off the white, or matching
+		// nothing) gets no dE point, as the grid prints no dE for it. A
+		// white-balance reading (not displayed, near the white) gets the
+		// grid's chromaticity-only figure: the white at its own luminance, no
+		// level from the tracked column or anywhere else.
 		if ( freeRef.kind == FREE_REF_GRAY )
 		{
 			if (GetDocument()->GetMeasure()->GetGray(0).isValid())
@@ -386,6 +393,8 @@ void CMeasuresHistoView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 			else
 				m_graphCtrl2.AddPoint(m_deltaEGraphID, j, reading.GetDeltaE(GetColorReference().GetWhite())); //GS has not been run
 		}
+		else if ( freeRef.kind == FREE_REF_WHITE_BALANCE )
+			m_graphCtrl2.AddPoint(m_deltaEGraphID, j, reading.GetDeltaE(YWhiteColor, WhiteBalanceReference ( GetColorReference().GetWhite(), Y, YWhiteColor ), 1.0, GetColorReference(), GetConfig()->m_dE_form, true, GetConfig()->m_GammaOffsetType == 5 ? 3 : GetConfig()->gw_Weight));
 		else if ( freeRef.kind == FREE_REF_COLOR
 				  && GetDocument()->GetMeasure()->IsDEFigureShown ( DEItpKindForDisplayMode ( 2, false ), i + 1, true ) )
 			m_graphCtrl2.AddPoint(m_deltaEGraphID, j, reading.GetDeltaE(YWhiteColor, freeRef.reference, 1.0, bRefColor, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5 ? 3 : GetConfig()->gw_Weight));

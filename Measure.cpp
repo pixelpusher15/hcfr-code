@@ -10353,17 +10353,18 @@ FreeMeasureReference CMeasure::GetFreeMeasureReference ( const CColor & aReading
 	// No usable stamp: the xy distances on the measures grid's basis, in the
 	// ladder's order and only up to the first match, as the grid has always
 	// evaluated them. A distance not evaluated stays 1.0, never a match. A
-	// reading stamped as not displayed is never matched by chromaticity
-	// (FREE_STAMP_NOT_DISPLAYED, StampReference.h): no distance is evaluated.
+	// reading stamped as not displayed (FREE_STAMP_NOT_DISPLAYED,
+	// StampReference.h) is measured against the white only - near it, it is a
+	// white-balance reading - and never against a primary or secondary.
 	const int stampState = FreeMeasureStampStateOf ( aReading );
 	double dxyWhite = 1.0;
 	double dxyTargets[6] = { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
-	if ( stampKind == STAMP_NONE && stampState != FREE_STAMP_NOT_DISPLAYED )
+	if ( stampKind == STAMP_NONE || stampState == FREE_STAMP_NOT_DISPLAYED )
 	{
 		const CColorReference bRef = ( cRef.m_standard == UHDTV3 || cRef.m_standard == UHDTV4 ) ? ContainerTransportReference ( cRef )
 								   : ( cRef.m_standard == HDTVa || cRef.m_standard == HDTVb ) ? CColorReference ( HDTV ) : cRef;
 		dxyWhite = aReading.GetDeltaxy ( cRef.GetWhite(), bRef );
-		if ( ! ( dxyWhite < kFreeMeasureChromaMatch ) )
+		if ( stampState != FREE_STAMP_NOT_DISPLAYED && ! ( dxyWhite < kFreeMeasureChromaMatch ) )
 		{
 			for ( int i = 0; i < 6; i++ )
 			{
@@ -10378,7 +10379,7 @@ FreeMeasureReference CMeasure::GetFreeMeasureReference ( const CColor & aReading
 	out.kind = m.kind;
 	out.family = m.family;
 	out.stampKind = stampKind;
-	if ( m.kind == FREE_REF_GRAY )
+	if ( m.kind == FREE_REF_GRAY || m.kind == FREE_REF_WHITE_BALANCE )
 		out.reference = cRef.GetWhite();
 	else if ( m.kind == FREE_REF_COLOR )
 		out.reference = ( stampKind == STAMP_COLOR ) ? stampedRef : FreeMeasureFamilyReference ( *this, m.family );

@@ -220,6 +220,9 @@ struct FreeMeasureReference
 						// the stamped reference was built
 	CColor reference;   // FREE_REF_GRAY: the color standard's white, Y = 1 (the
 						// caller's gray branch places the level);
+						// FREE_REF_WHITE_BALANCE: the same white, Y = 1 (the
+						// caller takes WhiteBalanceReference at the reading's
+						// own luminance: no level, chromaticity only);
 						// FREE_REF_COLOR: the reference, white at Y = 1;
 						// FREE_REF_NONE: noDataColor
 

@@ -105,6 +105,10 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 	// Column 1 of those pages that is NOT their 0% reading: a free measure
 	// arriving with the stale page label. It keeps the gates it always had.
 	BOOL bStaleFirstCol = FALSE;
+	// A free measure read for white balance (FREE_REF_WHITE_BALANCE): the gray
+	// branch below with no level at all - the white at the reading's own
+	// luminance, chromaticity only.
+	bool bWhiteBalance = false;
 	if ( m_pRefColor)
 	{
 		if ( m_displayMode == 2 )
@@ -122,6 +126,12 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 			{
 				m_bLumaMode = FALSE;
 				aReference = cRef.GetWhite();
+			}
+			else if ( freeRef.kind == FREE_REF_WHITE_BALANCE )
+			{
+				m_bLumaMode = FALSE;
+				aReference = cRef.GetWhite();
+				bWhiteBalance = true;
 			}
 			else if ( freeRef.kind == FREE_REF_COLOR )
 			{
@@ -386,7 +396,15 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
         {
             ColorxyY tmpColor(GetColorReference().GetWhite());
 		    // Determine Reference Y luminance for Delta E calculus
-			if ( GetConfig ()->m_dE_gray > 0 || GetConfig ()->m_dE_form == 5 )
+			if ( bWhiteBalance )
+			{
+				// No level and no transfer-function target: the white at the
+				// reading's own luminance (WhiteBalanceReference), in every gray
+				// dE setting, so the dE below is the chromaticity error alone.
+				aReference = WhiteBalanceReference ( cRef.GetWhite(), m_pRefColor->GetY(), YWhite );
+				tmpColor[2] = aReference.GetY();
+			}
+			else if ( GetConfig ()->m_dE_gray > 0 || GetConfig ()->m_dE_form == 5 )
 			{
 				// Compute reference Luminance regarding actual offset and reference gamma 
                 // fixed to use correct gamma predicts
@@ -461,7 +479,9 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 			//RGB plots now include luminance offset when grayscale dE handling includes it
 			double fact;
 			ColorxyY aColor = m_pRefColor -> GetxyYValue();
-			if ( GetConfig ()->m_dE_gray == 0 )
+			if ( bWhiteBalance )
+				fact = 1.0;		// the bars at the reading's own luminance: tint only
+			else if ( GetConfig ()->m_dE_gray == 0 )
 		    {
 						// Use actual gray luminance as correct reference (absolute)
                            YWhite = m_pRefColor->GetY();

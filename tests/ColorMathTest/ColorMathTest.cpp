@@ -15242,13 +15242,14 @@ namespace T72Stamp
                 ExpectState(resaved, FREE_STAMP_ABSENT, "a 4.2 reading saved again by this build");
         }
 
-        // The rule. State 2: no reference, whatever the chromaticity or the
-        // stamp kind passed with it.
-        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_NONE, noDrive, 0.0, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, on the white");
+        // The rule. State 2: on the white, a white-balance reading; anywhere
+        // else no reference - never a primary - whatever the stamp kind passed
+        // with it (CheckWhiteBalance has the 0.05 edge).
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_NONE, noDrive, 0.0, far6), FREE_REF_WHITE_BALANCE, FREE_FAMILY_NONE, "not displayed, on the white");
         ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_NONE, noDrive, 1.0, redOnly), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, on 100% red");
-        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_NONE, noDrive, 0.0, on6), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, every distance 0");
-        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_GRAY, noDrive, 0.0, on6), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, gray kind");
-        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_COLOR, red75, 0.0, on6), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, color kind");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_NONE, noDrive, 0.0, on6), FREE_REF_WHITE_BALANCE, FREE_FAMILY_NONE, "not displayed, every distance 0");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_GRAY, noDrive, 0.0, on6), FREE_REF_WHITE_BALANCE, FREE_FAMILY_NONE, "not displayed, gray kind");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_COLOR, red75, 0.0, on6), FREE_REF_WHITE_BALANCE, FREE_FAMILY_NONE, "not displayed, color kind");
         // State 3: the chromaticity match, strict < 0.05.
         ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_ABSENT, STAMP_NONE, noDrive, 0.0, far6), FREE_REF_GRAY, FREE_FAMILY_NONE, "no stamp, on the white");
         ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_ABSENT, STAMP_NONE, noDrive, 1.0, redOnly), FREE_REF_COLOR, FREE_FAMILY_RED, "no stamp, on 100% red");
@@ -15263,15 +15264,16 @@ namespace T72Stamp
         ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_DISPLAYED, STAMP_NONE, noDrive, 1.0, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "displayed, no stamped reference, no match");
 
         // End to end on readings, the kind from ResolveReadingStamp and the
-        // distance a stand-in: a gray placeholder on the white has no
-        // reference, before and after a reopen; a displayed gray under PQ (a
-        // gray by its stamp) and a 4.2 reading on the white are grays.
+        // distance a stand-in: a gray placeholder on the white is a
+        // white-balance reading, before and after a reopen; a displayed gray
+        // under PQ (a gray by its stamp) and a 4.2 reading on the white are
+        // grays.
         ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(placeholder), ResolveReadingStamp(placeholder, 4).kind, noDrive, 0.0, far6),
-                    FREE_REF_NONE, FREE_FAMILY_NONE, "placeholder gray on the white");
+                    FREE_REF_WHITE_BALANCE, FREE_FAMILY_NONE, "placeholder gray on the white");
         CColor placeholderBack;
         if (Reopen(T19Ext::Store(placeholder), placeholderBack, "placeholder reopened (rule)"))
             ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(placeholderBack), ResolveReadingStamp(placeholderBack, 4).kind, noDrive, 0.0, far6),
-                        FREE_REF_NONE, FREE_FAMILY_NONE, "placeholder gray on the white, reopened");
+                        FREE_REF_WHITE_BALANCE, FREE_FAMILY_NONE, "placeholder gray on the white, reopened");
         CColor shownGray(0.25, 0.5, 0.75);
         shownGray.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
         shownGray.SetWireSetup(Stamp(true, 8, WIRE_RANGE_LIMITED, 126, 126, 126));
@@ -15422,13 +15424,14 @@ namespace T72Stamp
             ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(color), d.kind, d.drive, 1.0, far6),
                         FREE_REF_NONE, FREE_FAMILY_NONE, what);
 
-            // Stamped as not displayed: no reference, on the white included.
+            // Stamped as not displayed: not a gray by its stamp; on the white a
+            // white-balance reading (no level), off it no reference.
             d = ResolveReadingStamp(notShown, m);
             sprintf(what, "%s gray not displayed", names[i]);
             ExpectKind(d, STAMP_NONE, what);
             ExpectState(notShown, FREE_STAMP_NOT_DISPLAYED, what);
             ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(notShown), d.kind, d.drive, 0.0, far6),
-                        FREE_REF_NONE, FREE_FAMILY_NONE, what);
+                        FREE_REF_WHITE_BALANCE, FREE_FAMILY_NONE, what);
 
             // No stamp: the chromaticity match.
             d = ResolveReadingStamp(noStamp, m);
@@ -15465,6 +15468,164 @@ namespace T72Stamp
         ExpectKind(ResolveReadingStamp(offWhite, 4), STAMP_GRAY, "BT.1886 stamped gray off the white");
         ExpectKind(ResolveReadingStamp(color, 4), STAMP_COLOR, "BT.1886 stamped color");
     }
+
+    // A reading stamped as not displayed near the white is a white-balance
+    // reading (FREE_REF_WHITE_BALANCE): an external gray window read while the
+    // RGB bars are watched. The gate is the chromaticity match's, strict
+    // < 0.05; off it there is no reference and never a primary. Displayed and
+    // unstamped readings are unchanged at the same distances. The reference is
+    // the white's chromaticity at the reading's own luminance. Kinds and
+    // families are exact integers; the reference's Y is the same double
+    // expression (exact), its x and y round-trip through XYZ (1e-12), and the
+    // lightness difference of the dE against it is zero to 1e-9.
+    static void CheckWhiteBalance()
+    {
+        const double far6[6] = { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
+        const double on6[6] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+        const double redOnly[6] = { 0.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
+        const double edge6[6] = { 0.05, 0.05, 0.05, 0.05, 0.05, 0.05 };
+        const double noDrive[3] = { 0.0, 0.0, 0.0 };
+        const double red75[3] = { 0.75, 0.0, 0.0 };
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        char what[160];
+
+        // The rule alone, state NOT_DISPLAYED.
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_NONE, noDrive, 0.0499, far6), FREE_REF_WHITE_BALANCE, FREE_FAMILY_NONE, "not displayed, white at 0.0499");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_NONE, noDrive, 0.05, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, white at exactly 0.05");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_NONE, noDrive, 0.05, on6), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, white at 0.05, every target 0");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_NONE, noDrive, 1.0, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, far from everything");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_NONE, noDrive, 1.0, edge6), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, every target at 0.05");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_NONE, noDrive, 0.30, redOnly), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, on 100% red off the white");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_NONE, noDrive, nan, on6), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, NaN white distance");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_GRAY, noDrive, 0.0499, far6), FREE_REF_WHITE_BALANCE, FREE_FAMILY_NONE, "not displayed, gray kind, 0.0499");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_GRAY, noDrive, 0.05, on6), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, gray kind, 0.05");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_COLOR, red75, 0.0499, on6), FREE_REF_WHITE_BALANCE, FREE_FAMILY_NONE, "not displayed, color kind, 0.0499");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_COLOR, red75, 1.0, on6), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, color kind, far");
+
+        // States DISPLAYED and ABSENT at the same distances: unchanged.
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_ABSENT, STAMP_NONE, noDrive, 0.0499, far6), FREE_REF_GRAY, FREE_FAMILY_NONE, "no stamp, white at 0.0499");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_ABSENT, STAMP_NONE, noDrive, 0.05, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "no stamp, white at exactly 0.05");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_ABSENT, STAMP_NONE, noDrive, 0.30, redOnly), FREE_REF_COLOR, FREE_FAMILY_RED, "no stamp, on 100% red off the white");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_DISPLAYED, STAMP_NONE, noDrive, 0.0499, far6), FREE_REF_GRAY, FREE_FAMILY_NONE, "displayed, no stamped reference, white at 0.0499");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_DISPLAYED, STAMP_NONE, noDrive, 0.05, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "displayed, no stamped reference, white at exactly 0.05");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_DISPLAYED, STAMP_GRAY, noDrive, 0.30, far6), FREE_REF_GRAY, FREE_FAMILY_NONE, "displayed stamped gray off the white");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_DISPLAYED, STAMP_COLOR, red75, 0.0, on6), FREE_REF_COLOR, FREE_FAMILY_RED, "displayed stamped red on the white");
+
+        // End to end on readings, in an SDR mode (BT.1886, 4; power law, 0) and
+        // in PQ (5): a not-displayed gray with codes, the single-measure
+        // placeholder (default stamp) and a not-displayed color stimulus are
+        // white-balance readings at 0.0499, nothing at 0.05 or on 100% red.
+        // A displayed stamped gray and an unstamped reading are not.
+        CColor ndGray(95.047, 100.0, 108.883);
+        ndGray.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
+        ndGray.SetWireSetup(Stamp(false, 8, WIRE_RANGE_LIMITED, 126, 126, 126));
+        CColor ndPlaceholder(95.047, 100.0, 108.883);
+        ndPlaceholder.SetStimulusValue(ColorRGBDisplay(50.196, 50.196, 50.196));
+        ndPlaceholder.SetWireSetup(CColorWireSetup());
+        CColor ndRed(40.0, 20.0, 2.0);
+        ndRed.SetStimulusValue(ColorRGBDisplay(75.0, 0.0, 0.0));
+        ndRed.SetWireSetup(Stamp(false, 8, WIRE_RANGE_FULL, 191, 0, 0));
+        CColor shownGray(40.0, 20.0, 2.0);
+        shownGray.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
+        shownGray.SetWireSetup(Stamp(true, 8, WIRE_RANGE_LIMITED, 126, 126, 126));
+        CColor unstamped(95.047, 100.0, 108.883);
+        unstamped.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
+        const CColor* nd[3] = { &ndGray, &ndPlaceholder, &ndRed };
+        const char* ndNames[3] = { "not-displayed gray", "placeholder", "not-displayed red" };
+        const int modes[3] = { 4, 0, 5 };
+        const char* modeNames[3] = { "BT.1886", "power law", "PQ" };
+        for (int mi = 0; mi < 3; mi++)
+        {
+            const int m = modes[mi];
+            for (int k = 0; k < 3; k++)
+            {
+                const CColor& r = *nd[k];
+                const StampDecision d = ResolveReadingStamp(r, m);
+                sprintf(what, "%s %s: stamp", modeNames[mi], ndNames[k]);
+                ExpectKind(d, STAMP_NONE, what);
+                ExpectState(r, FREE_STAMP_NOT_DISPLAYED, what);
+                sprintf(what, "%s %s at 0.0499", modeNames[mi], ndNames[k]);
+                ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(r), d.kind, d.drive, 0.0499, on6),
+                            FREE_REF_WHITE_BALANCE, FREE_FAMILY_NONE, what);
+                sprintf(what, "%s %s at exactly 0.05", modeNames[mi], ndNames[k]);
+                ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(r), d.kind, d.drive, 0.05, on6),
+                            FREE_REF_NONE, FREE_FAMILY_NONE, what);
+                sprintf(what, "%s %s on 100%% red", modeNames[mi], ndNames[k]);
+                ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(r), d.kind, d.drive, 0.30, redOnly),
+                            FREE_REF_NONE, FREE_FAMILY_NONE, what);
+            }
+            StampDecision d = ResolveReadingStamp(shownGray, m);
+            sprintf(what, "%s displayed stamped gray at 0.0499", modeNames[mi]);
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(shownGray), d.kind, d.drive, 0.0499, far6),
+                        FREE_REF_GRAY, FREE_FAMILY_NONE, what);
+            sprintf(what, "%s displayed stamped gray off the white", modeNames[mi]);
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(shownGray), d.kind, d.drive, 0.30, redOnly),
+                        FREE_REF_GRAY, FREE_FAMILY_NONE, what);
+            d = ResolveReadingStamp(unstamped, m);
+            sprintf(what, "%s unstamped at 0.0499", modeNames[mi]);
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(unstamped), d.kind, d.drive, 0.0499, far6),
+                        FREE_REF_GRAY, FREE_FAMILY_NONE, what);
+            sprintf(what, "%s unstamped at exactly 0.05", modeNames[mi]);
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(unstamped), d.kind, d.drive, 0.05, far6),
+                        FREE_REF_NONE, FREE_FAMILY_NONE, what);
+            sprintf(what, "%s unstamped on 100%% red", modeNames[mi]);
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(unstamped), d.kind, d.drive, 0.30, redOnly),
+                        FREE_REF_COLOR, FREE_FAMILY_RED, what);
+        }
+
+        // The reference: the white's x, y at Y = readingY / yWhite (readingY
+        // itself with no white), for two whites.
+        struct RefCase { double readingY, yWhite, wantY; };
+        const RefCase rc[4] = { { 37.5, 120.0, 37.5 / 120.0 }, { 120.0, 120.0, 120.0 / 120.0 },
+                                { 0.42, 100.0, 0.42 / 100.0 }, { 37.5, 0.0, 37.5 } };
+        const CColorReference rec709(HDTV);
+        const CColorReference rec709d50(HDTV, D50);
+        const CColorReference* refs[2] = { &rec709, &rec709d50 };
+        for (int w = 0; w < 2; w++)
+        {
+            const CColor white(refs[w]->GetWhite());
+            const ColorxyY wxy(white.GetXYZValue());
+            for (int k = 0; k < 4; k++)
+            {
+                const CColor wb = WhiteBalanceReference(white, rc[k].readingY, rc[k].yWhite);
+                const ColorxyY got(wb.GetXYZValue());
+                sprintf(what, "white-balance reference (white %d, case %d) Y", w, k);
+                if (wb.GetY() != rc[k].wantY)
+                    Fail("T72 %s: %.12f, want %.12f", what, wb.GetY(), rc[k].wantY);
+                sprintf(what, "white-balance reference (white %d, case %d) x", w, k);
+                Near(got[0], wxy[0], 1e-12, what);
+                sprintf(what, "white-balance reference (white %d, case %d) y", w, k);
+                Near(got[1], wxy[1], 1e-12, what);
+            }
+        }
+
+        // Its dE is the chromaticity error alone: a tinted reading at any
+        // luminance has no lightness difference against it, and a reading on
+        // the white chromaticity has no dE at all - whatever the luminance a
+        // gamma target would have asked for.
+        const CColor white709(rec709.GetWhite());
+        const double yWhite = 120.0;
+        const double lums[3] = { 2.0, 37.5, 118.0 };
+        for (int k = 0; k < 3; k++)
+        {
+            CColor tinted;
+            tinted.SetxyYValue(ColorxyY(0.3200, 0.3400, lums[k]));
+            const CColor wb = WhiteBalanceReference(white709, lums[k], yWhite);
+            for (int form = 0; form <= 5; form++)
+            {
+                double dC = 0.0, dH = 0.0;
+                const double dL = tinted.GetDeltaLCH(yWhite, wb, 1.0, rec709, form, true, 0, dC, dH);
+                sprintf(what, "white-balance dE, Y %.1f, form %d: lightness difference", lums[k], form);
+                Near(dL, 0.0, 1e-9, what);
+            }
+            CColor onWhite;
+            onWhite.SetxyYValue(ColorxyY(ColorxyY(white709.GetXYZValue())[0], ColorxyY(white709.GetXYZValue())[1], lums[k]));
+            sprintf(what, "white-balance dE on the white, Y %.1f", lums[k]);
+            Near(onWhite.GetDeltaE(yWhite, wb, 1.0, rec709, 3, true, 0), 0.0, 1e-9, what);
+            if (!(tinted.GetDeltaE(yWhite, wb, 1.0, rec709, 3, true, 0) > 0.0))
+                Fail("T72 white-balance dE of a tinted reading, Y %.1f: not above 0", lums[k]);
+        }
+    }
 }
 
 static void RunT72()
@@ -15477,6 +15638,7 @@ static void RunT72()
     T72Stamp::CheckFreeMeasureRule();
     T72Stamp::CheckStampStates();
     T72Stamp::CheckHdrGray();
+    T72Stamp::CheckWhiteBalance();
 }
 
 int main(int argc, char* argv[])

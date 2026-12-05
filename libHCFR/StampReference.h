@@ -159,9 +159,11 @@ bool StampedDriveReference ( const double drive[3], const StampReferenceParams &
 // they cannot disagree about a reading.
 //
 //   0. A reading whose stamp says it was not displayed (FREE_STAMP_NOT_DISPLAYED,
-//      below) has no reference, gray or color, whatever its chromaticity
-//      (MatchFreeMeasureReading). Steps 1-3 are MatchFreeMeasure, for a reading
-//      that was displayed or carries no stamp at all.
+//      below) is never judged by its stamp, its column or a primary
+//      (MatchFreeMeasureReading): within kFreeMeasureChromaMatch xy of the white
+//      it is a white-balance reading (FREE_REF_WHITE_BALANCE), else it has no
+//      reference. Steps 1-3 are MatchFreeMeasure, for a reading that was
+//      displayed or carries no stamp at all.
 //   1. A stamped gray (STAMP_GRAY) is a gray. The caller's gray branch places
 //      its level (ReadingGrayProp reads the stamped drive).
 //   2. A stamped color whose reference the caller built (STAMP_COLOR) is a
@@ -181,7 +183,13 @@ enum FreeMeasureRefKind
 {
 	FREE_REF_NONE  = 0,     // no reference: no dE
 	FREE_REF_GRAY  = 1,     // a gray, judged against the white
-	FREE_REF_COLOR = 2      // a color, judged against a color reference
+	FREE_REF_COLOR = 2,     // a color, judged against a color reference
+	FREE_REF_WHITE_BALANCE = 3  // a gray whose level is unknown (not displayed,
+								// near the white): judged against the white at
+								// its OWN luminance (WhiteBalanceReference), so
+								// chromaticity only. No stimulus level, no
+								// column level and no transfer-function target
+								// applies to it, in any mode.
 };
 
 // The primaries and secondaries, in the chromaticity ladder's order.
@@ -235,9 +243,13 @@ FreeMeasureMatch MatchFreeMeasure ( int stampKind, const double drive[3], double
 //                             reading and nothing it recorded says what was on
 //                             the screen (a manual or external generator,
 //                             "Display test colors" off, a placeholder stimulus,
-//                             a display that landed during the read). No
-//                             reference: not the chromaticity match, and a gray
-//                             is not given a level from its column either.
+//                             a display that landed during the read). Within
+//                             kFreeMeasureChromaMatch xy of the white it is a
+//                             white-balance reading (FREE_REF_WHITE_BALANCE: an
+//                             external gray window read continuously while the
+//                             RGB bars are watched); otherwise no reference. It
+//                             is never matched to a primary or secondary, and
+//                             never given a level from its column or stimulus.
 //   FREE_STAMP_ABSENT         no stamp at all: a reading written before the
 //                             stamp existed (4.2 and earlier). Steps 1-3, which
 //                             for it are the chromaticity match, as such files
@@ -255,9 +267,20 @@ enum FreeMeasureStampState
 // The state of aReading's stamp (above).
 int FreeMeasureStampStateOf ( const CColor & aReading );
 
-// The whole free-measures rule: FREE_STAMP_NOT_DISPLAYED has no reference (no
-// distance and no drive is read); any other state is MatchFreeMeasure on the
-// same facts.
+// The whole free-measures rule. FREE_STAMP_NOT_DISPLAYED: FREE_REF_WHITE_BALANCE
+// when dxyWhite < kFreeMeasureChromaMatch (strict, as the chromaticity match),
+// else FREE_REF_NONE; family FREE_FAMILY_NONE either way, and neither the stamp
+// kind, the drive nor dxyTargets is read. Any other state is MatchFreeMeasure
+// on the same facts.
 FreeMeasureMatch MatchFreeMeasureReading ( int stampState, int stampKind, const double drive[3], double dxyWhite, const double dxyTargets[6] );
+
+// The reference a FREE_REF_WHITE_BALANCE reading is judged against: the white's
+// chromaticity (x, y of `white`) at the reading's own luminance, relative to
+// the white the caller normalizes the reading by - Y = readingY / yWhite, or
+// readingY itself when yWhite <= 0. It is the gray branch's "perfect gamma"
+// target (m_dE_gray 2): fed to CColor::GetDeltaE ( yWhite, ref, 1.0, ... ) with
+// the same yWhite, the lightness difference is zero, so the dE is the
+// chromaticity error alone, whatever the gray dE setting says.
+CColor WhiteBalanceReference ( const CColor & white, double readingY, double yWhite );
 
 #endif // STAMPREFERENCE_H_INCLUDED
