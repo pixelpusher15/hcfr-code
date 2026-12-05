@@ -1501,12 +1501,15 @@ static CodeLevels CodeLevelsFor(int bits)
 }
 
 // The grid the comparator prints both its Measure and its Reference codes on:
-// the selected reading's own (ComparatorCodeGrid.h).
+// the selected reading's own - its list's, else the one its wire stamp says it
+// was driven on, else the generator's (ComparatorCodeGrid.h).
 static ComparatorCodeGrid::Grid SelectedReadingCodeGrid(const CColor & aReading)
 {
 	const bool hasProv = aReading.HasProvenance();
 	const CColorProvenance prov = hasProv ? aReading.GetProvenance() : CColorProvenance();
+	const CColorWireSetup wire = aReading.GetWireSetup();	// the defaults (realDrive false) when none
 	return ComparatorCodeGrid::ForReading ( hasProv, prov.srcBits, prov.srcRange,
+		wire.realDrive, wire.wireBits, wire.encodingRange,
 		GetConfig()->GetUse10bitLevels() != FALSE, GetConfig()->GetProfileInt("GDIGenerator","RGB_16_235",0) != 0 );
 }
 

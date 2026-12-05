@@ -14175,9 +14175,10 @@ static void RunT66()
 // ===========================================================================
 // T67: the comparator's code grid (ComparatorCodeGrid.h, issue #260 item 3).
 // The Measure and the Reference triplets are printed on the grid this decides:
-// the reading's own list bit depth and range, the generator's settings only
-// without provenance. Literal expectations; generator settings are given per
-// case (gen10 = 10-bit levels on, gen16 = 16-235 on).
+// the reading's own list bit depth and range; without provenance, the grid
+// its wire stamp says HCFR drove it on, field for field; the generator's
+// settings only for what neither carries. Literal expectations; generator
+// settings are given per case (gen10 = 10-bit levels on, gen16 = 16-235 on).
 // ===========================================================================
 #include "../../libHCFR/ComparatorCodeGrid.h"
 
@@ -14206,12 +14207,39 @@ namespace T67Grid
                      g.bits, g.video ? "video" : "PC", r.expBits, r.expVideo ? "video" : "PC");
         }
     }
+
+    // The wire-stamp overload. wire = realDrive, wireBits, wireRange
+    // (WireSetup.h: -1 unknown, 0 full, 1 limited).
+    static void CheckForReadingWire()
+    {
+        struct { const char * what; bool prov; int bits, range; bool real; int wBits, wRange; bool gen10, gen16; int expBits; bool expVideo; } rows[] = {
+            { "gray driven 10-bit full, generator now 8-bit video",     false, 0, -1, true,  10,  0, false, true,  10, false },
+            { "gray driven 8-bit limited, generator now 10-bit PC",     false, 0, -1, true,   8,  1, true,  false, 8,  true  },
+            { "wire with no bit depth: generator bits, wire range",    false, 0, -1, true,   0,  1, true,  false, 10, true  },
+            { "wire with unknown range: wire bits, generator range",   false, 0, -1, true,  10, -1, false, true,  10, true  },
+            { "wire bit depth other than 8/10 is not a grid",          false, 0, -1, true,  12,  0, false, true,  8,  false },
+            { "not a real drive: generator settings",                  false, 0, -1, false, 10,  0, false, true,  8,  true  },
+            { "no stamp at all (defaults): generator settings",        false, 0, -1, false,  0, -1, true,  false, 10, false },
+            { "provenance wins over the wire stamp",                   true,  8,  1, true,  10,  0, true,  false, 8,  true  },
+            { "provenance without bits does not take the wire's",      true,  0,  1, true,   8,  0, true,  false, 10, true  },
+            { "provenance without range does not take the wire's",     true,  8, -1, true,  10,  1, false, false, 8,  false },
+        };
+        for (auto & r : rows)
+        {
+            ComparatorCodeGrid::Grid g = ComparatorCodeGrid::ForReading(r.prov, r.bits, r.range, r.real, r.wBits, r.wRange, r.gen10, r.gen16);
+            if (g.bits != r.expBits || g.video != r.expVideo)
+                Fail("T67 %s: ForReading(%d, %d, %d, wire %d %d %d, %d, %d) = %d-bit %s, expected %d-bit %s",
+                     r.what, (int)r.prov, r.bits, r.range, (int)r.real, r.wBits, r.wRange, (int)r.gen10, (int)r.gen16,
+                     g.bits, g.video ? "video" : "PC", r.expBits, r.expVideo ? "video" : "PC");
+        }
+    }
 }
 
 static void RunT67()
 {
     printf("T67 comparator code grid...\n");
     T67Grid::CheckForReading();
+    T67Grid::CheckForReadingWire();
 }
 
 // ===========================================================================

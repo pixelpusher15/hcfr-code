@@ -36,7 +36,14 @@
 // - video (16-235 / 64-940) or PC levels: the provenance's srcRange when it
 //   declares one (>= 0: FULL gives PC levels, LEGAL and EXTENDED video
 //   levels), else the generator's 16-235 setting.
-// The wire stamp (WireSetup.h) is not consulted on either half.
+// A reading WITHOUT provenance that HCFR drove itself (its wire stamp,
+// WireSetup.h, says realDrive) is printed on the grid it was driven on, field
+// for field: the stamp's wireBits when 8 or 10, its encodingRange when known
+// (WIRE_RANGE_FULL gives PC levels, WIRE_RANGE_LIMITED video levels); a field
+// the stamp does not carry falls back to the generator's setting, as above. So
+// a gray measured at 10-bit still prints 10-bit codes after the generator is
+// switched to 8-bit. The wire stamp is not consulted for a reading with
+// provenance: the list's grid wins there, as before.
 
 #if !defined(COMPARATORCODEGRID_H_INCLUDED)
 #define COMPARATORCODEGRID_H_INCLUDED
@@ -54,6 +61,21 @@ namespace ComparatorCodeGrid
         Grid g;
         g.bits = ( hasProvenance && srcBits > 0 ) ? srcBits : ( generator10bit ? 10 : 8 );
         g.video = ( hasProvenance && srcRange >= 0 ) ? ( srcRange != 0 ) : generator16_235;
+        return g;
+    }
+
+    // The same, for a reading that may carry a wire stamp: wireRealDrive,
+    // wireBits and wireRange are its CColorWireSetup's realDrive, wireBits and
+    // encodingRange (-1 unknown, 0 full, 1 limited).
+    inline Grid ForReading ( bool hasProvenance, int srcBits, int srcRange,
+                             bool wireRealDrive, int wireBits, int wireRange,
+                             bool generator10bit, bool generator16_235 )
+    {
+        if ( hasProvenance || ! wireRealDrive )
+            return ForReading ( hasProvenance, srcBits, srcRange, generator10bit, generator16_235 );
+        Grid g;
+        g.bits = ( wireBits == 8 || wireBits == 10 ) ? wireBits : ( generator10bit ? 10 : 8 );
+        g.video = ( wireRange == 0 || wireRange == 1 ) ? ( wireRange == 1 ) : generator16_235;
         return g;
     }
 }
