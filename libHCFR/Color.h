@@ -1048,6 +1048,12 @@ double GrayLevelToGrayProp ( double Level, bool m_bUseRoundDown, bool m_b10bit, 
 // FALSE for every other reading - no stamp (older files), realDrive false
 // (placeholders, manual and external generators), unequal channels.
 bool ReadingWireGrayProp ( const CColor & aReading, double * pProp );
+// One wire code as a 0..1 proportion of the signal range on its OWN encoding:
+// ( code - black ) / ( white - black ), black/white 0/255 or 16/235 at 8
+// bits, 0/1023 or 64/940 at 10 (range is a CColorWireRange). FALSE for any
+// other bits or range. The decode ReadingWireGrayProp and the stamp
+// reference (StampReference.h) share.
+bool WireCodeToProp ( int code, int bits, int range, double * pProp );
 // The reading's level as a 0..1 proportion: its stamped drive, else
 // GrayLevelToGrayProp ( slotLevel, ... ) on the current grid.
 double ReadingGrayProp ( const CColor & aReading, double slotLevel, bool bUseRoundDown, bool b10bit, bool is16_235 );

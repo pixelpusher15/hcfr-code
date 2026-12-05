@@ -14757,6 +14757,312 @@ static void RunT71()
     T71Shown::CheckBadInput();
 }
 
+//////////////////////////////////////////////////////////////////////////
+// T72: a reading takes its reference from its own wire stamp
+// (libHCFR/StampReference.h). Pure assertions, no golden files.
+//
+// The decision: only realDrive makes a reading stamped (a placeholder
+// stimulus with realDrive false is not); R = G = B is gray, unequal is a
+// color. The drive: decoded on the stamp's OWN bits and range - the API takes
+// no current setting at all, so two stamps of one stimulus on different
+// encodings must decode differently - or stimulus / 100 with no codes. The
+// reference: SDR transfer function per channel, placed in the color space
+// with white at Y = 1.
+//////////////////////////////////////////////////////////////////////////
+#include "../../libHCFR/StampReference.h"
+
+namespace T72Stamp
+{
+    static CColorWireSetup Stamp(bool realDrive, int bits, int range, int r, int g, int b)
+    {
+        CColorWireSetup w;
+        w.realDrive = realDrive;
+        w.wireBits = bits;
+        w.encodingRange = range;
+        w.deviceRange = WIRE_RANGE_UNKNOWN;
+        w.generatorId = WIRE_GENERATOR_GDI;
+        w.outputMode = 5;
+        w.wireCode[0] = r; w.wireCode[1] = g; w.wireCode[2] = b;
+        return w;
+    }
+
+    static void ExpectKind(const StampDecision& d, int kind, const char* what)
+    {
+        if (d.kind != kind)
+            Fail("T72 %s: kind %d, want %d", what, d.kind, kind);
+    }
+
+    // Exact: every expected drive below is the same double expression the
+    // decode evaluates ((code - black) / (white - black), or stimulus / 100).
+    static void ExpectDrive(const StampDecision& d, double r, double g, double b, const char* what)
+    {
+        if (!d.driveKnown)
+        {
+            Fail("T72 %s: drive not decoded", what);
+            return;
+        }
+        if (d.drive[0] != r || d.drive[1] != g || d.drive[2] != b)
+            Fail("T72 %s: drive %.12f %.12f %.12f, want %.12f %.12f %.12f",
+                 what, d.drive[0], d.drive[1], d.drive[2], r, g, b);
+    }
+
+    static void Near(double got, double want, double tol, const char* what)
+    {
+        if (!(fabs(got - want) <= tol))
+            Fail("T72 %s: %.10f, want %.10f (tol %g)", what, got, want, tol);
+    }
+
+    static void CheckDecision()
+    {
+        // A single measure with Display test colors off: the 50.196% gray
+        // placeholder, realDrive false. Not stamped, whatever else it holds.
+        const double placeholder[3] = { 50.196, 50.196, 50.196 };
+        CColorWireSetup off = Stamp(false, 8, WIRE_RANGE_LIMITED, 126, 126, 126);
+        ExpectKind(DecideStamp(&off, placeholder), STAMP_NONE, "single-measure placeholder, realDrive false");
+        // The continuous-measure placeholder, 0.5%, default (unstamped) setup.
+        const double cont[3] = { 0.5, 0.5, 0.5 };
+        CColorWireSetup none;
+        ExpectKind(DecideStamp(&none, cont), STAMP_NONE, "continuous placeholder, default setup");
+        // No stamp at all (a 4.2 file) and no stimulus.
+        ExpectKind(DecideStamp(NULL, placeholder), STAMP_NONE, "no stamp");
+        CColorWireSetup on = Stamp(true, 8, WIRE_RANGE_LIMITED, 126, 126, 126);
+        ExpectKind(DecideStamp(&on, NULL), STAMP_NONE, "no stimulus");
+
+        // realDrive and R = G = B: gray, with its decoded level.
+        const double gray[3] = { 50.0, 50.0, 50.0 };
+        StampDecision g = DecideStamp(&on, gray);
+        ExpectKind(g, STAMP_GRAY, "stamped 50% gray, 8-bit limited");
+        ExpectDrive(g, (126.0 - 16.0) / 219.0, (126.0 - 16.0) / 219.0, (126.0 - 16.0) / 219.0, "stamped 50% gray, 8-bit limited");
+
+        // realDrive and unequal channels: a color, every channel decoded.
+        const double orange[3] = { 200.0 / 255.0 * 100.0, 120.0 / 255.0 * 100.0, 16.0 / 255.0 * 100.0 };
+        CColorWireSetup full8 = Stamp(true, 8, WIRE_RANGE_FULL, 200, 120, 16);
+        StampDecision o = DecideStamp(&full8, orange);
+        ExpectKind(o, STAMP_COLOR, "stamped orange 200,120,16 full 8-bit");
+        ExpectDrive(o, 200.0 / 255.0, 120.0 / 255.0, 16.0 / 255.0, "stamped orange 200,120,16 full 8-bit");
+
+        // A gray whose codes cannot be decoded is still gray (the caller's gray
+        // branch places it); a color whose codes cannot be decoded is not
+        // stamped (no drive to build a reference from).
+        CColorWireSetup noBits = Stamp(true, 0, WIRE_RANGE_UNKNOWN, 126, 126, 126);
+        StampDecision gu = DecideStamp(&noBits, gray);
+        ExpectKind(gu, STAMP_GRAY, "stamped gray, codes not decodable");
+        if (gu.driveKnown)
+            Fail("T72 stamped gray, codes not decodable: drive reported known");
+        CColorWireSetup noBitsC = Stamp(true, 0, WIRE_RANGE_UNKNOWN, 200, 120, 16);
+        ExpectKind(DecideStamp(&noBitsC, orange), STAMP_NONE, "stamped color, bits unknown");
+        CColorWireSetup partial = Stamp(true, 8, WIRE_RANGE_FULL, 200, -1, 16);
+        ExpectKind(DecideStamp(&partial, orange), STAMP_NONE, "stamped color, one code missing");
+    }
+
+    static void CheckEncodings()
+    {
+        // One stimulus, 75% red, sent on four encodings. Each decodes on its
+        // own grid: black..white = 16..235, 64..940, 0..255, 0..1023.
+        const double red75[3] = { 75.0, 0.0, 0.0 };
+        CColorWireSetup l8 = Stamp(true, 8, WIRE_RANGE_LIMITED, 180, 16, 16);
+        CColorWireSetup l10 = Stamp(true, 10, WIRE_RANGE_LIMITED, 721, 64, 64);
+        CColorWireSetup f8 = Stamp(true, 8, WIRE_RANGE_FULL, 191, 0, 0);
+        CColorWireSetup f10 = Stamp(true, 10, WIRE_RANGE_FULL, 767, 0, 0);
+        StampDecision d;
+        d = DecideStamp(&l8, red75);
+        ExpectKind(d, STAMP_COLOR, "75% red 8-bit limited");
+        ExpectDrive(d, (180.0 - 16.0) / 219.0, 0.0, 0.0, "75% red 8-bit limited");
+        d = DecideStamp(&l10, red75);
+        ExpectKind(d, STAMP_COLOR, "75% red 10-bit limited");
+        ExpectDrive(d, (721.0 - 64.0) / 876.0, 0.0, 0.0, "75% red 10-bit limited");
+        d = DecideStamp(&f8, red75);
+        ExpectKind(d, STAMP_COLOR, "75% red 8-bit full");
+        ExpectDrive(d, 191.0 / 255.0, 0.0, 0.0, "75% red 8-bit full");
+        d = DecideStamp(&f10, red75);
+        ExpectKind(d, STAMP_COLOR, "75% red 10-bit full");
+        ExpectDrive(d, 767.0 / 1023.0, 0.0, 0.0, "75% red 10-bit full");
+        // The limited code 16 is black on its own grid, never 16/255.
+        StampDecision k = DecideStamp(&l8, red75);
+        if (k.driveKnown && k.drive[1] != 0.0)
+            Fail("T72 8-bit limited code 16 decoded to %.12f, want 0", k.drive[1]);
+
+        // No codes (madVR, Chromecast): stimulus / 100.
+        const double odd[3] = { 75.0, 20.0, 5.0 };
+        CColorWireSetup madvr = Stamp(true, 0, WIRE_RANGE_UNKNOWN, -1, -1, -1);
+        madvr.outputMode = 2;
+        d = DecideStamp(&madvr, odd);
+        ExpectKind(d, STAMP_COLOR, "no-codes stamp");
+        ExpectDrive(d, 75.0 / 100.0, 20.0 / 100.0, 5.0 / 100.0, "no-codes stamp");
+    }
+
+    static void CheckModeGate()
+    {
+        // The stamped reference is SDR only.
+        const int sdr[] = { 0, 1, 2, 3, 4, 6, 99 };
+        const int notSdr[] = { 5, 7, 8, 9, -1, 10 };
+        for (int i = 0; i < (int)(sizeof(sdr) / sizeof(sdr[0])); i++)
+            if (!StampReferenceModeIsSdr(sdr[i]))
+                Fail("T72 mode %d not taken as SDR", sdr[i]);
+        for (int i = 0; i < (int)(sizeof(notSdr) / sizeof(notSdr[0])); i++)
+            if (StampReferenceModeIsSdr(notSdr[i]))
+                Fail("T72 mode %d taken as SDR", notSdr[i]);
+
+        // The reader's rule on a reading: stamped under SDR, not under PQ/HLG;
+        // a reading with no stamp (a 4.2 file) is never stamped.
+        CColor reading;
+        reading.SetXYZValue(ColorXYZ(20.0, 10.0, 1.0));
+        reading.SetStimulusValue(ColorRGBDisplay(75.0, 0.0, 0.0));
+        ExpectKind(ResolveReadingStamp(reading, 4), STAMP_NONE, "reading with no stamp, BT.1886");
+        reading.SetWireSetup(Stamp(true, 8, WIRE_RANGE_FULL, 191, 0, 0));
+        ExpectKind(ResolveReadingStamp(reading, 4), STAMP_COLOR, "stamped reading, BT.1886");
+        ExpectKind(ResolveReadingStamp(reading, 99), STAMP_COLOR, "stamped reading, sRGB");
+        ExpectKind(ResolveReadingStamp(reading, 5), STAMP_NONE, "stamped reading, PQ");
+        ExpectKind(ResolveReadingStamp(reading, 7), STAMP_NONE, "stamped reading, HLG");
+        CColor grayReading = reading;
+        grayReading.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
+        grayReading.SetWireSetup(Stamp(true, 8, WIRE_RANGE_LIMITED, 126, 126, 126));
+        ExpectKind(ResolveReadingStamp(grayReading, 0), STAMP_GRAY, "stamped gray reading, power law");
+        ExpectKind(ResolveReadingStamp(grayReading, 5), STAMP_NONE, "stamped gray reading, PQ");
+        CColor placeholder = reading;
+        placeholder.SetStimulusValue(ColorRGBDisplay(50.196, 50.196, 50.196));
+        placeholder.SetWireSetup(CColorWireSetup());
+        ExpectKind(ResolveReadingStamp(placeholder, 4), STAMP_NONE, "placeholder reading");
+
+        // No reference outside SDR.
+        const CColorReference hdtv(HDTV);
+        StampReferenceParams p(hdtv);
+        p.eotfMode = 5;
+        const double red[3] = { 1.0, 0.0, 0.0 };
+        CColor ref = noDataColor;
+        if (StampedDriveReference(red, p, &ref) || ref.isValid())
+            Fail("T72 a reference was built under PQ");
+    }
+
+    static void CheckReference()
+    {
+        const CColorReference rec709(HDTV);
+        StampReferenceParams p(rec709);
+        p.eotfMode = 0;
+        p.gamma = 2.2;
+        CColor ref;
+
+        // 100% red is the standard's red primary at its luminance share of
+        // white (CColorReference::GetRed, white Y = 1). Same matrix, so 1e-12.
+        const double red[3] = { 1.0, 0.0, 0.0 };
+        const int modes[] = { 0, 4, 6, 99 };
+        for (int m = 0; m < 4; m++)
+        {
+            p.eotfMode = modes[m];
+            if (!StampedDriveReference(red, p, &ref))
+            {
+                Fail("T72 100%% red, mode %d: no reference", modes[m]);
+                continue;
+            }
+            const ColorXYZ want = rec709.GetRed();
+            const ColorXYZ got = ref.GetXYZValue();
+            for (int c = 0; c < 3; c++)
+                Near(got[c], want[c], 1e-12, "100% red XYZ against the red primary");
+        }
+
+        // 75% red, power law 2.2, Rec.709 / D65 as HCFR defines them
+        // (primaries 0.64,0.33 0.30,0.60 0.15,0.06; white 0.312712,0.329008).
+        // Hand derivation: the red luminance share Y_R solves
+        // [X_R X_G X_B; Y_R Y_G Y_B; Z_R Z_G Z_B] * S = W with each primary at
+        // Y = 1 and W the white at Y = 1: Y_R = S_R = 0.2126575 (to 7 places).
+        // 0.75 ^ 2.2 = exp(2.2 * ln 0.75) = 0.5310492. Y = 0.2126575 * 0.5310492
+        // = 0.1129316. Chromaticity stays the red primary's: a single channel
+        // only scales the red column. Tolerances: Y 5e-7 (7-place literals),
+        // xy 1e-9.
+        const double red75[3] = { 0.75, 0.0, 0.0 };
+        p.eotfMode = 0;
+        if (!StampedDriveReference(red75, p, &ref))
+            Fail("T72 75%% red power 2.2: no reference");
+        else
+        {
+            const ColorxyY xyY = ref.GetxyYValue();
+            Near(xyY[0], 0.64, 1e-9, "75% red power 2.2 x");
+            Near(xyY[1], 0.33, 1e-9, "75% red power 2.2 y");
+            Near(xyY[2], 0.1129316, 5e-7, "75% red power 2.2 Y");
+        }
+        // Same drive under sRGB (mode 99): ((0.75 + 0.055) / 1.055) ^ 2.4
+        // = 0.5225216; Y = 0.2126575 * 0.5225216 = 0.1111181 (5e-7).
+        p.eotfMode = 99;
+        if (!StampedDriveReference(red75, p, &ref))
+            Fail("T72 75%% red sRGB: no reference");
+        else
+            Near(ref.GetY(), 0.1111181, 5e-7, "75% red sRGB Y");
+        // BT.1886 takes the existing curve with the gray scale's white and
+        // black: the reference is Y_R times getL_EOTF itself (1e-12).
+        p.eotfMode = 4;
+        p.white = CColor(ColorXYZ(95.047, 100.0, 108.883));
+        p.black = CColor(ColorXYZ(0.0475, 0.05, 0.0544));
+        p.gammaRel = 0.0;
+        p.split = 0.0;
+        if (!StampedDriveReference(red75, p, &ref))
+            Fail("T72 75%% red BT.1886: no reference");
+        else
+            Near(ref.GetY(), rec709.GetRed()[1] * getL_EOTF(0.75, p.white, p.black, 0.0, 0.0, 4), 1e-12, "75% red BT.1886 Y");
+
+        // A gray drive lies on the color space's white point, for two whites.
+        const double gray[3] = { 0.5, 0.5, 0.5 };
+        p.eotfMode = 0;
+        if (!StampedDriveReference(gray, p, &ref))
+            Fail("T72 50%% gray: no reference");
+        else
+        {
+            const ColorxyY w(rec709.GetWhite());
+            const ColorxyY g = ref.GetxyYValue();
+            Near(g[0], w[0], 1e-9, "50% gray x on the D65 white");
+            Near(g[1], w[1], 1e-9, "50% gray y on the D65 white");
+            Near(g[2], pow(0.5, 2.2), 1e-12, "50% gray Y = 0.5 ^ 2.2");
+        }
+        const CColorReference rec709d50(HDTV, D50);
+        StampReferenceParams p50(rec709d50);
+        p50.eotfMode = 0;
+        p50.gamma = 2.4;
+        if (!StampedDriveReference(gray, p50, &ref))
+            Fail("T72 50%% gray D50: no reference");
+        else
+        {
+            const ColorxyY w(rec709d50.GetWhite());
+            const ColorxyY g = ref.GetxyYValue();
+            Near(g[0], w[0], 1e-9, "50% gray x on the D50 white");
+            Near(g[1], w[1], 1e-9, "50% gray y on the D50 white");
+        }
+
+        // The profile path's clamp: below black is black, above white
+        // (a super-white code) is white.
+        const double out[3] = { 1.05, -0.02, 0.0 };
+        p.eotfMode = 0;
+        if (!StampedDriveReference(out, p, &ref))
+            Fail("T72 out-of-range drive: no reference");
+        else
+        {
+            const ColorXYZ want = rec709.GetRed();
+            for (int c = 0; c < 3; c++)
+                Near(ref.GetXYZValue()[c], want[c], 1e-12, "super-white red clamps to the red primary");
+        }
+
+        // The basis is the caller's: BT.2020 red is not Rec.709 red.
+        const CColorReference rec2020(UHDTV2);
+        StampReferenceParams p2020(rec2020);
+        p2020.eotfMode = 0;
+        if (!StampedDriveReference(red, p2020, &ref))
+            Fail("T72 BT.2020 red: no reference");
+        else
+        {
+            const ColorxyY xyY = ref.GetxyYValue();
+            Near(xyY[0], 0.708, 1e-9, "BT.2020 red x");
+            Near(xyY[1], 0.292, 1e-9, "BT.2020 red y");
+        }
+    }
+}
+
+static void RunT72()
+{
+    printf("T72 a reading takes its reference from its own wire stamp...\n");
+    T72Stamp::CheckDecision();
+    T72Stamp::CheckEncodings();
+    T72Stamp::CheckModeGate();
+    T72Stamp::CheckReference();
+}
+
 int main(int argc, char* argv[])
 {
     const char* mode = (argc > 1) ? argv[1] : "verify";
@@ -14819,6 +15125,7 @@ int main(int argc, char* argv[])
     RunT68();
     RunT65();
     RunT71();
+    RunT72();
 
     if (g_failures)
     {
