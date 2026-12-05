@@ -1,7 +1,7 @@
 
 /* General USB I/O support for MSWin. */
-/* This is a shim to allow usbio_w0 and usbio_dk to both be used. */
-/* This file is conditionaly #included into usbio.c */
+/* This is a shim to allow usbio_w0, usbio_dk, and usbio_wu to be used together. */
+/* This file is conditionally #included into usbio.c */
  
 /* 
  * Argyll Color Management System
@@ -16,29 +16,37 @@
  * see the License2.txt file for licencing details.
  */
 
-/* Note that one of EN_LIBUSB0 or EN_USBDK both will be #defined... */ 
-
 /* Add paths to USB connected device */
 int usb_get_paths(
 icompaths *p 
 ) {
-	int w0 = 0, dk;
+	int rv = ICOM_OK;
 
 #ifdef EN_LIBUSB0
-	w0 = usb_get_paths_w0(p);
-# ifndef EN_USBDK
-	return w0;
+	rv = usb_get_paths_w0(p);
+# if !defined(EN_USBDK) && !defined(EN_WINUSB)
+	return rv;
 # endif
 #endif
 
 #ifdef EN_USBDK
-	dk = usb_get_paths_dk(p);
-# ifdef EN_LIBUSB0
-	if (dk != 0)
-		return w0;
+	{
+		int dk = usb_get_paths_dk(p);
+# if !defined(EN_LIBUSB0) && !defined(EN_WINUSB)
+		return dk;
 # endif
-	return dk;
+	}
 #endif
+
+#ifdef EN_WINUSB
+	{
+		int wu = usb_get_paths_wu(p);
+		if (rv == ICOM_OK)
+			rv = wu;
+	}
+#endif
+
+	return rv;
 }
 
 /* Copy usb_idevice contents from icompaths to icom */
@@ -51,8 +59,14 @@ int usb_copy_usb_idevice(icoms *d, icompath *s) {
 	if (s->usbd->is_dk)
 		return usb_copy_usb_idevice_dk(d, s);
 #endif
+#ifdef EN_WINUSB
+	if (s->usbd->is_wu)
+		return usb_copy_usb_idevice_wu(d, s);
+#endif
 #ifdef EN_LIBUSB0
 	return usb_copy_usb_idevice_w0(d, s);
+#else
+	return ICOM_NOTS;
 #endif
 }
 
@@ -63,6 +77,12 @@ void usb_del_usb_idevice(struct usb_idevice *usbd) {
 #ifdef EN_USBDK
 	if (usbd->is_dk) {
 		usb_del_usb_idevice_dk(usbd);
+		return;
+	}
+#endif
+#ifdef EN_WINUSB
+	if (usbd->is_wu) {
+		usb_del_usb_idevice_wu(usbd);
 		return;
 	}
 #endif
@@ -81,6 +101,12 @@ void usb_del_usb(icoms *p) {
 		return;
 	}
 #endif
+#ifdef EN_WINUSB
+	if (p->usbd->is_wu) {
+		usb_del_usb_wu(p);
+		return;
+	}
+#endif
 #ifdef EN_LIBUSB0
 	usb_del_usb_w0(p);
 #endif
@@ -93,6 +119,12 @@ void usb_close_port(icoms *p) {
 #ifdef EN_USBDK
 	if (p->usbd->is_dk) {
 		usb_close_port_dk(p);
+		return;
+	}
+#endif
+#ifdef EN_WINUSB
+	if (p->usbd->is_wu) {
+		usb_close_port_wu(p);
 		return;
 	}
 #endif
@@ -115,8 +147,14 @@ char **pnames		/* List of process names to try and kill before opening */
 	if (p->usbd->is_dk)
 		return usb_open_port_dk(p, config, wr_ep, rd_ep, usbflags, retries, pnames);
 #endif
+#ifdef EN_WINUSB
+	if (p->usbd->is_wu)
+		return usb_open_port_wu(p, config, wr_ep, rd_ep, usbflags, retries, pnames);
+#endif
 #ifdef EN_LIBUSB0
 	return usb_open_port_w0(p, config, wr_ep, rd_ep, usbflags, retries, pnames);
+#else
+	return ICOM_NOTS;
 #endif
 }
 
@@ -137,8 +175,14 @@ static int icoms_usb_transaction(
 	if (p->usbd->is_dk)
 		return icoms_usb_transaction_dk(p, cancelt, transferred, ttype, endpoint, buffer, length, timeout);
 #endif
+#ifdef EN_WINUSB
+	if (p->usbd->is_wu)
+		return icoms_usb_transaction_wu(p, cancelt, transferred, ttype, endpoint, buffer, length, timeout);
+#endif
 #ifdef EN_LIBUSB0
 	return icoms_usb_transaction_w0(p, cancelt, transferred, ttype, endpoint, buffer, length, timeout);
+#else
+	return ICOM_NOTS;
 #endif
 }
 
@@ -158,8 +202,14 @@ static int icoms_usb_control_msg(
 	if (p->usbd->is_dk)
 		return icoms_usb_control_msg_dk(p, transferred, requesttype, request, value, index, bytes, size, timeout);
 #endif
+#ifdef EN_WINUSB
+	if (p->usbd->is_wu)
+		return icoms_usb_control_msg_wu(p, transferred, requesttype, request, value, index, bytes, size, timeout);
+#endif
 #ifdef EN_LIBUSB0
 	return icoms_usb_control_msg_w0(p, transferred, requesttype, request, value, index, bytes, size, timeout);
+#else
+	return ICOM_NOTS;
 #endif
 }
 
@@ -172,8 +222,14 @@ int icoms_usb_cancel_io(
 	if (p->usbd->is_dk)
 		return icoms_usb_cancel_io_dk(p, cancelt);
 #endif
+#ifdef EN_WINUSB
+	if (p->usbd->is_wu)
+		return icoms_usb_cancel_io_wu(p, cancelt);
+#endif
 #ifdef EN_LIBUSB0
 	return icoms_usb_cancel_io_w0(p, cancelt);
+#else
+	return ICOM_NOTS;
 #endif
 }
 
@@ -186,8 +242,14 @@ int icoms_usb_resetep(
 	if (p->usbd->is_dk)
 		return icoms_usb_resetep_dk(p, ep);
 #endif
+#ifdef EN_WINUSB
+	if (p->usbd->is_wu)
+		return icoms_usb_resetep_wu(p, ep);
+#endif
 #ifdef EN_LIBUSB0
 	return icoms_usb_resetep_w0(p, ep);
+#else
+	return ICOM_NOTS;
 #endif
 }
 
@@ -200,8 +262,13 @@ int icoms_usb_clearhalt(
 	if (p->usbd->is_dk)
 		return icoms_usb_clearhalt_dk(p, ep);
 #endif
+#ifdef EN_WINUSB
+	if (p->usbd->is_wu)
+		return icoms_usb_clearhalt_wu(p, ep);
+#endif
 #ifdef EN_LIBUSB0
 	return icoms_usb_clearhalt_w0(p, ep);
+#else
+	return ICOM_NOTS;
 #endif
 }
-

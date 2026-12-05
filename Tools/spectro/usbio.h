@@ -46,7 +46,10 @@ struct usb_idevice {
 	int is_dk;				/* nz if this device was opened by usbio_dk */
 	USB_DK_DEVICE_ID ID;
 #endif
-#ifdef EN_LIBUSB0
+#ifdef EN_WINUSB
+	int is_wu;				/* nz if this device was opened by usbio_wu (winusb.dll) */
+#endif
+#if defined(EN_LIBUSB0) || defined(EN_WINUSB)
 	char *dpath;			/* Device path */
 #endif
 	unsigned int iserialno;
@@ -58,6 +61,9 @@ struct usb_idevice {
 
 	/* Stuff setup when device is open: */
 	HANDLE handle;			/* Device handle */
+#ifdef EN_WINUSB
+	void *winusb_handle[32];/* WINUSB_INTERFACE_HANDLE per interface (0..nifce-1) */
+#endif
 #ifdef EN_USBDK
 	HANDLE syshandle;		/* System handle */
 	CRITICAL_SECTION lock;	/* protect olr manipulation */
