@@ -4990,7 +4990,20 @@ void CMainView::UpdateGrid()
 					 else
 						refDocColor = noDataColor;
 					 if ( j + 1 == minCol )
+					 {
 						bSelFreeGS = isGS;
+						// An unmatched free measure has no reference: the comparator keeps
+						// none, not the previous column's (nor RefreshSelection's
+						// m_lastRefColor). The measured half is scaled by the page's white.
+						if ( ! refColor.isValid () )
+						{
+							m_bSelNoReference = TRUE;
+							m_RefColor = noDataColor;
+							m_RefWhite = 1.0;
+							m_dE = 0.0;
+							m_YWhite = YWhite;
+						}
+					 }
 					 break;
 
 				case 3:
