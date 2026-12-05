@@ -2100,14 +2100,16 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 	}
 }
 
-// A grayscale column's label: the level of the reading in column i - its
-// stamped drive, else the slot on the current grid (CMeasure::
-// GetGrayReadingLevel). InitGrid writes it and UpdateGrid rewrites it, because
-// a continuous or background measure replaces the reading in a column without
-// an InitGrid.
-static CString GrayColumnLabel ( CMeasure * pMeasure, int i, BOOL bIRE )
+// A grayscale, near black or near white column's label: the level of the
+// reading in column i - its stamped drive, else the slot on the current grid
+// (CMeasure::GetGrayReadingLevel). InitGrid writes it and UpdateGrid rewrites
+// it, because a continuous or background measure replaces the reading in a
+// column without an InitGrid. Near black and near white went by position and
+// the CURRENT gamma setting before (i, 2i under PQ), so a run measured at
+// 0, 1, 2 % read 0, 2, 4 once PQ was selected.
+static CString GrayColumnLabel ( CMeasure * pMeasure, int i, BOOL bIRE, GraySeries series = GRAY_SERIES_GRAYSCALE )
 {
-	const double level = pMeasure->GetGrayReadingLevel ( GRAY_SERIES_GRAYSCALE, i );
+	const double level = pMeasure->GetGrayReadingLevel ( series, i );
 	CString str;
 	if ( bIRE && i == 0 )
 		str.Format ( "%.1f", level );
@@ -2480,11 +2482,11 @@ void CMainView::InitGrid(bool sizeGrid)
 				 break;
 
 			case 3:
-				 Item.strText.Format("%d",i*(GetConfig()->m_GammaOffsetType==5?2:1));
+				 Item.strText = GrayColumnLabel ( GetDocument()->GetMeasure(), i, FALSE, GRAY_SERIES_NEAR_BLACK );
 				 break;
 
 			case 4:
-				 Item.strText.Format("%d",i + GetDocument()->GetMeasure()->m_NearWhiteClipCol - size);
+				 Item.strText = GrayColumnLabel ( GetDocument()->GetMeasure(), i, FALSE, GRAY_SERIES_NEAR_WHITE );
 				 break;
 
 			case 11:
@@ -5006,6 +5008,7 @@ void CMainView::UpdateGrid()
 
 				case 3:
 					 aColor = GetDocument()->GetMeasure()->GetNearBlack(j);
+					 m_pGrayScaleGrid->SetItemText ( 0, j + 1, GrayColumnLabel ( GetDocument()->GetMeasure(), j, FALSE, GRAY_SERIES_NEAR_BLACK ) );
 					 if ( pDataRef )
 						refDocColor = pDataRef->GetMeasure()->GetNearBlack(j);
 						
@@ -5054,6 +5057,7 @@ void CMainView::UpdateGrid()
 
 				case 4:
 					 aColor = GetDocument()->GetMeasure()->GetNearWhite(j);
+					 m_pGrayScaleGrid->SetItemText ( 0, j + 1, GrayColumnLabel ( GetDocument()->GetMeasure(), j, FALSE, GRAY_SERIES_NEAR_WHITE ) );
 					 if ( pDataRef )
 						refDocColor = pDataRef->GetMeasure()->GetNearWhite(j);
 
