@@ -14217,6 +14217,8 @@ namespace T67Grid
             { "gray driven 8-bit limited, generator now 10-bit PC",     false, 0, -1, true,   8,  1, true,  false, 8,  true  },
             { "wire with no bit depth: generator bits, wire range",    false, 0, -1, true,   0,  1, true,  false, 10, true  },
             { "wire with unknown range: wire bits, generator range",   false, 0, -1, true,  10, -1, false, true,  10, true  },
+            { "wire with neither (Murideo DV, madVR): generator 10/PC",  false, 0, -1, true,   0, -1, true,  false, 10, false },
+            { "wire with neither (Murideo DV, madVR): generator 8/video", false, 0, -1, true,   0, -1, false, true,  8,  true  },
             { "wire bit depth other than 8/10 is not a grid",          false, 0, -1, true,  12,  0, false, true,  8,  false },
             { "not a real drive: generator settings",                  false, 0, -1, false, 10,  0, false, true,  8,  true  },
             { "no stamp at all (defaults): generator settings",        false, 0, -1, false,  0, -1, true,  false, 10, false },
@@ -15277,6 +15279,48 @@ namespace T72Stamp
                     FREE_REF_GRAY, FREE_FAMILY_NONE, "displayed gray under PQ on the white");
         ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(from42), ResolveReadingStamp(from42, 4).kind, noDrive, 0.0, far6),
                     FREE_REF_GRAY, FREE_FAMILY_NONE, "4.2 reading on the white");
+
+        // A Murideo Dolby Vision patch (GDIGenerator.cpp, DisplayRGBColorMurideo) is
+        // recorded as displayed with bits, encoding range and codes unknown - the
+        // madVR / Chromecast form - under outputMode 9 (Seven-G) or 10 (SIX-G). It
+        // is displayed, before and after a save and reopen, with every field kept.
+        // Under Dolby Vision (8, 9) and PQ there is no stamped reference, so the
+        // chromaticity match decides; its gray level and, under SDR, its drive are
+        // stimulus / 100. Exact: integers and the same double expression.
+        for (int mode = 9; mode <= 10; ++mode)
+        {
+            CColorWireSetup dv;
+            dv.realDrive = true;
+            dv.generatorId = WIRE_GENERATOR_GDI;
+            dv.outputMode = mode;
+            CColor dvGray(0.25, 0.5, 0.75);
+            dvGray.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
+            dvGray.SetWireSetup(dv);
+            ExpectState(dvGray, FREE_STAMP_DISPLAYED, "Murideo DV gray, codes unknown");
+            if (Reopen(T19Ext::Store(dvGray), back, "Murideo DV gray reopened"))
+            {
+                ExpectState(back, FREE_STAMP_DISPLAYED, "Murideo DV gray, saved and reopened");
+                if (back.GetWireSetup() != dv)
+                    Fail("T72 Murideo DV stamp (outputMode %d) changed across a save and reopen", mode);
+            }
+            ExpectKind(ResolveReadingStamp(dvGray, 8), STAMP_NONE, "Murideo DV gray, Dolby Vision 8");
+            ExpectKind(ResolveReadingStamp(dvGray, 9), STAMP_NONE, "Murideo DV gray, Dolby Vision 9");
+            ExpectKind(ResolveReadingStamp(dvGray, 5), STAMP_NONE, "Murideo DV gray, PQ");
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(dvGray), ResolveReadingStamp(dvGray, 8).kind, noDrive, 0.0, far6),
+                        FREE_REF_GRAY, FREE_FAMILY_NONE, "Murideo DV gray on the white");
+            CColor dvRed = dvGray;
+            dvRed.SetStimulusValue(ColorRGBDisplay(75.0, 0.0, 0.0));
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(dvRed), ResolveReadingStamp(dvRed, 9).kind, noDrive, 1.0, redOnly),
+                        FREE_REF_COLOR, FREE_FAMILY_RED, "Murideo DV red on 100% red");
+            double prop = -1.0;
+            if (!ReadingWireGrayProp(dvGray, &prop) || prop != 50.0 / 100.0)
+                Fail("T72 Murideo DV gray (outputMode %d): gray level %.12f, want stimulus / 100", mode, prop);
+            if (ReadingWireGrayProp(dvRed, &prop))
+                Fail("T72 Murideo DV red (outputMode %d): given a gray level", mode);
+            const StampDecision sdr = ResolveReadingStamp(dvRed, 4);
+            ExpectKind(sdr, STAMP_COLOR, "Murideo DV red, BT.1886");
+            ExpectDrive(sdr, 75.0 / 100.0, 0.0 / 100.0, 0.0 / 100.0, "Murideo DV red, BT.1886");
+        }
     }
 
     // Stamped grays in every transfer-function mode (ResolveReadingStamp's
