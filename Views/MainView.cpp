@@ -55,6 +55,7 @@
 #include "BlackOverrideRule.h"
 #include "PatchSetPairing.h"
 #include "ComparatorCodeGrid.h"
+#include "StampReference.h"
 #include <math.h>
 #include <algorithm>
 #include <vector>
@@ -4310,6 +4311,63 @@ static ShownWhiteSource PrimaryPageWhite ( const CMeasure * pMeasure, CColor * p
 	return pMeasure->GetShownPrimaryWhiteSource ( pWhite );
 }
 
+// Free measures (mode 2): the reference a reading's own wire stamp gives it
+// (libHCFR/StampReference.h), built with the transfer function, color space,
+// gamma and gray scale white/black the rest of the grid uses.
+//   STAMP_GRAY   the caller takes its gray branch (ReadingGrayProp already
+//                places the stamped level); nothing is written.
+//   STAMP_COLOR  *pRef is the reference of the reading's own stimulus, and
+//                the tints name its primary or secondary when the drive is
+//                one (left alone otherwise).
+//   STAMP_NONE   no stamp, a placeholder, PQ/HLG/Dolby Vision, or no
+//                reference could be built; nothing is written and the caller
+//                keeps its chromaticity match.
+static int FreeMeasureStampReference ( CDataSetDoc * pDoc, const CColor & aReading, CColor * pRef, COLORREF * pTint1, COLORREF * pTint2 )
+{
+	int eotfMode = GetConfig()->m_GammaOffsetType;
+	if ( GetConfig()->m_colorStandard == sRGB )
+		eotfMode = 99;
+	const StampDecision stamp = ResolveReadingStamp ( aReading, eotfMode );
+	if ( stamp.kind != STAMP_COLOR )
+		return stamp.kind;
+
+	const CColorReference cRef = GetColorReference();
+	StampReferenceParams p ( ( cRef.m_standard == UHDTV3 || cRef.m_standard == UHDTV4 ) ? ContainerTransportReference ( cRef ) : cRef );
+	p.eotfMode = eotfMode;
+	p.gamma = GetConfig()->m_useMeasuredGamma ? GetConfig()->m_GammaAvg : GetConfig()->m_GammaRef;
+	p.white = pDoc->GetMeasure()->GetGrayScaleWhite();
+	p.black = pDoc->GetMeasure()->GetGrayScaleBlack();
+	p.gammaRel = GetConfig()->m_GammaRel;
+	p.split = GetConfig()->m_Split;
+	if ( ! StampedDriveReference ( stamp.drive, p, pRef ) )
+		return STAMP_NONE;
+
+	// The tints the chromaticity match gives a primary or secondary.
+	static const COLORREF kTint[6][2] =
+	{
+		{ RGB(255,192,192), RGB(255,224,224) },		// red
+		{ RGB(192,255,192), RGB(224,255,224) },		// green
+		{ RGB(192,192,255), RGB(224,224,255) },		// blue
+		{ RGB(255,255,192), RGB(255,255,224) },		// yellow
+		{ RGB(192,255,255), RGB(224,255,255) },		// cyan
+		{ RGB(255,192,255), RGB(255,224,255) }		// magenta
+	};
+	const double r = stamp.drive[0], g = stamp.drive[1], b = stamp.drive[2];
+	int family = -1;
+	if ( r > 0.0 && g <= 0.0 && b <= 0.0 )			family = 0;
+	else if ( g > 0.0 && r <= 0.0 && b <= 0.0 )		family = 1;
+	else if ( b > 0.0 && r <= 0.0 && g <= 0.0 )		family = 2;
+	else if ( r > 0.0 && r == g && b <= 0.0 )		family = 3;
+	else if ( g > 0.0 && g == b && r <= 0.0 )		family = 4;
+	else if ( r > 0.0 && r == b && g <= 0.0 )		family = 5;
+	if ( family >= 0 )
+	{
+		*pTint1 = kTint[family][0];
+		*pTint2 = kTint[family][1];
+	}
+	return STAMP_COLOR;
+}
+
 void CMainView::UpdateGrid()
 {
 	m_nGridPasses ++;	// see MainView.h: the views that show the grid's figures re-render
@@ -4343,6 +4401,7 @@ void CMainView::UpdateGrid()
 		double			Gamma,Offset = 0.0;
 		bool			bGammaFit = false;	// ComputeGammaAndOffset made a fit
 		COLORREF		clrSpecial1=RGB(128,128,128), clrSpecial2=RGB(128,128,128);
+		int				freeStampKind = STAMP_NONE;	// free measures: the column's StampKind
 		CDataSetDoc *	pDataRef = GetDataRef();
 		GV_ITEM Item;
 		Item.mask = GVIF_TEXT|GVIF_FORMAT;
@@ -4896,8 +4955,13 @@ void CMainView::UpdateGrid()
 					 x = ArrayIndexToGrayLevel ( j, nCount, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235() );
 					 aColor = GetDocument()->GetMeasure()->GetMeasurement(j);					 
 					 bSpecialRef = TRUE;
+					 // The reading's own stamp first (FreeMeasureStampReference): a
+					 // stamped gray takes the gray branch wherever it measured, a stamped
+					 // color the reference of its own stimulus. Only a reading with no
+					 // stamp (or under PQ/HLG) is matched by chromaticity.
+					 freeStampKind = FreeMeasureStampReference ( GetDocument(), aColor, &refColor, &clrSpecial1, &clrSpecial2 );
 					 //assume white 1st
-					 if ( aColor.GetDeltaxy ( GetColorReference().GetWhite(), bRef ) < 0.05 )
+					 if ( freeStampKind == STAMP_GRAY || ( freeStampKind == STAMP_NONE && aColor.GetDeltaxy ( GetColorReference().GetWhite(), bRef ) < 0.05 ) )
  					 {
 						bSpecialRef = FALSE;
 						refColor = GetColorReference().GetWhite();
@@ -4940,6 +5004,10 @@ void CMainView::UpdateGrid()
 					 {
 	                    YWhite = aColor [ 1 ];
 					 }
+					 }
+					 else if ( freeStampKind == STAMP_COLOR )
+					 {
+						// refColor and the tints are the stamp's
 					 }
 					 else if ( aColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefPrimary(0), bRef ) < 0.05 )
 					 {
@@ -8487,7 +8555,9 @@ void CMainView::UpdateMeasurementsAfterBkgndMeasure ()
 
 		bSpecialRef = TRUE;
 
-		if ( MeasuredColor.GetDeltaxy ( GetColorReference().GetWhite(), bRef ) < 0.05 )
+		// The same rule as UpdateGrid case 2: the reading's own stamp first.
+		const int freeStampKind = FreeMeasureStampReference ( GetDocument(), MeasuredColor, &refColor, &clrSpecial1, &clrSpecial2 );
+		if ( freeStampKind == STAMP_GRAY || ( freeStampKind == STAMP_NONE && MeasuredColor.GetDeltaxy ( GetColorReference().GetWhite(), bRef ) < 0.05 ) )
 		{
 			bSpecialRef = FALSE;
 			double valy;
@@ -8535,6 +8605,10 @@ void CMainView::UpdateMeasurementsAfterBkgndMeasure ()
 				{
 					YWhite = MeasuredColor [ 1 ];
 			}
+		}
+		else if ( freeStampKind == STAMP_COLOR )
+		{
+			// refColor and the tints are the stamp's
 		}
 		else if ( MeasuredColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefPrimary(0), bRef ) < 0.05 )
 		{
