@@ -15284,9 +15284,11 @@ namespace T72Stamp
         // recorded as displayed with bits, encoding range and codes unknown - the
         // madVR / Chromecast form - under outputMode 9 (Seven-G) or 10 (SIX-G). It
         // is displayed, before and after a save and reopen, with every field kept.
-        // Under Dolby Vision (8, 9) and PQ there is no stamped reference, so the
-        // chromaticity match decides; its gray level and, under SDR, its drive are
-        // stimulus / 100. Exact: integers and the same double expression.
+        // Under Dolby Vision (8, 9) and PQ its gray is a gray by its stamp at the
+        // requested level (no codes: stimulus / 100), as in every other mode; a
+        // color there has no stamped reference, so the chromaticity match decides.
+        // Its gray level and, under SDR, its drive are stimulus / 100. Exact:
+        // integers and the same double expression.
         for (int mode = 9; mode <= 10; ++mode)
         {
             CColorWireSetup dv;
@@ -15303,9 +15305,12 @@ namespace T72Stamp
                 if (back.GetWireSetup() != dv)
                     Fail("T72 Murideo DV stamp (outputMode %d) changed across a save and reopen", mode);
             }
-            ExpectKind(ResolveReadingStamp(dvGray, 8), STAMP_NONE, "Murideo DV gray, Dolby Vision 8");
-            ExpectKind(ResolveReadingStamp(dvGray, 9), STAMP_NONE, "Murideo DV gray, Dolby Vision 9");
-            ExpectKind(ResolveReadingStamp(dvGray, 5), STAMP_NONE, "Murideo DV gray, PQ");
+            ExpectKind(ResolveReadingStamp(dvGray, 8), STAMP_GRAY, "Murideo DV gray, Dolby Vision 8");
+            ExpectDrive(ResolveReadingStamp(dvGray, 8), 50.0 / 100.0, 50.0 / 100.0, 50.0 / 100.0, "Murideo DV gray, Dolby Vision 8");
+            ExpectKind(ResolveReadingStamp(dvGray, 9), STAMP_GRAY, "Murideo DV gray, Dolby Vision 9");
+            ExpectDrive(ResolveReadingStamp(dvGray, 9), 50.0 / 100.0, 50.0 / 100.0, 50.0 / 100.0, "Murideo DV gray, Dolby Vision 9");
+            ExpectKind(ResolveReadingStamp(dvGray, 5), STAMP_GRAY, "Murideo DV gray, PQ");
+            ExpectDrive(ResolveReadingStamp(dvGray, 5), 50.0 / 100.0, 50.0 / 100.0, 50.0 / 100.0, "Murideo DV gray, PQ");
             ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(dvGray), ResolveReadingStamp(dvGray, 8).kind, noDrive, 0.0, far6),
                         FREE_REF_GRAY, FREE_FAMILY_NONE, "Murideo DV gray on the white");
             CColor dvRed = dvGray;
