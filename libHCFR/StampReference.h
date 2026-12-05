@@ -153,14 +153,19 @@ bool StampedDriveReference ( const double drive[3], const StampReferenceParams &
 // RGB levels and target panes and the 3D viewer all take this one answer, so
 // they cannot disagree about a reading.
 //
+//   0. A reading whose stamp says it was not displayed (FREE_STAMP_NOT_DISPLAYED,
+//      below) has no reference, gray or color, whatever its chromaticity
+//      (MatchFreeMeasureReading). Steps 1-3 are MatchFreeMeasure, for a reading
+//      that was displayed or carries no stamp at all.
 //   1. A stamped gray (STAMP_GRAY) is a gray. The caller's gray branch places
 //      its level (ReadingGrayProp reads the stamped drive).
 //   2. A stamped color whose reference the caller built (STAMP_COLOR) is a
 //      color, judged against the reference of its own stimulus. Its family is
 //      the one its drive names (StampDriveFamily), for the tint a primary or
 //      secondary gets.
-//   3. Anything else (STAMP_NONE: no stamp, a placeholder, PQ/HLG/Dolby
-//      Vision, or a stamped color whose reference could not be built) is
+//   3. Anything else (STAMP_NONE: no stamp at all, or a displayed reading
+//      under PQ/HLG/Dolby Vision, or one whose stamped reference could not be
+//      built) is
 //      matched by chromaticity: within kFreeMeasureChromaMatch xy of the white
 //      it is a gray; else the FIRST of the 100% red, green, blue, yellow, cyan
 //      and magenta references within it is its reference (first in that
@@ -213,5 +218,41 @@ int StampDriveFamily ( const double drive[3] );
 //               references; read for STAMP_NONE only. A distance the caller
 //               did not evaluate must be passed >= kFreeMeasureChromaMatch.
 FreeMeasureMatch MatchFreeMeasure ( int stampKind, const double drive[3], double dxyWhite, const double dxyTargets[6] );
+
+// The three states of a reading's stamp (WireSetup.h), which decide whether a
+// free measure may be judged by its chromaticity at all:
+//   FREE_STAMP_DISPLAYED      a stamp with realDrive: a generator recorded
+//                             putting exactly its stimulus on the screen. Steps
+//                             1-3: its stamp where the stamp gives a reference,
+//                             else (PQ, HLG, Dolby Vision, codes that cannot be
+//                             decoded) the chromaticity match.
+//   FREE_STAMP_NOT_DISPLAYED  a stamp without realDrive: this build took the
+//                             reading and nothing it recorded says what was on
+//                             the screen (a manual or external generator,
+//                             "Display test colors" off, a placeholder stimulus,
+//                             a display that landed during the read). No
+//                             reference: not the chromaticity match, and a gray
+//                             is not given a level from its column either.
+//   FREE_STAMP_ABSENT         no stamp at all: a reading written before the
+//                             stamp existed (4.2 and earlier). Steps 1-3, which
+//                             for it are the chromaticity match, as such files
+//                             have always been judged.
+// A save keeps them apart: the stamp is stored whenever a reading has one,
+// realDrive false included, and a reading loaded without the tag has none
+// (CColor::Serialize, Color.cpp), so a re-saved 4.2 reading stays ABSENT.
+enum FreeMeasureStampState
+{
+	FREE_STAMP_ABSENT        = 0,
+	FREE_STAMP_NOT_DISPLAYED = 1,
+	FREE_STAMP_DISPLAYED     = 2
+};
+
+// The state of aReading's stamp (above).
+int FreeMeasureStampStateOf ( const CColor & aReading );
+
+// The whole free-measures rule: FREE_STAMP_NOT_DISPLAYED has no reference (no
+// distance and no drive is read); any other state is MatchFreeMeasure on the
+// same facts.
+FreeMeasureMatch MatchFreeMeasureReading ( int stampState, int stampKind, const double drive[3], double dxyWhite, const double dxyTargets[6] );
 
 #endif // STAMPREFERENCE_H_INCLUDED

@@ -154,3 +154,17 @@ FreeMeasureMatch MatchFreeMeasure ( int stampKind, const double drive[3], double
 	}
 	return m;   // no reference
 }
+
+int FreeMeasureStampStateOf ( const CColor & aReading )
+{
+	if ( ! aReading.HasWireSetup () )
+		return FREE_STAMP_ABSENT;
+	return aReading.GetWireSetup ().realDrive ? FREE_STAMP_DISPLAYED : FREE_STAMP_NOT_DISPLAYED;
+}
+
+FreeMeasureMatch MatchFreeMeasureReading ( int stampState, int stampKind, const double drive[3], double dxyWhite, const double dxyTargets[6] )
+{
+	if ( stampState == FREE_STAMP_NOT_DISPLAYED )
+		return FreeMeasureMatch ();   // no reference
+	return MatchFreeMeasure ( stampKind, drive, dxyWhite, dxyTargets );
+}

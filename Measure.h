@@ -776,11 +776,13 @@ public:
 
 	CColor GetRefPrimary(int i) const;
 	CColor GetRefSecondary(int i) const;
-	// The free-measures rule (StampReference.h, MatchFreeMeasure) for one
-	// reading under the current settings: the reference of its own stimulus
-	// when it carries a real-drive stamp, else the chromaticity match, else
-	// none. The measures grid, the RGB levels and target panes and the 3D
-	// viewer all judge a free measure by this one answer.
+	// The free-measures rule (StampReference.h, MatchFreeMeasureReading) for
+	// one reading under the current settings: none when its stamp says it was
+	// not displayed (FREE_STAMP_NOT_DISPLAYED); else the reference of its own
+	// stimulus when it carries a real-drive stamp that gives one, else the
+	// chromaticity match, else none. The measures grid, the RGB levels and
+	// target panes and the 3D viewer all judge a free measure by this one
+	// answer.
 	FreeMeasureReference GetFreeMeasureReference ( const CColor & aReading ) const;
 	CColor GetRefSat(int i, double sat_percent, bool special, double stimLevel = -1.0) const;	// stimLevel < 0 => active level
 	void GetRefCC24Sat(int i, CColor &color) const;

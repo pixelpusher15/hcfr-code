@@ -15161,6 +15161,121 @@ namespace T72Stamp
         // Without a usable stamp the drive is not read.
         ExpectMatch(MatchFreeMeasure(STAMP_NONE, red75, 1.0, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "unstamped, drive ignored");
     }
+
+    // The three stamp states (FreeMeasureStampStateOf, MatchFreeMeasureReading):
+    // displayed, stamped but not displayed, and no stamp at all - on a reading,
+    // across a save and reopen, and in the rule. Every expectation is an exact
+    // integer (state, kind, family): no tolerance.
+    static void ExpectState(const CColor& c, int state, const char* what)
+    {
+        const int got = FreeMeasureStampStateOf(c);
+        if (got != state)
+            Fail("T72 stamp state of %s: %d, want %d", what, got, state);
+    }
+
+    static bool Reopen(const T19Ext::Bytes& b, CColor& out, const char* what)
+    {
+        CException* e = T19Ext::Load(b, &out, 1);
+        if (e)
+        {
+            e->Delete();
+            Fail("T72 %s: the load threw", what);
+            return false;
+        }
+        return true;
+    }
+
+    static void CheckStampStates()
+    {
+        const double far6[6] = { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
+        const double on6[6] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+        const double redOnly[6] = { 0.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
+        const double blueOnly[6] = { 1.0, 1.0, 0.0, 1.0, 1.0, 1.0 };
+        const double noDrive[3] = { 0.0, 0.0, 0.0 };
+        const double red75[3] = { 0.75, 0.0, 0.0 };
+
+        // On a reading.
+        CColor fresh;
+        ExpectState(fresh, FREE_STAMP_ABSENT, "a new reading");
+        CColor unstamped(0.25, 0.5, 0.75);
+        unstamped.SetStimulusValue(ColorRGBDisplay(75.0, 0.0, 0.0));
+        ExpectState(unstamped, FREE_STAMP_ABSENT, "a stimulus and no stamp");
+        CColor placeholder(0.25, 0.5, 0.75);
+        placeholder.SetStimulusValue(ColorRGBDisplay(50.196, 50.196, 50.196));
+        placeholder.SetWireSetup(CColorWireSetup());
+        ExpectState(placeholder, FREE_STAMP_NOT_DISPLAYED, "a placeholder (default stamp)");
+        CColor notShown(0.25, 0.5, 0.75);
+        notShown.SetStimulusValue(ColorRGBDisplay(75.0, 0.0, 0.0));
+        notShown.SetWireSetup(Stamp(false, 8, WIRE_RANGE_FULL, 191, 0, 0));
+        ExpectState(notShown, FREE_STAMP_NOT_DISPLAYED, "a stamp with codes, realDrive false");
+        CColor shown = notShown;
+        shown.SetWireSetup(Stamp(true, 8, WIRE_RANGE_FULL, 191, 0, 0));
+        ExpectState(shown, FREE_STAMP_DISPLAYED, "a stamp with realDrive");
+        CColor cleared = shown;
+        cleared.ClearWireSetup();
+        ExpectState(cleared, FREE_STAMP_ABSENT, "a stamp cleared");
+
+        // Across a save and reopen: each state reads back as itself, and a
+        // reading from a file written before the stamp (the pre-trailer base-1
+        // layout 4.2 stores, T19's kGoldenBase1) stays without one when this
+        // build saves it again.
+        CColor back;
+        if (Reopen(T19Ext::Store(placeholder), back, "placeholder reopened"))
+            ExpectState(back, FREE_STAMP_NOT_DISPLAYED, "a placeholder, saved and reopened");
+        if (Reopen(T19Ext::Store(notShown), back, "not displayed reopened"))
+            ExpectState(back, FREE_STAMP_NOT_DISPLAYED, "realDrive false with codes, saved and reopened");
+        if (Reopen(T19Ext::Store(shown), back, "displayed reopened"))
+            ExpectState(back, FREE_STAMP_DISPLAYED, "realDrive, saved and reopened");
+        if (Reopen(T19Ext::Store(unstamped), back, "unstamped reopened"))
+            ExpectState(back, FREE_STAMP_ABSENT, "no stamp, saved and reopened");
+        const T19Ext::Bytes old42(T19Ext::kGoldenBase1, T19Ext::kGoldenBase1 + sizeof T19Ext::kGoldenBase1);
+        CColor from42;
+        if (Reopen(old42, from42, "4.2 reading"))
+        {
+            ExpectState(from42, FREE_STAMP_ABSENT, "a 4.2 reading");
+            CColor resaved;
+            if (Reopen(T19Ext::Store(from42), resaved, "4.2 reading re-saved"))
+                ExpectState(resaved, FREE_STAMP_ABSENT, "a 4.2 reading saved again by this build");
+        }
+
+        // The rule. State 2: no reference, whatever the chromaticity or the
+        // stamp kind passed with it.
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_NONE, noDrive, 0.0, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, on the white");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_NONE, noDrive, 1.0, redOnly), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, on 100% red");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_NONE, noDrive, 0.0, on6), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, every distance 0");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_GRAY, noDrive, 0.0, on6), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, gray kind");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_NOT_DISPLAYED, STAMP_COLOR, red75, 0.0, on6), FREE_REF_NONE, FREE_FAMILY_NONE, "not displayed, color kind");
+        // State 3: the chromaticity match, strict < 0.05.
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_ABSENT, STAMP_NONE, noDrive, 0.0, far6), FREE_REF_GRAY, FREE_FAMILY_NONE, "no stamp, on the white");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_ABSENT, STAMP_NONE, noDrive, 1.0, redOnly), FREE_REF_COLOR, FREE_FAMILY_RED, "no stamp, on 100% red");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_ABSENT, STAMP_NONE, noDrive, 0.05, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "no stamp, white at exactly 0.05");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_ABSENT, STAMP_NONE, noDrive, 1.0, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "no stamp, no match");
+        // State 1: the stamp, and the chromaticity match where the stamp gives
+        // no reference (PQ, HLG, Dolby Vision, codes not decodable).
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_DISPLAYED, STAMP_GRAY, noDrive, 0.5, on6), FREE_REF_GRAY, FREE_FAMILY_NONE, "displayed gray far from white");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_DISPLAYED, STAMP_COLOR, red75, 0.0, on6), FREE_REF_COLOR, FREE_FAMILY_RED, "displayed 75% red on the white");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_DISPLAYED, STAMP_NONE, noDrive, 0.0, far6), FREE_REF_GRAY, FREE_FAMILY_NONE, "displayed, no stamped reference, on the white");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_DISPLAYED, STAMP_NONE, noDrive, 1.0, blueOnly), FREE_REF_COLOR, FREE_FAMILY_BLUE, "displayed, no stamped reference, on 100% blue");
+        ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_DISPLAYED, STAMP_NONE, noDrive, 1.0, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "displayed, no stamped reference, no match");
+
+        // End to end on readings, the kind from ResolveReadingStamp and the
+        // distance a stand-in: a gray placeholder on the white has no
+        // reference, before and after a reopen; a displayed gray under PQ (no
+        // stamped reference) and a 4.2 reading on the white are grays.
+        ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(placeholder), ResolveReadingStamp(placeholder, 4).kind, noDrive, 0.0, far6),
+                    FREE_REF_NONE, FREE_FAMILY_NONE, "placeholder gray on the white");
+        CColor placeholderBack;
+        if (Reopen(T19Ext::Store(placeholder), placeholderBack, "placeholder reopened (rule)"))
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(placeholderBack), ResolveReadingStamp(placeholderBack, 4).kind, noDrive, 0.0, far6),
+                        FREE_REF_NONE, FREE_FAMILY_NONE, "placeholder gray on the white, reopened");
+        CColor shownGray(0.25, 0.5, 0.75);
+        shownGray.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
+        shownGray.SetWireSetup(Stamp(true, 8, WIRE_RANGE_LIMITED, 126, 126, 126));
+        ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(shownGray), ResolveReadingStamp(shownGray, 5).kind, noDrive, 0.0, far6),
+                    FREE_REF_GRAY, FREE_FAMILY_NONE, "displayed gray under PQ on the white");
+        ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(from42), ResolveReadingStamp(from42, 4).kind, noDrive, 0.0, far6),
+                    FREE_REF_GRAY, FREE_FAMILY_NONE, "4.2 reading on the white");
+    }
 }
 
 static void RunT72()
@@ -15171,6 +15286,7 @@ static void RunT72()
     T72Stamp::CheckModeGate();
     T72Stamp::CheckReference();
     T72Stamp::CheckFreeMeasureRule();
+    T72Stamp::CheckStampStates();
 }
 
 int main(int argc, char* argv[])
