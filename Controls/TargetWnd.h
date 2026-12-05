@@ -45,6 +45,8 @@ public:
 	double		m_deltax;
 	double		m_deltay;
 	double		m_deltaE;		// dE of the current read (< 0 until first refresh)
+	bool		m_bFreeNoReference;	// a free measure (mode 2) with no reference: no
+								// dE figure and no xy offsets (see Refresh)
 	COLORREF	m_clr;
 	ColorRGBDisplay	m_testClr;	// the patch this target stands for (see Refresh)
 	ColorXYZ centerXYZ;

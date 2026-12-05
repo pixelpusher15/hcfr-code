@@ -56,6 +56,7 @@ CTargetWnd::CTargetWnd()
 	m_deltax=0.0;
 	m_deltay=0.0;
 	m_deltaE=-1.0;
+	m_bFreeNoReference = false;
 	m_clr = RGB(0,0,0);
 	m_pRefColor = NULL;
     m_pDocument = NULL;
@@ -111,7 +112,8 @@ void CTargetWnd::Refresh(BOOL m_b16_235, int minCol, int nSize, int m_DisplayMod
 			// A free measure (#304): the target is the reference the measures
 			// grid gives the selected reading (CMeasure::GetFreeMeasureReference),
 			// the white for a gray, its color reference for a color. With none
-			// there is no dE figure (bFreeNoReference, below). A free measure
+			// there is no dE figure and no xy offsets (bFreeNoReference, below):
+			// offsets from the white would judge the reading as a gray. A free measure
 			// stands for no patch: m_testClr is left as it is and the test
 			// window is not repainted.
 			FreeMeasureReference freeRef;
@@ -262,7 +264,9 @@ void CTargetWnd::Refresh(BOOL m_b16_235, int minCol, int nSize, int m_DisplayMod
 
 			UpdateDeltaE();
 			// A free measure with no reference: no dE figure (no current read,
-			// trail, dE chip or ring note), as for dE ITP without one.
+			// trail, dE chip or ring note), as for dE ITP without one, and no xy
+			// offsets chip (OnPaint), which would be measured from the white.
+			m_bFreeNoReference = bFreeNoReference;
 			if ( bFreeNoReference )
 				m_deltaE = -1.0;
 
@@ -373,7 +377,8 @@ void CTargetWnd::OnPaint()
 	// No dE figure (dE ITP with none from the RGB levels pane, UpdateDeltaE):
 	// the ring scale stays, with no current read, trail, dE chip or ring note -
 	// their distance and text would be a dE. The xy offset chip, which is not
-	// a dE, is drawn.
+	// a dE, is drawn - except for a free measure with no reference
+	// (m_bFreeNoReference), which has no target to be offset from.
 	const bool bNoDEFigure = ( m_deltaE < 0.0 );
 
 	// Current read on the ring scale: direction = xy cast direction,
@@ -459,8 +464,11 @@ void CTargetWnd::OnPaint()
 		Gdiplus::Color nFill   = bDark ? Gdiplus::Color(255, 42, 42, 42)    : Gdiplus::Color(255, 255, 255, 255);
 		Gdiplus::Color nBorder = bDark ? Gdiplus::Color(255, 72, 72, 72)    : Gdiplus::Color(255, 205, 207, 213);
 		Gdiplus::Color nText   = bDark ? Gdiplus::Color(255, 215, 215, 215) : Gdiplus::Color(255, 70, 74, 80);
-		swprintf_s(buf, 64, L"dx %+.1f%%   dy %+.1f%%", m_deltax * 100.0, m_deltay * 100.0);
-		DrawStatChip(g, chipFont, buf, xRight - wChip - 6.0f, yBottom, nFill, nBorder, nText);
+		if ( !m_bFreeNoReference )
+		{
+			swprintf_s(buf, 64, L"dx %+.1f%%   dy %+.1f%%", m_deltax * 100.0, m_deltay * 100.0);
+			DrawStatChip(g, chipFont, buf, xRight - wChip - 6.0f, yBottom, nFill, nBorder, nText);
+		}
 
 		// ring formula note, plain muted text (localized prefix); none without a figure
 		if ( !bNoDEFigure )
