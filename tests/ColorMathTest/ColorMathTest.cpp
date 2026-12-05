@@ -14931,8 +14931,9 @@ namespace T72Stamp
             if (StampReferenceModeIsSdr(notSdr[i]))
                 Fail("T72 mode %d taken as SDR", notSdr[i]);
 
-        // The reader's rule on a reading: stamped under SDR, not under PQ/HLG;
-        // a reading with no stamp (a 4.2 file) is never stamped.
+        // The reader's rule on a reading: a color is stamped under SDR, not
+        // under PQ/HLG; a gray is stamped under both (CheckHdrGray); a reading
+        // with no stamp (a 4.2 file) is never stamped.
         CColor reading;
         reading.SetXYZValue(ColorXYZ(20.0, 10.0, 1.0));
         reading.SetStimulusValue(ColorRGBDisplay(75.0, 0.0, 0.0));
@@ -14946,7 +14947,8 @@ namespace T72Stamp
         grayReading.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
         grayReading.SetWireSetup(Stamp(true, 8, WIRE_RANGE_LIMITED, 126, 126, 126));
         ExpectKind(ResolveReadingStamp(grayReading, 0), STAMP_GRAY, "stamped gray reading, power law");
-        ExpectKind(ResolveReadingStamp(grayReading, 5), STAMP_NONE, "stamped gray reading, PQ");
+        ExpectKind(ResolveReadingStamp(grayReading, 5), STAMP_GRAY, "stamped gray reading, PQ");
+        ExpectDrive(ResolveReadingStamp(grayReading, 5), (126.0 - 16.0) / 219.0, (126.0 - 16.0) / 219.0, (126.0 - 16.0) / 219.0, "stamped gray reading, PQ");
         CColor placeholder = reading;
         placeholder.SetStimulusValue(ColorRGBDisplay(50.196, 50.196, 50.196));
         placeholder.SetWireSetup(CColorWireSetup());
@@ -15260,8 +15262,8 @@ namespace T72Stamp
 
         // End to end on readings, the kind from ResolveReadingStamp and the
         // distance a stand-in: a gray placeholder on the white has no
-        // reference, before and after a reopen; a displayed gray under PQ (no
-        // stamped reference) and a 4.2 reading on the white are grays.
+        // reference, before and after a reopen; a displayed gray under PQ (a
+        // gray by its stamp) and a 4.2 reading on the white are grays.
         ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(placeholder), ResolveReadingStamp(placeholder, 4).kind, noDrive, 0.0, far6),
                     FREE_REF_NONE, FREE_FAMILY_NONE, "placeholder gray on the white");
         CColor placeholderBack;
@@ -15276,6 +15278,144 @@ namespace T72Stamp
         ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(from42), ResolveReadingStamp(from42, 4).kind, noDrive, 0.0, far6),
                     FREE_REF_GRAY, FREE_FAMILY_NONE, "4.2 reading on the white");
     }
+
+    // Stamped grays in every transfer-function mode (ResolveReadingStamp's
+    // gate). Under PQ (5), HLG (7) and Dolby Vision (8, 9) a displayed reading
+    // whose stamp places an equal R = G = B level is a gray by its stamp, on
+    // the white or far from it, and its level is the stamped one, not its
+    // column's. A stamped color there keeps the chromaticity match; a reading
+    // stamped as not displayed, and one with no stamp, are unchanged. Every
+    // expectation is an exact integer or an exact double: no tolerance.
+    static void CheckHdrGray()
+    {
+        const int modes[4] = { 5, 7, 8, 9 };
+        const char* names[4] = { "PQ", "HLG", "DV 8", "DV 9" };
+        const double far6[6] = { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
+        const double redOnly[6] = { 0.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
+        const double noDrive[3] = { 0.0, 0.0, 0.0 };
+        const double lvl = (126.0 - 16.0) / 219.0;     // code 126, 8-bit limited
+        char what[160];
+
+        // A stamped 50% gray measured on the white, and one measured far
+        // from it (the distances are handed to the rule as the caller
+        // measures them: 0 on the white, 0.30 off it and on 100% red).
+        CColor onWhite(95.047, 100.0, 108.883);
+        onWhite.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
+        onWhite.SetWireSetup(Stamp(true, 8, WIRE_RANGE_LIMITED, 126, 126, 126));
+        CColor offWhite(40.0, 20.0, 2.0);
+        offWhite.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
+        offWhite.SetWireSetup(Stamp(true, 8, WIRE_RANGE_LIMITED, 126, 126, 126));
+        // A stamped 75% red, displayed.
+        CColor color(40.0, 20.0, 2.0);
+        color.SetStimulusValue(ColorRGBDisplay(75.0, 0.0, 0.0));
+        color.SetWireSetup(Stamp(true, 8, WIRE_RANGE_FULL, 191, 0, 0));
+        // A gray stamped as not displayed, and a gray with no stamp at all.
+        CColor notShown(95.047, 100.0, 108.883);
+        notShown.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
+        notShown.SetWireSetup(Stamp(false, 8, WIRE_RANGE_LIMITED, 126, 126, 126));
+        CColor noStamp(95.047, 100.0, 108.883);
+        noStamp.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
+        // Grays whose stamp places no level: unequal codes, bits unknown.
+        CColor unequal(95.047, 100.0, 108.883);
+        unequal.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
+        unequal.SetWireSetup(Stamp(true, 8, WIRE_RANGE_LIMITED, 126, 127, 126));
+        CColor noBits(95.047, 100.0, 108.883);
+        noBits.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
+        noBits.SetWireSetup(Stamp(true, 0, WIRE_RANGE_UNKNOWN, 126, 126, 126));
+        // A gray with no codes (madVR, Chromecast): stimulus / 100.
+        CColor madvr(40.0, 20.0, 2.0);
+        madvr.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
+        CColorWireSetup mw = Stamp(true, 0, WIRE_RANGE_UNKNOWN, -1, -1, -1);
+        mw.outputMode = 2;
+        madvr.SetWireSetup(mw);
+
+        for (int i = 0; i < 4; i++)
+        {
+            const int m = modes[i];
+            StampDecision d;
+
+            // The stamped gray on the white: a gray by its stamp, at its level.
+            d = ResolveReadingStamp(onWhite, m);
+            sprintf(what, "%s stamped gray on the white", names[i]);
+            ExpectKind(d, STAMP_GRAY, what);
+            ExpectDrive(d, lvl, lvl, lvl, what);
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(onWhite), d.kind, d.drive, 0.0, far6),
+                        FREE_REF_GRAY, FREE_FAMILY_NONE, what);
+
+            // The stamped gray far from the white: still a gray, never the
+            // primary its chromaticity is on, never no reference.
+            d = ResolveReadingStamp(offWhite, m);
+            sprintf(what, "%s stamped gray off the white", names[i]);
+            ExpectKind(d, STAMP_GRAY, what);
+            ExpectDrive(d, lvl, lvl, lvl, what);
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(offWhite), d.kind, d.drive, 0.30, redOnly),
+                        FREE_REF_GRAY, FREE_FAMILY_NONE, what);
+            sprintf(what, "%s stamped gray off the white, no target near", names[i]);
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(offWhite), d.kind, d.drive, 0.30, far6),
+                        FREE_REF_GRAY, FREE_FAMILY_NONE, what);
+            // Its level is the stamped one, not the column's 75% slot.
+            const double prop = ReadingGrayProp(offWhite, 75.0, false, false, true);
+            if (prop != lvl)
+                Fail("T72 %s stamped gray off the white: level %.12f, want the stamped %.12f", names[i], prop, lvl);
+
+            // A stamped color: not stamped here, so the chromaticity match
+            // decides, exactly as before.
+            d = ResolveReadingStamp(color, m);
+            sprintf(what, "%s stamped color", names[i]);
+            ExpectKind(d, STAMP_NONE, what);
+            sprintf(what, "%s stamped color on 100%% red", names[i]);
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(color), d.kind, d.drive, 1.0, redOnly),
+                        FREE_REF_COLOR, FREE_FAMILY_RED, what);
+            sprintf(what, "%s stamped color on the white", names[i]);
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(color), d.kind, d.drive, 0.0, far6),
+                        FREE_REF_GRAY, FREE_FAMILY_NONE, what);
+            sprintf(what, "%s stamped color, no match", names[i]);
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(color), d.kind, d.drive, 1.0, far6),
+                        FREE_REF_NONE, FREE_FAMILY_NONE, what);
+
+            // Stamped as not displayed: no reference, on the white included.
+            d = ResolveReadingStamp(notShown, m);
+            sprintf(what, "%s gray not displayed", names[i]);
+            ExpectKind(d, STAMP_NONE, what);
+            ExpectState(notShown, FREE_STAMP_NOT_DISPLAYED, what);
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(notShown), d.kind, d.drive, 0.0, far6),
+                        FREE_REF_NONE, FREE_FAMILY_NONE, what);
+
+            // No stamp: the chromaticity match.
+            d = ResolveReadingStamp(noStamp, m);
+            sprintf(what, "%s gray with no stamp", names[i]);
+            ExpectKind(d, STAMP_NONE, what);
+            ExpectState(noStamp, FREE_STAMP_ABSENT, what);
+            sprintf(what, "%s gray with no stamp, on the white", names[i]);
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(noStamp), d.kind, noDrive, 0.0, far6),
+                        FREE_REF_GRAY, FREE_FAMILY_NONE, what);
+            sprintf(what, "%s gray with no stamp, off the white", names[i]);
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(noStamp), d.kind, noDrive, 0.30, far6),
+                        FREE_REF_NONE, FREE_FAMILY_NONE, what);
+            sprintf(what, "%s gray with no stamp, on 100%% red", names[i]);
+            ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(noStamp), d.kind, noDrive, 0.30, redOnly),
+                        FREE_REF_COLOR, FREE_FAMILY_RED, what);
+
+            // A gray stamp that places no level is not stamped here.
+            sprintf(what, "%s gray stamp with unequal codes", names[i]);
+            ExpectKind(ResolveReadingStamp(unequal, m), STAMP_NONE, what);
+            sprintf(what, "%s gray stamp with bits unknown", names[i]);
+            ExpectKind(ResolveReadingStamp(noBits, m), STAMP_NONE, what);
+
+            // A no-codes gray: a gray at stimulus / 100.
+            d = ResolveReadingStamp(madvr, m);
+            sprintf(what, "%s no-codes gray", names[i]);
+            ExpectKind(d, STAMP_GRAY, what);
+            ExpectDrive(d, 50.0 / 100.0, 50.0 / 100.0, 50.0 / 100.0, what);
+        }
+
+        // SDR is unchanged: those two gray stamps stay grays there (the gray
+        // branch places them from their column).
+        ExpectKind(ResolveReadingStamp(unequal, 4), STAMP_GRAY, "BT.1886 gray stamp with unequal codes");
+        ExpectKind(ResolveReadingStamp(noBits, 4), STAMP_GRAY, "BT.1886 gray stamp with bits unknown");
+        ExpectKind(ResolveReadingStamp(offWhite, 4), STAMP_GRAY, "BT.1886 stamped gray off the white");
+        ExpectKind(ResolveReadingStamp(color, 4), STAMP_COLOR, "BT.1886 stamped color");
+    }
 }
 
 static void RunT72()
@@ -15287,6 +15427,7 @@ static void RunT72()
     T72Stamp::CheckReference();
     T72Stamp::CheckFreeMeasureRule();
     T72Stamp::CheckStampStates();
+    T72Stamp::CheckHdrGray();
 }
 
 int main(int argc, char* argv[])

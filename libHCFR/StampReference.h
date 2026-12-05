@@ -75,9 +75,13 @@
 //
 // The transfer-function gate (StampReferenceModeIsSdr): the stamped reference
 // is defined for the SDR modes 0, 1, 2, 3, 4, 6 and 99 (sRGB). PQ (5), HLG (7)
-// and the Dolby Vision curves (8, 9) are not SDR: there ResolveReadingStamp
-// answers STAMP_NONE for every reading - gray included - and the caller keeps
-// its unstamped behavior.
+// and the Dolby Vision curves (8, 9) are not SDR. There ResolveReadingStamp
+// keeps a stamped GRAY whose stamp places its level (ReadingWireGrayProp,
+// Color.h: equal codes on a decodable encoding, or no codes at all), in any
+// chromaticity - the caller's gray branch decodes that level with the mode's
+// own curve - and answers STAMP_NONE for everything else: every stamped color,
+// and a gray whose codes are unequal or cannot be decoded. For those the
+// caller keeps its unstamped behavior.
 //
 // MFC-free; pure functions of their arguments.
 
@@ -120,8 +124,9 @@ StampDecision DecideStamp ( const CColorWireSetup * pSetup, const double * pStim
 // standard.
 bool StampReferenceModeIsSdr ( int eotfMode );
 
-// The reader's rule for one reading: DecideStamp on its stamp and stimulus,
-// then STAMP_NONE when eotfMode is not SDR.
+// The reader's rule for one reading: DecideStamp on its stamp and stimulus.
+// When eotfMode is not SDR only a gray whose stamp places its level stays
+// stamped (the gate above); anything else is STAMP_NONE.
 StampDecision ResolveReadingStamp ( const CColor & aReading, int eotfMode );
 
 // What the reference is built with. Every field is the caller's: nothing here
@@ -163,9 +168,9 @@ bool StampedDriveReference ( const double drive[3], const StampReferenceParams &
 //      color, judged against the reference of its own stimulus. Its family is
 //      the one its drive names (StampDriveFamily), for the tint a primary or
 //      secondary gets.
-//   3. Anything else (STAMP_NONE: no stamp at all, or a displayed reading
-//      under PQ/HLG/Dolby Vision, or one whose stamped reference could not be
-//      built) is
+//   3. Anything else (STAMP_NONE: no stamp at all, or a displayed color - or
+//      a gray with no stamped level - under PQ/HLG/Dolby Vision, or one whose
+//      stamped reference could not be built) is
 //      matched by chromaticity: within kFreeMeasureChromaMatch xy of the white
 //      it is a gray; else the FIRST of the 100% red, green, blue, yellow, cyan
 //      and magenta references within it is its reference (first in that
@@ -224,8 +229,8 @@ FreeMeasureMatch MatchFreeMeasure ( int stampKind, const double drive[3], double
 //   FREE_STAMP_DISPLAYED      a stamp with realDrive: a generator recorded
 //                             putting exactly its stimulus on the screen. Steps
 //                             1-3: its stamp where the stamp gives a reference,
-//                             else (PQ, HLG, Dolby Vision, codes that cannot be
-//                             decoded) the chromaticity match.
+//                             else (a color under PQ, HLG or Dolby Vision, codes
+//                             that cannot be decoded) the chromaticity match.
 //   FREE_STAMP_NOT_DISPLAYED  a stamp without realDrive: this build took the
 //                             reading and nothing it recorded says what was on
 //                             the screen (a manual or external generator,

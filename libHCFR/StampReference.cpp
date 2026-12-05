@@ -73,12 +73,22 @@ bool StampReferenceModeIsSdr ( int eotfMode )
 
 StampDecision ResolveReadingStamp ( const CColor & aReading, int eotfMode )
 {
-	if ( ! StampReferenceModeIsSdr ( eotfMode ) || ! aReading.HasWireSetup () || ! aReading.HasStimulusValue () )
+	if ( ! aReading.HasWireSetup () || ! aReading.HasStimulusValue () )
 		return StampDecision ();
 	const CColorWireSetup setup = aReading.GetWireSetup ();
 	const ColorRGBDisplay s = aReading.GetStimulusValue ();
 	const double stimulus[3] = { s[0], s[1], s[2] };
-	return DecideStamp ( & setup, stimulus );
+	const StampDecision d = DecideStamp ( & setup, stimulus );
+	if ( StampReferenceModeIsSdr ( eotfMode ) )
+		return d;
+	// PQ, HLG, Dolby Vision: a gray is a gray by its stamp when the stamp
+	// places its level (the level the caller's gray branch decodes with the
+	// mode's own curve); a color, or a gray with no stamped level, is not
+	// stamped here.
+	double level;
+	if ( d.kind == STAMP_GRAY && ReadingWireGrayProp ( aReading, & level ) )
+		return d;
+	return StampDecision ();
 }
 
 bool StampedDriveReference ( const double drive[3], const StampReferenceParams & p, CColor * pRef )
