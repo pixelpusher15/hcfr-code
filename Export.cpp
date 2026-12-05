@@ -2615,11 +2615,14 @@ bool CExport::SaveSaturationSheet()
 	return result;
 }
 
-// Near black (bNearWhite false) or near white. The levels are the ones the sweeps
-// send (MeasureNearBlackScale / MeasureNearWhiteScale) and the views plot: near black
-// index i*(PQ ? 2 : 1), near white m_NearWhiteClipCol - size + i, on the 101-step
-// grid, through ArrayIndexToGrayLevel with the current round-down, bit depth and
-// range. The same level is the fallback stimulus (neutral, R = G = B).
+// Near black (bNearWhite false) or near white. The level row is each reading's own
+// level, the one the near black / near white charts plot and the grid's reference
+// cells use (CMeasure::GetGrayReadingLevel): its stamped drive, else the slot the
+// sweeps send (MeasureNearBlackScale / MeasureNearWhiteScale) - near black index
+// i*(PQ ? 2 : 1), near white m_NearWhiteClipCol - size + i, on the 101-step grid,
+// through ArrayIndexToGrayLevel with the current round-down, bit depth and range.
+// That slot level is the fallback stimulus (neutral, R = G = B) for a reading
+// without a captured one.
 bool CExport::SaveLevelsSheet(bool bNearWhite)
 {
 	CRowArray Rows;
@@ -2662,8 +2665,8 @@ bool CExport::SaveLevelsSheet(bool bNearWhite)
 	{
 		int nCol = bNearWhite ? ( (int)pMeasure->m_NearWhiteClipCol - size + j )
 		                      : ( j * ( GetConfig()->m_GammaOffsetType == 5 ? 2 : 1 ) );
-		level[j] = ArrayIndexToGrayLevel(nCol, 101, GetConfig()->m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235());
-		stim[j] = ColorRGBDisplay(level[j]);
+		level[j] = pMeasure->GetGrayReadingLevel ( bNearWhite ? GRAY_SERIES_NEAR_WHITE : GRAY_SERIES_NEAR_BLACK, j );
+		stim[j] = ColorRGBDisplay(ArrayIndexToGrayLevel(nCol, 101, GetConfig()->m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235()));
 		colors[j] = bNearWhite ? pMeasure->GetNearWhite(j) : pMeasure->GetNearBlack(j);
 	}
 
