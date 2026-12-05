@@ -15080,6 +15080,87 @@ namespace T72Stamp
             Near(xyY[1], 0.292, 1e-9, "BT.2020 red y");
         }
     }
+
+    // The free-measures rule (MatchFreeMeasure, StampDriveFamily): which
+    // reference one free measure is judged against, the answer the measures
+    // grid, the RGB levels and target panes and the 3D viewer share
+    // (CMeasure::GetFreeMeasureReference gathers the facts). The distances are
+    // synthetic stand-ins for CColor::GetDeltaxy; every expectation is an
+    // exact integer (kind, family), so there is no tolerance.
+    static void ExpectMatch(const FreeMeasureMatch& m, int kind, int family, const char* what)
+    {
+        if (m.kind != kind || m.family != family)
+            Fail("T72 free measure %s: kind %d family %d, want kind %d family %d",
+                 what, m.kind, m.family, kind, family);
+    }
+
+    static void CheckFreeMeasureRule()
+    {
+        const double far6[6] = { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
+        const double on6[6] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+        const double noDrive[3] = { 0.0, 0.0, 0.0 };
+        const double red75[3] = { 0.75, 0.0, 0.0 };
+        const double orange[3] = { 200.0 / 255.0, 120.0 / 255.0, 16.0 / 255.0 };
+
+        // The drive's family: exactly one channel above 0 is that primary, two
+        // EQUAL channels above 0 that secondary, anything else none.
+        struct FamilyCase { double d[3]; int family; const char* what; };
+        const FamilyCase fam[] =
+        {
+            { { 0.75, 0.0, 0.0 }, FREE_FAMILY_RED, "75% red" },
+            { { 0.0, 1.0, 0.0 }, FREE_FAMILY_GREEN, "100% green" },
+            { { 0.0, 0.0, 0.25 }, FREE_FAMILY_BLUE, "25% blue" },
+            { { 0.5, 0.5, 0.0 }, FREE_FAMILY_YELLOW, "50% yellow" },
+            { { 0.0, 0.8, 0.8 }, FREE_FAMILY_CYAN, "80% cyan" },
+            { { 0.6, 0.0, 0.6 }, FREE_FAMILY_MAGENTA, "60% magenta" },
+            { { 0.5, -0.01, 0.0 }, FREE_FAMILY_RED, "red with a below-black green" },
+            { { 0.6, 0.59, 0.0 }, FREE_FAMILY_NONE, "unequal red and green" },
+            { { 200.0 / 255.0, 120.0 / 255.0, 16.0 / 255.0 }, FREE_FAMILY_NONE, "orange" },
+            { { 0.5, 0.5, 0.5 }, FREE_FAMILY_NONE, "gray" },
+            { { 0.0, 0.0, 0.0 }, FREE_FAMILY_NONE, "black" }
+        };
+        for (int i = 0; i < (int)(sizeof(fam) / sizeof(fam[0])); i++)
+        {
+            const int got = StampDriveFamily(fam[i].d);
+            if (got != fam[i].family)
+                Fail("T72 drive family of %s: %d, want %d", fam[i].what, got, fam[i].family);
+        }
+
+        // 1. A stamped gray is a gray, whatever its chromaticity says.
+        ExpectMatch(MatchFreeMeasure(STAMP_GRAY, noDrive, 0.5, on6), FREE_REF_GRAY, FREE_FAMILY_NONE, "stamped gray far from white");
+
+        // 2. A stamped color is a color of its drive's family; no distance is
+        // read, not even a white match.
+        ExpectMatch(MatchFreeMeasure(STAMP_COLOR, red75, 0.0, on6), FREE_REF_COLOR, FREE_FAMILY_RED, "stamped 75% red on the white");
+        ExpectMatch(MatchFreeMeasure(STAMP_COLOR, orange, 1.0, far6), FREE_REF_COLOR, FREE_FAMILY_NONE, "stamped orange");
+
+        // 3. No usable stamp: the chromaticity ladder, strict < 0.05.
+        ExpectMatch(MatchFreeMeasure(STAMP_NONE, noDrive, 0.0499, far6), FREE_REF_GRAY, FREE_FAMILY_NONE, "white match at 0.0499");
+        ExpectMatch(MatchFreeMeasure(STAMP_NONE, noDrive, 0.05, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "white at exactly 0.05");
+        ExpectMatch(MatchFreeMeasure(STAMP_NONE, noDrive, 0.04, on6), FREE_REF_GRAY, FREE_FAMILY_NONE, "white before every target");
+        const char* names[6] = { "red alone", "green alone", "blue alone", "yellow alone", "cyan alone", "magenta alone" };
+        for (int i = 0; i < 6; i++)
+        {
+            double d[6] = { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
+            d[i] = 0.0499;
+            ExpectMatch(MatchFreeMeasure(STAMP_NONE, noDrive, 1.0, d), FREE_REF_COLOR, i, names[i]);
+        }
+        // The first in the ladder's order wins, not the nearest.
+        const double greenThenBlue[6] = { 1.0, 0.049, 0.001, 1.0, 1.0, 1.0 };
+        ExpectMatch(MatchFreeMeasure(STAMP_NONE, noDrive, 1.0, greenThenBlue), FREE_REF_COLOR, FREE_FAMILY_GREEN, "green before a nearer blue");
+        const double blueThenYellow[6] = { 1.0, 1.0, 0.03, 0.0, 1.0, 1.0 };
+        ExpectMatch(MatchFreeMeasure(STAMP_NONE, noDrive, 1.0, blueThenYellow), FREE_REF_COLOR, FREE_FAMILY_BLUE, "primaries before secondaries");
+        const double edge6[6] = { 0.05, 0.05, 0.05, 0.05, 0.05, 0.05 };
+        ExpectMatch(MatchFreeMeasure(STAMP_NONE, noDrive, 0.05, edge6), FREE_REF_NONE, FREE_FAMILY_NONE, "every distance exactly 0.05");
+        ExpectMatch(MatchFreeMeasure(STAMP_NONE, noDrive, 1.0, edge6), FREE_REF_NONE, FREE_FAMILY_NONE, "every target exactly 0.05, white far");
+        ExpectMatch(MatchFreeMeasure(STAMP_NONE, noDrive, 1.0, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "no match");
+        // An undefined distance (no light, no xy) is never a match.
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double nan6[6] = { nan, nan, nan, nan, nan, nan };
+        ExpectMatch(MatchFreeMeasure(STAMP_NONE, noDrive, nan, nan6), FREE_REF_NONE, FREE_FAMILY_NONE, "NaN distances");
+        // Without a usable stamp the drive is not read.
+        ExpectMatch(MatchFreeMeasure(STAMP_NONE, red75, 1.0, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "unstamped, drive ignored");
+    }
 }
 
 static void RunT72()
@@ -15089,6 +15170,7 @@ static void RunT72()
     T72Stamp::CheckEncodings();
     T72Stamp::CheckModeGate();
     T72Stamp::CheckReference();
+    T72Stamp::CheckFreeMeasureRule();
 }
 
 int main(int argc, char* argv[])

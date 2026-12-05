@@ -148,4 +148,70 @@ struct StampReferenceParams
 // p.eotfMode is not SDR or drive holds a non-finite value.
 bool StampedDriveReference ( const double drive[3], const StampReferenceParams & p, CColor * pRef );
 
+// The free-measures rule (CMeasure::GetFreeMeasureReference, Measure.cpp):
+// which reference one free measure is judged against. The measures grid, the
+// RGB levels and target panes and the 3D viewer all take this one answer, so
+// they cannot disagree about a reading.
+//
+//   1. A stamped gray (STAMP_GRAY) is a gray. The caller's gray branch places
+//      its level (ReadingGrayProp reads the stamped drive).
+//   2. A stamped color whose reference the caller built (STAMP_COLOR) is a
+//      color, judged against the reference of its own stimulus. Its family is
+//      the one its drive names (StampDriveFamily), for the tint a primary or
+//      secondary gets.
+//   3. Anything else (STAMP_NONE: no stamp, a placeholder, PQ/HLG/Dolby
+//      Vision, or a stamped color whose reference could not be built) is
+//      matched by chromaticity: within kFreeMeasureChromaMatch xy of the white
+//      it is a gray; else the FIRST of the 100% red, green, blue, yellow, cyan
+//      and magenta references within it is its reference (first in that
+//      order, not the nearest); else it has no reference (no dE).
+// Every comparison is strict (<), as the measures grid has always made them.
+
+enum FreeMeasureRefKind
+{
+	FREE_REF_NONE  = 0,     // no reference: no dE
+	FREE_REF_GRAY  = 1,     // a gray, judged against the white
+	FREE_REF_COLOR = 2      // a color, judged against a color reference
+};
+
+// The primaries and secondaries, in the chromaticity ladder's order.
+enum FreeMeasureFamily
+{
+	FREE_FAMILY_NONE    = -1,
+	FREE_FAMILY_RED     = 0,
+	FREE_FAMILY_GREEN   = 1,
+	FREE_FAMILY_BLUE    = 2,
+	FREE_FAMILY_YELLOW  = 3,
+	FREE_FAMILY_CYAN    = 4,
+	FREE_FAMILY_MAGENTA = 5
+};
+
+// The xy distance (CColor::GetDeltaxy) within which an unstamped reading is
+// taken as the white or as a 100% primary or secondary.
+const double kFreeMeasureChromaMatch = 0.05;
+
+struct FreeMeasureMatch
+{
+	int kind;       // FreeMeasureRefKind
+	int family;     // FreeMeasureFamily
+
+	FreeMeasureMatch () : kind ( FREE_REF_NONE ), family ( FREE_FAMILY_NONE ) {}
+};
+
+// The primary or secondary a drive names: exactly one channel above 0 with
+// the others <= 0 is red, green or blue; two EQUAL channels above 0 with the
+// third <= 0 is yellow (R = G), cyan (G = B) or magenta (R = B); anything else
+// FREE_FAMILY_NONE. A 75% red is red; an orange is none.
+int StampDriveFamily ( const double drive[3] );
+
+// The rule above, on facts the caller gathered.
+//   stampKind   the reading's StampKind, with STAMP_COLOR only when the caller
+//               built its stamped reference (STAMP_NONE otherwise).
+//   drive       the stamp's drive; read for STAMP_COLOR only.
+//   dxyWhite    the reading's xy distance to the white, and
+//   dxyTargets  to the 100% red, green, blue, yellow, cyan and magenta
+//               references; read for STAMP_NONE only. A distance the caller
+//               did not evaluate must be passed >= kFreeMeasureChromaMatch.
+FreeMeasureMatch MatchFreeMeasure ( int stampKind, const double drive[3], double dxyWhite, const double dxyTargets[6] );
+
 #endif // STAMPREFERENCE_H_INCLUDED

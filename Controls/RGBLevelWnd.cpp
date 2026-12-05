@@ -107,7 +107,35 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 	BOOL bStaleFirstCol = FALSE;
 	if ( m_pRefColor)
 	{
-		if (minCol > 0)
+		if ( m_displayMode == 2 )
+		{
+			// A free measure (#304): the reference the measures grid gives
+			// this reading (CMeasure::GetFreeMeasureReference), whatever page
+			// was shown before. A gray takes the gray branch below at its own
+			// level; a color is judged as a primaries-page selection is,
+			// against its reference; with none there is no target - empty
+			// wells and no dE, as the primaries page's black column.
+			FreeMeasureReference freeRef;   // no reading: no reference
+			if ( m_pRefColor->isValid() )
+				freeRef = m_pDocument->GetMeasure()->GetFreeMeasureReference ( *m_pRefColor );
+			if ( freeRef.kind == FREE_REF_GRAY )
+			{
+				m_bLumaMode = FALSE;
+				aReference = cRef.GetWhite();
+			}
+			else if ( freeRef.kind == FREE_REF_COLOR )
+			{
+				m_bLumaMode = TRUE;
+				aReference = freeRef.reference;
+			}
+			else
+			{
+				m_bLumaMode = TRUE;
+				m_bHasReference = FALSE;
+				aReference = noDataColor;
+			}
+		}
+		else if (minCol > 0)
 		{
 
 			if (m_displayMode == 13)	// display profile patch
@@ -366,13 +394,20 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 					// The level the reference is evaluated at: the shown reading's
 					// (*m_pRefColor) stamped drive, else the slot minCol - 1 of the mode
 					// passed in, from the series accessor's slot arithmetic - the same
-					// value main computed here. minCol is not always a series index: the
-					// free-measures view calls Refresh ( last_Col + 1, last_Display ),
-					// where last_Col is the measured column, so the reading is always the
-					// one shown, never one fetched by index.
+					// value main computed here. The reading is always the one shown,
+					// never one fetched by index. A free measure (mode 2) with no stamp
+					// takes the measures grid's slot level for its column: index
+					// minCol - 1 of a ramp as long as the free measures (UpdateGrid
+					// case 2), the last one with no column selected.
 					double x;
 					switch (m_displayMode)
 					{
+						case 2:
+						{
+						const int nFree = m_pDocument->GetMeasure()->GetMeasurementsSize();
+						x = ArrayIndexToGrayLevel ( ( minCol > 0 ? minCol : nFree ) - 1, nFree, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235() );
+						}
+						break;
 						case 3:
 						x = GraySeriesSlotLevel ( m_pDocument->GetMeasure()->GetGraySeriesView ( GRAY_SERIES_NEAR_BLACK ), minCol - 1 );
 						break;
@@ -455,7 +490,9 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
             if ( bBlackCol && GetConfig()->m_dE_gray == 1 && !HasMeasuredLight ( tmpColor[2] * white.GetY() ) )
                 fact = 1.0;
 
-            if(aColor[1] > 0.0 && (minCol != 1 || m_displayMode == 4 || (bBlackCol && HasMeasuredLight ( aColor[2] ))
+			// Free measures (mode 2) arrive with their own column and are no
+			// page's black: column 1 is shown like any other.
+			if(aColor[1] > 0.0 && (minCol != 1 || m_displayMode == 4 || m_displayMode == 2 || (bBlackCol && HasMeasuredLight ( aColor[2] ))
                 || (bStaleFirstCol && GetConfig()->m_dE_gray != 1 && HasMeasuredLight ( aColor[2] ))))
             {
                 normColor[0]=(aColor[0]/aColor[1])*fact;
@@ -634,7 +671,7 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 	// has no chromaticity to be wrong about, so it stays suppressed. A stale-
 	// labelled free measure keeps its old rule: dE where the target is set to
 	// the measured luminance (dE_gray 2 / dE_form 5).
-	BOOL bFirstCol = ( minCol == 1 && !m_bLumaMode && m_displayMode != 4 );
+	BOOL bFirstCol = ( minCol == 1 && !m_bLumaMode && m_displayMode != 4 && m_displayMode != 2 );
 	BOOL bFirstColDE = ( ( bBlackCol || ( bStaleFirstCol && ( GetConfig()->m_dE_gray == 2 || GetConfig()->m_dE_form == 5 ) ) )
 						 && HasMeasuredLight ( m_pRefColor->GetY() ) );
 

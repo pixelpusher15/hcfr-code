@@ -10317,6 +10317,71 @@ CColor CMeasure::GetRefSecondary(int i) const
 	return noDataColor;
 }
 
+// The 100% primary or secondary of a FreeMeasureFamily (0..5).
+static CColor FreeMeasureFamilyReference ( const CMeasure & measure, int family )
+{
+	return ( family < 3 ) ? measure.GetRefPrimary ( family ) : measure.GetRefSecondary ( family - 3 );
+}
+
+FreeMeasureReference CMeasure::GetFreeMeasureReference ( const CColor & aReading ) const
+{
+	FreeMeasureReference out;
+	const CColorReference cRef = GetColorReference();
+	int eotfMode = GetConfig()->m_GammaOffsetType;
+	if ( GetConfig()->m_colorStandard == sRGB )
+		eotfMode = 99;
+
+	// The reading's own stamp (StampReference.h): the reference of the
+	// stimulus it says was on screen, built with the transfer function, color
+	// space, gamma and gray scale white/black the rest of the grid uses.
+	const StampDecision stamp = ResolveReadingStamp ( aReading, eotfMode );
+	int stampKind = stamp.kind;
+	CColor stampedRef = noDataColor;
+	if ( stampKind == STAMP_COLOR )
+	{
+		StampReferenceParams p ( ( cRef.m_standard == UHDTV3 || cRef.m_standard == UHDTV4 ) ? ContainerTransportReference ( cRef ) : cRef );
+		p.eotfMode = eotfMode;
+		p.gamma = GetConfig()->m_useMeasuredGamma ? GetConfig()->m_GammaAvg : GetConfig()->m_GammaRef;
+		p.white = GetGrayScaleWhite();
+		p.black = GetGrayScaleBlack();
+		p.gammaRel = GetConfig()->m_GammaRel;
+		p.split = GetConfig()->m_Split;
+		if ( ! StampedDriveReference ( stamp.drive, p, &stampedRef ) )
+			stampKind = STAMP_NONE;
+	}
+
+	// No usable stamp: the xy distances on the measures grid's basis, in the
+	// ladder's order and only up to the first match, as the grid has always
+	// evaluated them. A distance not evaluated stays 1.0, never a match.
+	double dxyWhite = 1.0;
+	double dxyTargets[6] = { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
+	if ( stampKind == STAMP_NONE )
+	{
+		const CColorReference bRef = ( cRef.m_standard == UHDTV3 || cRef.m_standard == UHDTV4 ) ? ContainerTransportReference ( cRef )
+								   : ( cRef.m_standard == HDTVa || cRef.m_standard == HDTVb ) ? CColorReference ( HDTV ) : cRef;
+		dxyWhite = aReading.GetDeltaxy ( cRef.GetWhite(), bRef );
+		if ( ! ( dxyWhite < kFreeMeasureChromaMatch ) )
+		{
+			for ( int i = 0; i < 6; i++ )
+			{
+				dxyTargets[i] = aReading.GetDeltaxy ( FreeMeasureFamilyReference ( *this, i ), bRef );
+				if ( dxyTargets[i] < kFreeMeasureChromaMatch )
+					break;
+			}
+		}
+	}
+
+	const FreeMeasureMatch m = MatchFreeMeasure ( stampKind, stamp.drive, dxyWhite, dxyTargets );
+	out.kind = m.kind;
+	out.family = m.family;
+	out.stampKind = stampKind;
+	if ( m.kind == FREE_REF_GRAY )
+		out.reference = cRef.GetWhite();
+	else if ( m.kind == FREE_REF_COLOR )
+		out.reference = ( stampKind == STAMP_COLOR ) ? stampedRef : FreeMeasureFamilyReference ( *this, m.family );
+	return out;
+}
+
 CColor CMeasure::GetRefSat(int i, double sat_ratio, bool special, double stimLevel) const
 {
 	CColor	refColor;

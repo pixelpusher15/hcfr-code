@@ -1543,7 +1543,10 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 
 		if (m_displayMode == 2)
 		{
-			m_RGBLevels.Refresh(last_Col + 1, last_Display, size);
+			// A free measure (#304): the selected column, judged by the
+			// free-measures rule (CMeasure::GetFreeMeasureReference), not as a
+			// column of the page shown before (last_Col / last_Display).
+			m_RGBLevels.Refresh(minCol, 2, size);
 		}
 		else
 		{
@@ -1564,13 +1567,12 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 		target_Size = size;
 		if (m_displayMode == 2)
 		{
+			// The target judges the selected free measure (mode 2, its column).
+			// Selecting one leaves the test window alone: a free measure stands
+			// for no patch. During a measure the test window keeps what it did.
+			m_Target.Refresh(GetDocument()->GetGenerator()->m_b16_235,  minCol, GetDocument()->GetMeasure()->GetMeasurementsSize(), 2, GetDocument(), CTargetWnd::TARGET_TARGET);
 			if (inMeasure)
-			{
-				m_Target.Refresh(GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_TARGET);
 				m_Target.Refresh(GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_TESTWINDOW);
-			}
-			else
-				m_Target.Refresh(GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_ALL);
 		}
 		else
 			m_Target.Refresh(GetDocument()->GetGenerator()->m_b16_235,  last_minCol, size, m_displayMode, GetDocument(), CTargetWnd::TARGET_ALL);
@@ -1721,13 +1723,10 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 
 					if (m_displayMode == 2)
 					{
+						// the selected free measure, as m_Target above
+						( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  minCol, GetDocument()->GetMeasure()->GetMeasurementsSize(), 2, GetDocument(), CTargetWnd::TARGET_TARGET);
 						if (inMeasure)
-						{
-							( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_TARGET);
 							( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_TESTWINDOW);
-						}
-						else
-							( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_ALL);
 					}
 					else
 					{
@@ -1762,13 +1761,10 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 
 					if (m_displayMode == 2)
 					{
+						// the selected free measure, as m_Target above
+						( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  minCol, GetDocument()->GetMeasure()->GetMeasurementsSize(), 2, GetDocument(), CTargetWnd::TARGET_TARGET);
 						if (inMeasure)
-						{
-							( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_TARGET);
 							( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_TESTWINDOW);
-						}
-						else
-							( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_ALL);
 					}
 					else
 					{
@@ -4314,61 +4310,26 @@ static ShownWhiteSource PrimaryPageWhite ( const CMeasure * pMeasure, CColor * p
 	return pMeasure->GetShownPrimaryWhiteSource ( pWhite );
 }
 
-// Free measures (mode 2): the reference a reading's own wire stamp gives it
-// (libHCFR/StampReference.h), built with the transfer function, color space,
-// gamma and gray scale white/black the rest of the grid uses.
-//   STAMP_GRAY   the caller takes its gray branch (ReadingGrayProp already
-//                places the stamped level); nothing is written.
-//   STAMP_COLOR  *pRef is the reference of the reading's own stimulus, and
-//                the tints name its primary or secondary when the drive is
-//                one (left alone otherwise).
-//   STAMP_NONE   no stamp, a placeholder, PQ/HLG/Dolby Vision, or no
-//                reference could be built; nothing is written and the caller
-//                keeps its chromaticity match.
-static int FreeMeasureStampReference ( CDataSetDoc * pDoc, const CColor & aReading, CColor * pRef, COLORREF * pTint1, COLORREF * pTint2 )
+// Free measures (mode 2): the tints of a primary or secondary's rows, by the
+// FreeMeasureFamily CMeasure::GetFreeMeasureReference names (a 100% match, or
+// the primary or secondary a stamped drive is). FREE_FAMILY_NONE leaves the
+// tints as they are.
+static void FreeMeasureFamilyTints ( int family, COLORREF * pTint1, COLORREF * pTint2 )
 {
-	int eotfMode = GetConfig()->m_GammaOffsetType;
-	if ( GetConfig()->m_colorStandard == sRGB )
-		eotfMode = 99;
-	const StampDecision stamp = ResolveReadingStamp ( aReading, eotfMode );
-	if ( stamp.kind != STAMP_COLOR )
-		return stamp.kind;
-
-	const CColorReference cRef = GetColorReference();
-	StampReferenceParams p ( ( cRef.m_standard == UHDTV3 || cRef.m_standard == UHDTV4 ) ? ContainerTransportReference ( cRef ) : cRef );
-	p.eotfMode = eotfMode;
-	p.gamma = GetConfig()->m_useMeasuredGamma ? GetConfig()->m_GammaAvg : GetConfig()->m_GammaRef;
-	p.white = pDoc->GetMeasure()->GetGrayScaleWhite();
-	p.black = pDoc->GetMeasure()->GetGrayScaleBlack();
-	p.gammaRel = GetConfig()->m_GammaRel;
-	p.split = GetConfig()->m_Split;
-	if ( ! StampedDriveReference ( stamp.drive, p, pRef ) )
-		return STAMP_NONE;
-
-	// The tints the chromaticity match gives a primary or secondary.
 	static const COLORREF kTint[6][2] =
 	{
-		{ RGB(255,192,192), RGB(255,224,224) },		// red
-		{ RGB(192,255,192), RGB(224,255,224) },		// green
-		{ RGB(192,192,255), RGB(224,224,255) },		// blue
-		{ RGB(255,255,192), RGB(255,255,224) },		// yellow
-		{ RGB(192,255,255), RGB(224,255,255) },		// cyan
-		{ RGB(255,192,255), RGB(255,224,255) }		// magenta
+		{ RGB(255,192,192), RGB(255,224,224) },     // red
+		{ RGB(192,255,192), RGB(224,255,224) },     // green
+		{ RGB(192,192,255), RGB(224,224,255) },     // blue
+		{ RGB(255,255,192), RGB(255,255,224) },     // yellow
+		{ RGB(192,255,255), RGB(224,255,255) },     // cyan
+		{ RGB(255,192,255), RGB(255,224,255) }      // magenta
 	};
-	const double r = stamp.drive[0], g = stamp.drive[1], b = stamp.drive[2];
-	int family = -1;
-	if ( r > 0.0 && g <= 0.0 && b <= 0.0 )			family = 0;
-	else if ( g > 0.0 && r <= 0.0 && b <= 0.0 )		family = 1;
-	else if ( b > 0.0 && r <= 0.0 && g <= 0.0 )		family = 2;
-	else if ( r > 0.0 && r == g && b <= 0.0 )		family = 3;
-	else if ( g > 0.0 && g == b && r <= 0.0 )		family = 4;
-	else if ( r > 0.0 && r == b && g <= 0.0 )		family = 5;
-	if ( family >= 0 )
+	if ( family >= 0 && family < 6 )
 	{
 		*pTint1 = kTint[family][0];
 		*pTint2 = kTint[family][1];
 	}
-	return STAMP_COLOR;
 }
 
 void CMainView::UpdateGrid()
@@ -4404,7 +4365,7 @@ void CMainView::UpdateGrid()
 		double			Gamma,Offset = 0.0;
 		bool			bGammaFit = false;	// ComputeGammaAndOffset made a fit
 		COLORREF		clrSpecial1=RGB(128,128,128), clrSpecial2=RGB(128,128,128);
-		int				freeStampKind = STAMP_NONE;	// free measures: the column's StampKind
+		FreeMeasureReference freeRef;   // free measures: the column's (GetFreeMeasureReference)
 		CDataSetDoc *	pDataRef = GetDataRef();
 		GV_ITEM Item;
 		Item.mask = GVIF_TEXT|GVIF_FORMAT;
@@ -4958,13 +4919,14 @@ void CMainView::UpdateGrid()
 					 x = ArrayIndexToGrayLevel ( j, nCount, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235() );
 					 aColor = GetDocument()->GetMeasure()->GetMeasurement(j);					 
 					 bSpecialRef = TRUE;
-					 // The reading's own stamp first (FreeMeasureStampReference): a
-					 // stamped gray takes the gray branch wherever it measured, a stamped
-					 // color the reference of its own stimulus. Only a reading with no
-					 // stamp (or under PQ/HLG) is matched by chromaticity.
-					 freeStampKind = FreeMeasureStampReference ( GetDocument(), aColor, &refColor, &clrSpecial1, &clrSpecial2 );
-					 //assume white 1st
-					 if ( freeStampKind == STAMP_GRAY || ( freeStampKind == STAMP_NONE && aColor.GetDeltaxy ( GetColorReference().GetWhite(), bRef ) < 0.05 ) )
+					 // The one free-measures rule (CMeasure::GetFreeMeasureReference),
+					 // the RGB levels and target panes' and the 3D viewer's too: a
+					 // stamped gray or an unstamped white match takes the gray branch
+					 // wherever it measured, a stamped color the reference of its own
+					 // stimulus, an unstamped reading the 100% primary or secondary it
+					 // matches, anything else no reference.
+					 freeRef = GetDocument()->GetMeasure()->GetFreeMeasureReference ( aColor );
+					 if ( freeRef.kind == FREE_REF_GRAY )
  					 {
 						bSpecialRef = FALSE;
 						refColor = GetColorReference().GetWhite();
@@ -5008,45 +4970,10 @@ void CMainView::UpdateGrid()
 	                    YWhite = aColor [ 1 ];
 					 }
 					 }
-					 else if ( freeStampKind == STAMP_COLOR )
+					 else if ( freeRef.kind == FREE_REF_COLOR )
 					 {
-						// refColor and the tints are the stamp's
-					 }
-					 else if ( aColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefPrimary(0), bRef ) < 0.05 )
-					 {
-						refColor = GetDocument()->GetMeasure()->GetRefPrimary(0);
-						clrSpecial1 = RGB(255,192,192);
-						clrSpecial2 = RGB(255,224,224);
-					 }
-					 else if ( aColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefPrimary(1), bRef ) < 0.05 )
-					 {
-						refColor = GetDocument()->GetMeasure()->GetRefPrimary(1);
-						clrSpecial1 = RGB(192,255,192);
-						clrSpecial2 = RGB(224,255,224);
-					 }
-					 else if ( aColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefPrimary(2), bRef ) < 0.05 )
-					 {
-						refColor = GetDocument()->GetMeasure()->GetRefPrimary(2);
-						clrSpecial1 = RGB(192,192,255);
-						clrSpecial2 = RGB(224,224,255);
-					 }
-					 else if ( aColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefSecondary(0), bRef ) < 0.05 )
-					 {
-						refColor = GetDocument()->GetMeasure()->GetRefSecondary(0);
-						clrSpecial1 = RGB(255,255,192);
-						clrSpecial2 = RGB(255,255,224);
-					 }
-					 else if ( aColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefSecondary(1), bRef ) < 0.05 )
-					 {
-						refColor = GetDocument()->GetMeasure()->GetRefSecondary(1);
-						clrSpecial1 = RGB(192,255,255);
-						clrSpecial2 = RGB(224,255,255);
-					 }
-					 else if ( aColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefSecondary(2), bRef ) < 0.05 )
-					 {
-						refColor = GetDocument()->GetMeasure()->GetRefSecondary(2);
-						clrSpecial1 = RGB(255,192,255);
-						clrSpecial2 = RGB(255,224,255);
+						refColor = freeRef.reference;
+						FreeMeasureFamilyTints ( freeRef.family, &clrSpecial1, &clrSpecial2 );
 					 }
 					 else
 						refColor = noDataColor;	// no recognisable target: no dE. Without this
@@ -8558,9 +8485,9 @@ void CMainView::UpdateMeasurementsAfterBkgndMeasure ()
 
 		bSpecialRef = TRUE;
 
-		// The same rule as UpdateGrid case 2: the reading's own stamp first.
-		const int freeStampKind = FreeMeasureStampReference ( GetDocument(), MeasuredColor, &refColor, &clrSpecial1, &clrSpecial2 );
-		if ( freeStampKind == STAMP_GRAY || ( freeStampKind == STAMP_NONE && MeasuredColor.GetDeltaxy ( GetColorReference().GetWhite(), bRef ) < 0.05 ) )
+		// The same rule as UpdateGrid case 2 (CMeasure::GetFreeMeasureReference).
+		const FreeMeasureReference freeRef = GetDocument()->GetMeasure()->GetFreeMeasureReference ( MeasuredColor );
+		if ( freeRef.kind == FREE_REF_GRAY )
 		{
 			bSpecialRef = FALSE;
 			double valy;
@@ -8609,45 +8536,10 @@ void CMainView::UpdateMeasurementsAfterBkgndMeasure ()
 					YWhite = MeasuredColor [ 1 ];
 			}
 		}
-		else if ( freeStampKind == STAMP_COLOR )
+		else if ( freeRef.kind == FREE_REF_COLOR )
 		{
-			// refColor and the tints are the stamp's
-		}
-		else if ( MeasuredColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefPrimary(0), bRef ) < 0.05 )
-		{
-			refColor = GetDocument()->GetMeasure()->GetRefPrimary(0);
-			clrSpecial1 = RGB(255,192,192);
-			clrSpecial2 = RGB(255,224,224);
-		}
-		else if ( MeasuredColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefPrimary(1), bRef ) < 0.05 )
-		{
-			refColor = GetDocument()->GetMeasure()->GetRefPrimary(1);
-			clrSpecial1 = RGB(192,255,192);
-			clrSpecial2 = RGB(224,255,224);
-		}
-		else if ( MeasuredColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefPrimary(2), bRef ) < 0.05 )
-		{
-			refColor = GetDocument()->GetMeasure()->GetRefPrimary(2);
-			clrSpecial1 = RGB(192,192,255);
-			clrSpecial2 = RGB(224,224,255);
-		}
-		else if ( MeasuredColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefSecondary(0), bRef ) < 0.05 )
-		{
-			refColor = GetDocument()->GetMeasure()->GetRefSecondary(0);
-			clrSpecial1 = RGB(255,255,192);
-			clrSpecial2 = RGB(255,255,224);
-		}
-		else if ( MeasuredColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefSecondary(1), bRef ) < 0.05 )
-		{
-			refColor = GetDocument()->GetMeasure()->GetRefSecondary(1);
-			clrSpecial1 = RGB(192,255,255);
-			clrSpecial2 = RGB(224,255,255);
-		}
-		else if ( MeasuredColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefSecondary(2), bRef ) < 0.05 )
-		{
-			refColor = GetDocument()->GetMeasure()->GetRefSecondary(2);
-			clrSpecial1 = RGB(255,192,255);
-			clrSpecial2 = RGB(255,224,255);
+			refColor = freeRef.reference;
+			FreeMeasureFamilyTints ( freeRef.family, &clrSpecial1, &clrSpecial2 );
 		}
 		else
 			refColor = noDataColor;	// no recognisable target: no dE (same as UpdateGrid case 2)
@@ -9762,8 +9654,9 @@ void CMainView::OnSelchangeInfoDisplay()
 
 				if (m_displayMode == 2)
 				{
+					// the selected free measure (RefreshSelection); the test window is left alone
 					pTargetWnd -> m_pRefColor = & m_SelectedColor;
-					pTargetWnd -> Refresh (GetDocument()->GetGenerator()->m_b16_235, last_Col + 1, size, last_Display, GetDocument(), CTargetWnd::TARGET_ALL );
+					pTargetWnd -> Refresh (GetDocument()->GetGenerator()->m_b16_235, minCol, GetDocument()->GetMeasure()->GetMeasurementsSize(), 2, GetDocument(), CTargetWnd::TARGET_TARGET );
 				}
 				else
 				{
@@ -10074,8 +9967,9 @@ void CMainView::OnSelchangeInfoDisplay()
 
 				if (m_displayMode == 2)
 				{
+					// the selected free measure (RefreshSelection); the test window is left alone
 					pTargetWnd -> m_pRefColor = & m_SelectedColor;
-					pTargetWnd -> Refresh (GetDocument()->GetGenerator()->m_b16_235, last_Col + 1, size, last_Display, GetDocument(), CTargetWnd::TARGET_ALL );
+					pTargetWnd -> Refresh (GetDocument()->GetGenerator()->m_b16_235, minCol, GetDocument()->GetMeasure()->GetMeasurementsSize(), 2, GetDocument(), CTargetWnd::TARGET_TARGET );
 				}
 				else
 				{

@@ -105,7 +105,25 @@ void CTargetWnd::Refresh(BOOL m_b16_235, int minCol, int nSize, int m_DisplayMod
 		// m_testClr is the patch the sweep for this mode sends for column minCol,
 		// at full precision: the test window shows it and the continuous and single
 		// measures send it on, so it is built by the sweeps' own code.
-		if (minCol > 0)
+		bool bFreeNoReference = false;
+		if ( m_DisplayMode == 2 )
+		{
+			// A free measure (#304): the target is the reference the measures
+			// grid gives the selected reading (CMeasure::GetFreeMeasureReference),
+			// the white for a gray, its color reference for a color. With none
+			// there is no dE figure (bFreeNoReference, below). A free measure
+			// stands for no patch: m_testClr is left as it is and the test
+			// window is not repainted.
+			FreeMeasureReference freeRef;
+			if ( pDoc && m_pRefColor->isValid() )
+				freeRef = pDoc->GetMeasure()->GetFreeMeasureReference ( *m_pRefColor );
+			if ( freeRef.kind == FREE_REF_COLOR )
+				centerXYZ = freeRef.reference.GetXYZValue();
+			else
+				centerXYZ = GetColorReference().GetWhite();
+			bFreeNoReference = ( freeRef.kind == FREE_REF_NONE );
+		}
+		else if (minCol > 0)
 		{
 			ColorRGBDisplay	GenColors [MAX_USER_CC_PATCH_SIZE + 10];
 
@@ -229,7 +247,7 @@ void CTargetWnd::Refresh(BOOL m_b16_235, int minCol, int nSize, int m_DisplayMod
 		BOOL		bDisplayColor = GetConfig () -> m_bDisplayTestColors
 						&& ! ( IsMeasureSweepActive () && pDoc && pDoc -> GetGenerator () && pDoc -> GetGenerator () -> PaintsTestColorWnd () );
 
-		if (bDisplayColor && target <= TARGET_ALL)
+		if (bDisplayColor && target <= TARGET_ALL && m_DisplayMode != 2)
 			( (CMainFrame *) ( AfxGetApp () -> m_pMainWnd ) ) ->m_wndTestColorWnd.SetTestColor ( m_testClr, m_b16_235 );
 		
 		if (target >= TARGET_ALL)
@@ -243,6 +261,10 @@ void CTargetWnd::Refresh(BOOL m_b16_235, int minCol, int nSize, int m_DisplayMod
 			m_deltay = (aColor[1]-centerxyY[1])/centerxyY[1];
 
 			UpdateDeltaE();
+			// A free measure with no reference: no dE figure (no current read,
+			// trail, dE chip or ring note), as for dE ITP without one.
+			if ( bFreeNoReference )
+				m_deltaE = -1.0;
 
 			// Trail bookkeeping: a new target (patch, mode or reference change)
 			// starts a fresh trail; a moved reading appends to it.

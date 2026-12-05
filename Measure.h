@@ -207,6 +207,24 @@ struct CSatLevelSet
 
 #include "FailedReadingRule.h"
 #include "SweepShownRule.h"
+#include "StampReference.h"     // FreeMeasureRefKind, FreeMeasureFamily
+
+// The reference one free measure is judged against
+// (CMeasure::GetFreeMeasureReference).
+struct FreeMeasureReference
+{
+	int    kind;        // FreeMeasureRefKind
+	int    family;      // FreeMeasureFamily: the 100% primary or secondary it
+						// matched, or the one its stamped drive names
+	int    stampKind;   // the StampKind that decided it: STAMP_COLOR only when
+						// the stamped reference was built
+	CColor reference;   // FREE_REF_GRAY: the color standard's white, Y = 1 (the
+						// caller's gray branch places the level);
+						// FREE_REF_COLOR: the reference, white at Y = 1;
+						// FREE_REF_NONE: noDataColor
+
+	FreeMeasureReference () : kind ( FREE_REF_NONE ), family ( FREE_FAMILY_NONE ), stampKind ( STAMP_NONE ), reference ( noDataColor ) {}
+};
 
 class CMeasure : public CObject
 {
@@ -758,6 +776,12 @@ public:
 
 	CColor GetRefPrimary(int i) const;
 	CColor GetRefSecondary(int i) const;
+	// The free-measures rule (StampReference.h, MatchFreeMeasure) for one
+	// reading under the current settings: the reference of its own stimulus
+	// when it carries a real-drive stamp, else the chromaticity match, else
+	// none. The measures grid, the RGB levels and target panes and the 3D
+	// viewer all judge a free measure by this one answer.
+	FreeMeasureReference GetFreeMeasureReference ( const CColor & aReading ) const;
 	CColor GetRefSat(int i, double sat_percent, bool special, double stimLevel = -1.0) const;	// stimLevel < 0 => active level
 	void GetRefCC24Sat(int i, CColor &color) const;
 

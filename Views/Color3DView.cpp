@@ -111,10 +111,6 @@ static const int kGamutN = 12;
 // Above this many points the orbs drop to the smaller radius.
 static const size_t kOrbDenseThreshold = 4000;
 
-// Chromaticity distance under which a free measurement is auto-matched to the
-// white/primary/secondary reference (mirrors the measures grid convention).
-static const double kChromaMatch = 0.05;
-
 // Fill a buffer with a repeated value via doubling memcpy -- far faster than an
 // element loop for the multi-megabyte per-frame clears.
 template <typename T>
@@ -2222,7 +2218,13 @@ void C3DColorView::AppendNewFreeMeasures()
 		wchar_t lbl[48];
 		swprintf( lbl, 48, L"Measurement #%d", i + 1 );
 
-		if ( c.GetDeltaxy( wRef, ref ) < kChromaMatch )
+		// The one free-measures rule (CMeasure::GetFreeMeasureReference), the
+		// measures grid's: a stamped gray or an unstamped white match is graded
+		// as a gray; a stamped color against the reference of its own stimulus;
+		// an unstamped reading against the 100% primary or secondary it matches;
+		// anything else gets no target.
+		const FreeMeasureReference freeRef = pMeasure->GetFreeMeasureReference( c );
+		if ( freeRef.kind == FREE_REF_GRAY )
 		{
 			// A near-neutral free measure is graded as a grayscale patch (the
 			// grid takes its "m_displayMode == 2 && isGS" branch), so it follows
@@ -2245,14 +2247,7 @@ void C3DColorView::AppendNewFreeMeasures()
 			continue;
 		}
 
-		CColor refC = noDataColor;
-		for ( int k = 0; k < 3 && !refC.isValid(); k++ )
-		{
-			if ( c.GetDeltaxy( pMeasure->GetRefPrimary( k ), ref ) < kChromaMatch )
-				refC = pMeasure->GetRefPrimary( k );
-			else if ( c.GetDeltaxy( pMeasure->GetRefSecondary( k ), ref ) < kChromaMatch )
-				refC = pMeasure->GetRefSecondary( k );
-		}
+		CColor refC = ( freeRef.kind == FREE_REF_COLOR ) ? freeRef.reference : noDataColor;
 		// refC stays invalid when nothing matches: no recognisable target, so
 		// AppendMeasure gives the point no target and no dE at all.
 		AppendMeasure( c, whiteY, ref, refC, refC, false, whiteY, lbl, SRC_FREE, i );

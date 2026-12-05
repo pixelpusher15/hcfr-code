@@ -105,3 +105,52 @@ bool StampedDriveReference ( const double drive[3], const StampReferenceParams &
 	*pRef = ref;
 	return true;
 }
+
+int StampDriveFamily ( const double drive[3] )
+{
+	const double r = drive[0], g = drive[1], b = drive[2];
+	if ( r > 0.0 && g <= 0.0 && b <= 0.0 )
+		return FREE_FAMILY_RED;
+	if ( g > 0.0 && r <= 0.0 && b <= 0.0 )
+		return FREE_FAMILY_GREEN;
+	if ( b > 0.0 && r <= 0.0 && g <= 0.0 )
+		return FREE_FAMILY_BLUE;
+	if ( r > 0.0 && r == g && b <= 0.0 )
+		return FREE_FAMILY_YELLOW;
+	if ( g > 0.0 && g == b && r <= 0.0 )
+		return FREE_FAMILY_CYAN;
+	if ( r > 0.0 && r == b && g <= 0.0 )
+		return FREE_FAMILY_MAGENTA;
+	return FREE_FAMILY_NONE;
+}
+
+FreeMeasureMatch MatchFreeMeasure ( int stampKind, const double drive[3], double dxyWhite, const double dxyTargets[6] )
+{
+	FreeMeasureMatch m;
+	if ( stampKind == STAMP_GRAY )
+	{
+		m.kind = FREE_REF_GRAY;
+		return m;
+	}
+	if ( stampKind == STAMP_COLOR )
+	{
+		m.kind = FREE_REF_COLOR;
+		m.family = StampDriveFamily ( drive );
+		return m;
+	}
+	if ( dxyWhite < kFreeMeasureChromaMatch )
+	{
+		m.kind = FREE_REF_GRAY;
+		return m;
+	}
+	for ( int i = 0; i < 6; i++ )
+	{
+		if ( dxyTargets[i] < kFreeMeasureChromaMatch )
+		{
+			m.kind = FREE_REF_COLOR;
+			m.family = i;
+			return m;
+		}
+	}
+	return m;   // no reference
+}
