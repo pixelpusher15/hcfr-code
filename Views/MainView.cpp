@@ -1802,6 +1802,18 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 		// (UpdateGrid / InitGrid / GetItemText), so the comparator must keep the
 		// legacy tmWhite factor for them too.
 		BOOL bMasciorCC = ( m_displayMode == 11 && GetConfig()->m_CCMode >= MASCIOR50 && GetConfig()->m_CCMode <= CCMAXHDR );
+		// The LG sets among them whose targets are absolute lights: GetRefCC24Sat
+		// divides each by the gray scale white the dE multiplies back in, so
+		// m_RefColor * m_YWhite / m_RefWhite is the target in cd/m2 whatever white
+		// was measured. MASCIOR50 and LG54016 carry targets relative to that
+		// white (x white / 100, x white) and keep the legacy readout.
+		const bool bMasciorAbsLight = bMasciorCC && GetConfig()->m_CCMode != MASCIOR50 && GetConfig()->m_CCMode != LG54016;
+		// The manual generator's primaries page reads the code of the light where
+		// that is the dE's own target: tone mapping off, a standard anchored at
+		// diffuse white (or the white column). Elsewhere its dE holds a target that
+		// is not the tone-mapped light, and the legacy readout stays.
+		const bool bManualPrimLight = bManualGen && m_displayMode == 1 && !GetConfig()->m_useToneMap
+			&& GetDocument()->GetMeasure()->IsPrimaryDiffuseAnchored ( minCol ) && m_YWhite > 0.0;
 
 		double m_meas_rd, m_meas_gd, m_meas_bd, m_ref_rd, m_ref_gd, m_ref_bd;
 
@@ -1846,8 +1858,15 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 					// target. Under tone mapping it is not the code of the tone-mapped
 					// light; that takes a change to the dE, not to this readout.
 					Yref = 10000./94.37844;
+				else if (bManualPrimLight)
+					// manual generator, tone mapping off, anchored (UHDTV2/3/4 included):
+					// GetPrimaryDENorm's yWhite / refWhite (92.254965, the disc's 50.00%
+					// white, or the moved diffuse white) is the light per unit of the
+					// reference, so this is the code of the target light whatever white
+					// was measured.
+					Yref = pqLightDiv * m_RefWhite / m_YWhite;
 				else if (m_displayMode == 1 && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
-					// manual generator: unchanged
+					// manual generator, other cases: unchanged
 					Yref = m_RefWhite * 10000./94.37844;
 				else if (m_displayMode == 2 && !isGS && GetDocument()->GetMeasure()->GetFreeMeasureReference ( m_SelectedColor ).hdrColorBasis)
 					// A free measure judged as a color: its reference is carried with
@@ -1866,6 +1885,11 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 					// CC sets are excluded: their reference still gets the legacy * 100
 					// upstream (UpdateGrid/InitGrid), so the tmWhite factor stays.
 					Yref = pqLightDiv * GetDocument()->GetMeasure()->GetHDRRefScale() / 10000.;
+				else if (bMasciorAbsLight && !bManualGen && m_YWhite > 0.0)
+					// Mascior LG sets with absolute targets, automatic generator: the
+					// reference (x 100 upstream) times the gray scale white (m_YWhite;
+					// m_RefWhite 1) is the target light, so this is its code.
+					Yref = pqLightDiv * m_RefWhite / m_YWhite;
 				else
 					Yref = m_RefWhite * 10000./94.37844*tmWhite;
 				m_ref_rd = min(max(ref[0]/Yref,0),1);
@@ -1958,8 +1982,12 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 						// column with the prime white on its target is 94.37844, so this
 						// is 10000, already the code of the measured light.
 						Yref = GetDocument()->GetMeasure()->GetPrimaryDENorm ( tmDiffuseNits, minCol ).yWhite * 10000./94.37844;
+					else if (bManualPrimLight)
+						// manual generator, as on the reference side: the code of the
+						// measured light.
+						Yref = pqLightDiv;
 					else if (m_displayMode == 1 && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
-						// manual generator: unchanged
+						// manual generator, other cases: unchanged
 						Yref = m_YWhite * 10000./94.37844;
 					else if ((!bManualGen && m_displayMode >= 5 && m_displayMode <= 11 && !bMasciorCC) || m_displayMode == 13)
 						// The code of the measured light, as on the gray scale and
@@ -1967,6 +1995,10 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 						// off and the white on target this is the m_YWhite *
 						// 10000/94.37844 it was. Mascior CC is excluded as on the
 						// reference side above.
+						Yref = pqLightDiv;
+					else if (bMasciorAbsLight && !bManualGen && m_YWhite > 0.0)
+						// Mascior LG sets with absolute targets, as on the reference
+						// side: the code of the measured light.
 						Yref = pqLightDiv;
 					else
 						Yref = m_YWhite * 10000./94.37844*tmWhite;
