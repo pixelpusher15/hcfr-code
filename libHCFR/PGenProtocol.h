@@ -297,6 +297,21 @@ namespace PGenProtocol
 	// ADDR_FIXED ("010" is octal 8 to inet_addr) and "" otherwise; an out buffer too small
 	// for the address (16 bytes always suffice) reads as ADDR_INVALID.
 	enum AddressKind { ADDR_AUTO = 0, ADDR_FIXED, ADDR_INVALID };
+
+	// A status query a device does not implement is answered with an error, not a
+	// value: a bare "ERR" (seen 2026-12-05 from a device speaking part of the protocol:
+	// version and resolution answered, host name and the output configuration not) or
+	// "ERR:<reason>". Such a parsed value is no value; the readout shows it as missing
+	// instead of printing "ERR" as a host name or "ERR-bit" as a bit depth. Leading
+	// blanks are skipped; "ERR" must be the whole word ("ERRATIC" is a value).
+	inline bool IsErrorValue(const char* v)
+	{
+		if (!v) return false;
+		while (*v == ' ' || *v == '\t') v++;
+		if (strncmp(v, "ERR", 3) != 0) return false;
+		const char c = v[3];
+		return c == 0 || c == ':' || c == ' ' || c == '\t' || c == '\r' || c == '\n';
+	}
 	inline AddressKind AddressFromText(const char* text, char* out, size_t cbOut)
 	{
 		if (out && cbOut) out[0] = 0;

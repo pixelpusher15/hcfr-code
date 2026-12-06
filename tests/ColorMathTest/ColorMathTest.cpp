@@ -7754,6 +7754,20 @@ static void RunT53()
         if (AddressFromText("1.2.3.4", NULL, 0) != ADDR_INVALID)
             Fail("T53 (h) an address into no buffer not refused");
     }
+
+    // (i) A status query answered with an error is no value (IsErrorValue).
+    {
+        const char* err[] = { "ERR", "ERR:Unknown command", " ERR", "ERR ", "ERR\r\n", "\tERR:Refused" };
+        for (int i = 0; i < (int)(sizeof(err) / sizeof(err[0])); i++)
+            if (!IsErrorValue(err[i]))
+                Fail("T53 (i) error reply %d not recognized", i);
+        const char* val[] = { "", "1", "2", "TedCalibrationDisk", "1.6", "1920x1080", "ERRATIC", "err", "Full", "OK", "0" };
+        for (int i = 0; i < (int)(sizeof(val) / sizeof(val[0])); i++)
+            if (IsErrorValue(val[i]))
+                Fail("T53 (i) value \"%s\" taken for an error reply", val[i]);
+        if (IsErrorValue(NULL))
+            Fail("T53 (i) no text taken for an error reply");
+    }
 }
 
 //////////////////////////////////////////////////////////////////////////

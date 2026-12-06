@@ -431,6 +431,13 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	CString isLLDov = PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_IS_LL_DOVI"), "GET_PGENERATOR_CONF_IS_LL_DOVI");
 	CString isStdDov = PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_IS_STD_DOVI"), "GET_PGENERATOR_CONF_IS_STD_DOVI");
 	CString host  = PgenParseVal(PgSend(s, "CMD:GET_HOSTNAME"), "GET_HOSTNAME");
+	// A query the device does not implement comes back as an error, which is no value
+	// (PGenProtocol::IsErrorValue): the row then reads as missing, not as "ERR".
+	{
+		CString* answers[] = { &ver, &mode, &res, &fmt, &bpc, &outr, &quant, &colm, &isHdr, &isLLDov, &isStdDov, &host };
+		for (int i = 0; i < sizeof(answers) / sizeof(answers[0]); i++)
+			if (PGenProtocol::IsErrorValue((LPCTSTR)*answers[i])) answers[i]->Empty();
+	}
 
 	
 
@@ -484,6 +491,10 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	}
 
 	if (host.IsEmpty()) host = _T("-");
+	if (bd.IsEmpty()) bd = _T("-");
+	if (cs.IsEmpty()) cs = _T("-");
+	if (cf.IsEmpty()) cf = _T("-");
+	if (range.IsEmpty()) range = _T("-");
 
 	vals[0] = host;
 	vals[1] = ipStr;
