@@ -1568,6 +1568,14 @@ void CPGenSettingsDlg::OnShutdown()
 BOOL CPGenSettingsDlg::PreTranslateMessage(MSG* pMsg)
 {
 	if (m_tip.GetSafeHwnd()) m_tip.RelayEvent(pMsg);
+	// Enter in the address field tries the typed address (Refresh). Apply is the
+	// dialog's default button, and Enter there would store an address not yet tried.
+	if (pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_RETURN
+		&& m_addrEdit.GetSafeHwnd() && pMsg->hwnd == m_addrEdit.GetSafeHwnd())
+	{
+		OnAddrRefresh();
+		return TRUE;
+	}
 	return CDialog::PreTranslateMessage(pMsg);
 }
 
