@@ -1789,6 +1789,12 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 		int mode = GetConfig()->m_GammaOffsetType;
 		const double tmDiffuseNits = TmDiffuseWhiteNits(noDataColor, noDataColor);
 		double tmWhite = tmDiffuseNits / 94.37844;
+		// PQ: the divisor that turns a light into its code, the gray scale page's
+		// and the free measures' (a light L in cd/m2 over it is the ST 2084 signal
+		// of L on the diffuse-white convention of getL_EOTF mode 5). A reference
+		// carried with the tone-mapped diffuse white at Y = 1 (GetHDRRefScale)
+		// takes it times GetHDRRefScale / 10000.
+		const double pqLightDiv = GetConfig()->m_useToneMap?10000.*(GetConfig()->m_DiffuseL/94.37844):tmWhite*10000.;
 		// Manual generator (DVD) keeps the legacy 105.95640/94.37844 conventions
 		// upstream (UpdateGrid/GetItemText), so its comparator math stays legacy.
 		BOOL bManualGen = (GetConfig()->GetGeneratorType() == CColorHCFRConfig::enumManual);
@@ -1823,17 +1829,23 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 				// divisor, not the diffuse-white color convention of the last else.
 				if (m_displayMode==0||m_displayMode==3||m_displayMode==4||m_displayMode==12||(m_displayMode==2&&isGS))
 					Yref = GetConfig()->m_useToneMap?((GetConfig()->m_DiffuseL/94.37844) /(GetConfig()->m_TargetMaxL/10000.)):tmWhite/(GetConfig()->m_TargetMaxL/10000.);
-				else if (m_displayMode == 1 && !bManualGen && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
-					// The primaries page: the divisor this branch had, with the prime
-					// white held on its target (TmDiffuseWhiteNits, the light of the
-					// 50.22831% white patch), where GetPrimaryDENorm's refWhite is 1. The
-					// triplet no longer moves with the measured white: with tone mapping
-					// off a primary sent at 126,16,16 reads 126,16,16 whatever white was
-					// measured; with the white on target it reads what it read before.
-					Yref = 10000./94.37844;
+				else if (m_displayMode == 1 && !bManualGen && GetDocument()->GetMeasure()->IsPrimaryDiffuseAnchored ( minCol ))
+					// The primaries page, standards anchored at diffuse white (HDTV,
+					// UHDTV, UHDTV2/3/4) and the white column of any standard: the
+					// reference is carried with the tone-mapped diffuse white at Y = 1
+					// (GetPrimaryDENorm: yWhite / refWhite = TmDiffuseWhiteNits), so this
+					// is the code of the target light, tone mapping on or off, whatever
+					// white was measured, as for a free measure: a red sent at 126,16,16
+					// reads 126,16,16 with tone mapping off and the code of its
+					// tone-mapped light with it on.
+					Yref = pqLightDiv * GetDocument()->GetMeasure()->GetHDRRefScale() / 10000.;
 				else if (m_displayMode == 1 && !bManualGen)
-					// UHDTV2/3/4: the last else's divisor, white held on target as above.
-					Yref = 10000./94.37844*tmWhite;
+					// The other standards: their dE holds the reference at 94.37844
+					// cd/m2 per unit (GetPrimaryDENorm: yWhite / refWhite = 94.37844),
+					// not at the tone-mapped diffuse white, so this is the code of that
+					// target. Under tone mapping it is not the code of the tone-mapped
+					// light; that takes a change to the dE, not to this readout.
+					Yref = 10000./94.37844;
 				else if (m_displayMode == 1 && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
 					// manual generator: unchanged
 					Yref = m_RefWhite * 10000./94.37844;
@@ -1846,14 +1858,14 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 					// measured: a stamped 126,16,16 reads 126,16,16 with tone mapping off.
 					Yref = (GetConfig()->m_useToneMap?10000.*(GetConfig()->m_DiffuseL/94.37844):tmWhite*10000.) * GetDocument()->GetMeasure()->GetHDRRefScale() / 10000.;
 				else if ((!bManualGen && m_displayMode >= 5 && m_displayMode <= 11 && !bMasciorCC) || m_displayMode == 13)
-					// sat/CC/profile references are GetHDRRefScale-scaled (1.0 =
-					// tone-mapped diffuse white); without the legacy tmWhite factor
-					// this reproduces exactly the code the 105.95640-scaled
-					// references displayed (identical with tone mapping off).
-					// The Mascior HDR CC sets are excluded: their reference still
-					// gets the legacy * 100 upstream (UpdateGrid/InitGrid), so the
-					// tmWhite factor must stay for them.
-					Yref = m_RefWhite * 10000./94.37844;
+					// sat/CC/profile references are carried with the tone-mapped
+					// diffuse white at Y = 1 (GetHDRRefScale): the code of the target
+					// light, as on the primaries page and for a free measure, whatever
+					// white was measured. With tone mapping off and the white on target
+					// this is the m_RefWhite * 10000/94.37844 it was. The Mascior HDR
+					// CC sets are excluded: their reference still gets the legacy * 100
+					// upstream (UpdateGrid/InitGrid), so the tmWhite factor stays.
+					Yref = pqLightDiv * GetDocument()->GetMeasure()->GetHDRRefScale() / 10000.;
 				else
 					Yref = m_RefWhite * 10000./94.37844*tmWhite;
 				m_ref_rd = min(max(ref[0]/Yref,0),1);
@@ -1937,28 +1949,25 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 					// with no reference, the prime white for a color).
 					if (m_displayMode==0||m_displayMode==3||m_displayMode==4||m_displayMode==12||m_displayMode==2)
 						Yref = GetConfig()->m_useToneMap?10000.*(GetConfig()->m_DiffuseL/94.37844):tmWhite*10000.;
-					else if (m_displayMode == 1 && !bManualGen && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
-						// The primaries page, as on the reference side: m_YWhite is
-						// GetPrimaryDENorm's yWhite for the selected column (minCol, the
-						// column UpdateGrid took it from); the same norm with the prime
-						// white on its target replaces it, so with tone mapping off the
-						// triplet is the code of the measured light.
-						Yref = GetDocument()->GetMeasure()->GetPrimaryDENorm ( tmDiffuseNits, minCol ).yWhite * 10000./94.37844;
+					else if (m_displayMode == 1 && !bManualGen && GetDocument()->GetMeasure()->IsPrimaryDiffuseAnchored ( minCol ))
+						// The primaries page, anchored standards (as on the reference
+						// side): the code of the measured light, as on the gray scale page.
+						Yref = pqLightDiv;
 					else if (m_displayMode == 1 && !bManualGen)
-						// UHDTV2/3/4 (always diffuse-anchored: yWhite is the prime white),
-						// the last else's divisor with that white on its target.
-						Yref = tmDiffuseNits * 10000./94.37844*tmWhite;
+						// The other standards: GetPrimaryDENorm's yWhite for the selected
+						// column with the prime white on its target is 94.37844, so this
+						// is 10000, already the code of the measured light.
+						Yref = GetDocument()->GetMeasure()->GetPrimaryDENorm ( tmDiffuseNits, minCol ).yWhite * 10000./94.37844;
 					else if (m_displayMode == 1 && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
 						// manual generator: unchanged
 						Yref = m_YWhite * 10000./94.37844;
 					else if ((!bManualGen && m_displayMode >= 5 && m_displayMode <= 11 && !bMasciorCC) || m_displayMode == 13)
-						// m_YWhite is the unrescaled measured white under the unified
-						// convention. The legacy pair was m_YWhite_old * K * tmWhite
-						// with m_YWhite_old = m_YWhite / tmWhite, so the faithful
-						// replacement simply DROPS the tmWhite factor - dividing by
-						// it instead would over-correct by tmWhite^2. Mascior CC is
-						// excluded for the same reason as the reference side above.
-						Yref = m_YWhite * 10000./94.37844;
+						// The code of the measured light, as on the gray scale and
+						// primaries pages: no measured white enters. With tone mapping
+						// off and the white on target this is the m_YWhite *
+						// 10000/94.37844 it was. Mascior CC is excluded as on the
+						// reference side above.
+						Yref = pqLightDiv;
 					else
 						Yref = m_YWhite * 10000./94.37844*tmWhite;
 					m_meas_r = min(max(meas[0]/Yref,0),1);
