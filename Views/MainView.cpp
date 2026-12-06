@@ -1815,7 +1815,12 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 			if (mode == 5)
 			{
 				double Yref;
-				if (m_displayMode==0||m_displayMode==3||m_displayMode==4||m_displayMode==12)
+				// A free measure judged as gray (isGS: a stamped gray or a white-balance
+				// reading) carries its reference, m_RefColor, relative to the gray scale's
+				// white with m_RefWhite 1 and m_YWhite that white (GetItemText's gray
+				// branch), exactly as the gray scale page does: it takes that page's
+				// divisor, not the diffuse-white color convention of the last else.
+				if (m_displayMode==0||m_displayMode==3||m_displayMode==4||m_displayMode==12||(m_displayMode==2&&isGS))
 					Yref = GetConfig()->m_useToneMap?((GetConfig()->m_DiffuseL/94.37844) /(GetConfig()->m_TargetMaxL/10000.)):tmWhite/(GetConfig()->m_TargetMaxL/10000.);
 				else if (m_displayMode == 1 && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
 					Yref = m_RefWhite * 10000./94.37844;
@@ -1905,7 +1910,9 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 				if (mode == 5)
 				{
 					double Yref;
-					if (m_displayMode==0||m_displayMode==3||m_displayMode==4||m_displayMode==12)
+					// A free measure judged as gray: the gray scale page's divisor, as on
+					// the reference side above.
+					if (m_displayMode==0||m_displayMode==3||m_displayMode==4||m_displayMode==12||(m_displayMode==2&&isGS))
 						Yref = GetConfig()->m_useToneMap?10000.*(GetConfig()->m_DiffuseL/94.37844):tmWhite*10000.;
 					else if (m_displayMode == 1 && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
 						Yref = m_YWhite * 10000./94.37844;
