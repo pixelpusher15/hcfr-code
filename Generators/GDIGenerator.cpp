@@ -432,11 +432,33 @@ void CGDIGenerator::SetPropertiesSheetValues()
 	m_GDIGenePropertiesPage.m_brPi_user=m_brPi_user;
 	m_GDIGenePropertiesPage.m_b10bitPGen=m_b10bitPGen;
 	m_GDIGenePropertiesPage.m_b10bitMadvr=m_b10bitMadvr;
-	m_GDIGenePropertiesPage.m_pgenAddress=CGenerator::PGenFixedAddress();
 	m_GDIGenePropertiesPage.m_madVR_3d=m_madVR_3d;
 	m_GDIGenePropertiesPage.m_madVR_vLUT=m_madVR_vLUT;
 	m_GDIGenePropertiesPage.m_madVR_HDR=m_madVR_HDR;
 	m_GDIGenePropertiesPage.m_madVR_OSD=m_madVR_OSD;
+}
+
+// The PGenerator address ("" = discovery), from the PGenerator settings dialog's Apply, once
+// the device at it has answered there. Stored at once, as that dialog's other settings take
+// effect at once. This generator's own measurement connection, opened under another address, goes
+// through the generator-change teardown, black on the old device first (PGenDisconnect); the
+// dialog is modal, so no measurement is running. The dialog's try of the address ends: it is
+// now the stored one, which the shared connection is already open to (PGenEndTry drops that
+// connection only when the target changes). Another document's generator notices the change at
+// its next Init and runs the same teardown there.
+void CGDIGenerator::CommitPGenAddress(const CString& addr)
+{
+	if (addr == CGenerator::PGenFixedAddress()) { CGenerator::PGenEndTry(); return; }
+	if (sock && m_pgenSockAddr != addr)
+	{
+		PGenDisconnect();
+		m_displayWindow.m_rPiSock = sock;
+	}
+	// The try first: ended after the write, the target would read as unchanged even when the
+	// dialog was not trying addr, and the connection to the old address would be kept.
+	CGenerator::PGenTryAddress(addr);
+	GetConfig()->WriteProfileString("GDIGenerator","rPiAddress",addr);
+	CGenerator::PGenEndTry();
 }
 
 void CGDIGenerator::GetPropertiesSheetValues()
@@ -545,19 +567,6 @@ void CGDIGenerator::GetPropertiesSheetValues()
 	{
 		m_b10bitPGen=m_GDIGenePropertiesPage.m_b10bitPGen;
 		GetConfig()->WriteProfileInt("GDIGenerator","TenBitPGen",m_b10bitPGen);
-		SetModifiedFlag(TRUE);
-	}
-
-	// The PGenerator address ("" = discovery). A change closes this generator's own connection
-	// through the generator-change teardown, black on the old device first (PGenDisconnect),
-	// and the shared one the status readout uses (PGenTargetChanged): the next use connects to
-	// the address now set. Another document's generator notices the change at its next Init.
-	if ( m_GDIGenePropertiesPage.m_pgenAddress!=CGenerator::PGenFixedAddress() )
-	{
-		GetConfig()->WriteProfileString("GDIGenerator","rPiAddress",m_GDIGenePropertiesPage.m_pgenAddress);
-		PGenDisconnect();
-		m_displayWindow.m_rPiSock = sock;
-		CGenerator::PGenTargetChanged();
 		SetModifiedFlag(TRUE);
 	}
 

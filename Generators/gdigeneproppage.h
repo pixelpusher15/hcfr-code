@@ -77,7 +77,6 @@ public:
 	CButton m_tenBitCheck;
 	BOOL m_b10bitMadvr;
 	CButton m_tenBitMadvrCheck;
-	CString m_pgenAddress;   // PGenerator address, "" = automatic (discovery); IDC_PGEN_ADDR_EDIT
 
 	HMONITOR	m_monitorHandle [ 16 ];
 	CGoogleCastWrapper m_GCast;
@@ -116,6 +115,7 @@ public:
 	BOOL m_dvdoQuerying;
 	BOOL m_muriQuerying;
 	BOOL m_pgenQuerySettle;		// post-Apply query: settle + retry through the daemon restart
+	BOOL m_pgenLastOk;			// the last status query reached a PGenerator
 	CBrush m_roBrush;
 	afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor);
 
@@ -181,6 +181,8 @@ protected:
 	int  ModeToCombo(int mode);
 };
 
+struct PGenSettings;
+
 class CPGenSettingsDlg : public CDialog
 {
 public:
@@ -190,7 +192,24 @@ public:
 	int m_action;
 	BOOL m_applied;		// TRUE once Apply actually sent a command batch (gates the caller's auto-refresh)
 	BOOL m_busy;		// TRUE while Apply waits for the generator: no second command batch, reboot or restart
+	BOOL m_startConnected;	// the generator page's last query reached a PGenerator: read it on opening
+	BOOL m_addrCommitted;	// Apply made another address the PGenerator address (the caller refreshes)
 protected:
+	// The PGenerator address, created in code as CMuriSettingsDlg creates its IP field.
+	CStatic m_addrLbl, m_addrStatus;
+	CEdit m_addrEdit;
+	CButton m_addrRefreshBtn;
+	CString m_readAddr;	// the address the settings shown were read from ("" = discovery)
+	BOOL m_devOk;		// the settings shown were read from a device (at m_readAddr)
+	BOOL ReadFrom(const CString& addr, bool fresh);
+	void LoadDeviceState(const CStringArray& modeLabels, int curMode, const PGenSettings& st);
+	int TypedAddress(CString& addr);
+	BOOL DevLive();
+	void ShowBadAddress();
+	void UpdateDeviceEnable();
+	void CommitAddress(const CString& addr);
+	afx_msg void OnAddrRefresh();
+	afx_msg void OnAddrChange();
 	CComboBox m_avi[6];
 	CStatic m_aviL[6];
 	int m_aviInit[6];

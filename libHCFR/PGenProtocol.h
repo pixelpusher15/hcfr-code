@@ -289,7 +289,7 @@ namespace PGenProtocol
 		return true;
 	}
 
-	// The PGenerator address typed in the generator page (setting "rPiAddress"). Blank,
+	// The PGenerator address typed in the PGenerator settings dialog (setting "rPiAddress"). Blank,
 	// after trimming spaces and tabs, is ADDR_AUTO: HCFR finds the generator by discovery,
 	// as it always has. Anything else must be a dotted IPv4 address: four decimal fields of
 	// one to three digits, each 0 - 255 (ADDR_FIXED); every other text, a hostname included,

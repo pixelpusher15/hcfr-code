@@ -437,7 +437,7 @@ BEGIN
     PUSHBUTTON      "Schließen",IDCANCEL,160,132,55,14
 END
 
-IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 389
+IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 368
 STYLE DS_SETFONT | WS_POPUP | WS_DISABLED | WS_CAPTION | WS_SYSMENU
 CAPTION "Anzeige"
 FONT 8, "MS Sans Serif", 0, 0, 0x0
@@ -476,8 +476,6 @@ BEGIN
     EDITTEXT        IDC_XOFFSET_EDIT,40,49,20,12,ES_AUTOHSCROLL
     LTEXT           "XOffset",IDC_STATIC,13,51,25,8,NOT WS_GROUP
     LTEXT           "Pattern Offsets vom Zentrum [pixels]",IDC_STATIC,117,48,60,16,NOT WS_GROUP
-    LTEXT           "PGenerator-Adresse (leer = automatisch):",IDC_PGEN_ADDR_LABEL,10,4,84,18
-    EDITTEXT        IDC_PGEN_ADDR_EDIT,98,7,78,12,ES_AUTOHSCROLL
 END
 
 IDD_APPEARANCE_PROP_PAGE DIALOGEX 0, 0, 212, 102
@@ -4378,8 +4376,8 @@ BEGIN
     IDS_GEN_NETWORK_LINK_LOST       "Der Generator antwortet nicht mehr über das Netzwerk.\nPrüfen Sie die Verbindung und wählen Sie Wiederholen, oder Abbrechen, um die Sequenz zu beenden."
     IDS_GEN_PATCH_LOST_RUN_STOPPED  "Das Muster hat den %s nicht erreicht, daher wurden die kontinuierlichen Messungen gestoppt.\nPrüfen Sie die Verbindung zum Generator und starten Sie die Messungen erneut."
     IDS_GEN_END_BLACK_NOT_SENT      "HCFR konnte den %s nicht erreichen, um am Ende des Messlaufs Schwarz anzuzeigen; das letzte Muster ist möglicherweise noch auf dem Bildschirm.\nVerbinden Sie den Generator wieder und zeigen Sie ein schwarzes Muster an, oder schalten Sie das Display aus."
-    IDS_PGEN_ADDR_INVALID           "Die PGenerator-Adresse muss aus vier Zahlen von 0 bis 255 bestehen, getrennt durch Punkte, zum Beispiel 192.168.1.50.\nLassen Sie das Feld leer, um den PGenerator automatisch zu finden."
-    IDS_PGEN_ADDR_NOANSWER          "Unter %s hat kein PGenerator geantwortet.\nPrüfen Sie die Adresse unter PGenerator-Optionen, oder lassen Sie das Feld leer, um den PGenerator automatisch zu finden."
+    IDS_PGEN_ADDR_LABEL             "PGenerator-Adresse (leer = automatisch):"
+    IDS_PGEN_ADDR_NOANSWER          "Unter %s hat kein PGenerator geantwortet.\nPrüfen Sie die Adresse in den PGenerator-Einstellungen, oder lassen Sie das Feld leer, um den PGenerator automatisch zu finden."
     IDS_GEN_MURI_DV_STATE_ON        "Aktiv, %s"
     IDS_GEN_MURI_DV_STATE_OFF       "Nicht aktiv"
     IDS_DEVICE_UNVERIFIED           " (nicht verifiziert)"
