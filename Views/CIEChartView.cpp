@@ -3083,7 +3083,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 		{
 			CString str;
 			Msg.LoadString ( IDS_MEASURENUM );
-			str.Format(Msg,i);
+			str.Format(Msg,i+1);	// numbered from 1, as the free-measures grid's columns
 			CCIEGraphPoint measurePoint(pDoc->GetMeasure()->GetMeasurement(i).GetXYZValue(),
 								  YWhite,
 								  str, m_bCIEuv, m_bCIEab );
