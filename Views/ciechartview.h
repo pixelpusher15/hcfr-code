@@ -54,8 +54,8 @@ public:
     ColorXYZ GetAbsoluteColor() const {return a_color;}
 	// The dE the measures grid prints for this reading (CMeasure's grid-figure
 	// functions: GetGrayPageDE, GetPrimaryPageDE, GetSatPageDE,
-	// GetColorCheckerPageDE), set where the point is built; the hover only
-	// prints it.
+	// GetColorCheckerPageDE, GetFreeMeasurePageDE), set where the point is
+	// built; the hover only prints it.
 	void SetDE(const GridDEFigure & f);
 
 // Attributes

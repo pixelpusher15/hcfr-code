@@ -3071,6 +3071,14 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 	}
 
 	if(m_doShowMeasurements)
+	{
+		// The free-measures page's gray offset for the hover's dE: UpdateGrid's
+		// own fit (luminance, ColorSpace 1), as for the gray scale's points.
+		const int nFree = pDoc->GetMeasure()->GetMeasurementsSize();
+		const int nGray = pDoc->GetMeasure()->GetGrayScaleSize();
+		double freeGamma = GetConfig()->m_GammaRef, freeGrayOffset = 0.0;
+		if ( nFree > 0 && nGray > 0 )
+			pDoc->ComputeGammaAndOffset ( &freeGamma, &freeGrayOffset, 1, 1, nGray, false );
 		for(int i=max(0,pDoc->GetMeasure()->GetMeasurementsSize()-20);i<pDoc->GetMeasure()->GetMeasurementsSize();i++)
 		{
 			CString str;
@@ -3079,8 +3087,10 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint measurePoint(pDoc->GetMeasure()->GetMeasurement(i).GetXYZValue(),
 								  YWhite,
 								  str, m_bCIEuv, m_bCIEab );
+			measurePoint.SetDE ( pDoc->GetMeasure()->GetFreeMeasurePageDE ( i, freeGrayOffset ) );	// the free-measures page's figure
 			DrawAlphaBitmap(pDC,measurePoint,&m_measurePlotBitmap,rect,pTooltip,pWnd);
 		}
+	}
 
 	if ( pDoc->m_SelectedColor.isValid())
 	{

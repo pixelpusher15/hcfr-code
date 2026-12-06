@@ -4800,7 +4800,6 @@ void CMainView::UpdateGrid()
 		{
             int i = GetDocument() -> GetMeasure () -> GetGrayScaleSize ();
             ColorxyY tmpColor(GetColorReference().GetWhite());
-			double x;	// case 2 (free measures): the level a reading without a stamped drive is given
 			int mode = GetConfig()->m_GammaOffsetType;
 			CColor White = GetDocument() -> GetMeasure () -> GetGrayScaleWhite();
 			CColor Black = GetDocument() -> GetMeasure () -> GetGrayScaleBlack();
@@ -4914,88 +4913,36 @@ void CMainView::UpdateGrid()
 					 // Each free measure is judged on its own: no white match, the
 					 // page's white (the gray scale's) and no tint carried over from
 					 // the columns before it, whatever order they were taken in.
-					 isGS = FALSE;
-					 YWhite = YWhiteGray;
+					 // The reading, its reference and its white are
+					 // CMeasure::GetFreeMeasurePageSetup's - the one free-measures
+					 // rule (GetFreeMeasureReference), the RGB levels and target
+					 // panes' and the 3D viewer's too, applied as this page applies
+					 // it - which the CIE chart's dE for the same reading
+					 // (GetFreeMeasurePageDE) reads as well: a stamped gray or an
+					 // unstamped white match takes the gray branch wherever it
+					 // measured, a reading not displayed near the white is a
+					 // white-balance reading (chromaticity only), a stamped color
+					 // the reference of its own stimulus, an unstamped reading the
+					 // 100% primary or secondary it matches, anything else no
+					 // reference (noDataColor: no dE, never the reference the
+					 // previous column left in refColor).
+					 {
 					 clrSpecial1 = RGB(128,128,128);
 					 clrSpecial2 = RGB(128,128,128);
-					 x = ArrayIndexToGrayLevel ( j, nCount, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235() );
-					 aColor = GetDocument()->GetMeasure()->GetMeasurement(j);					 
-					 bSpecialRef = TRUE;
-					 // The one free-measures rule (CMeasure::GetFreeMeasureReference),
-					 // the RGB levels and target panes' and the 3D viewer's too: a
-					 // stamped gray or an unstamped white match takes the gray branch
-					 // wherever it measured, a stamped color the reference of its own
-					 // stimulus, an unstamped reading the 100% primary or secondary it
-					 // matches, anything else no reference.
-					 freeRef = GetDocument()->GetMeasure()->GetFreeMeasureReference ( aColor );
+					 const FreeMeasurePageSetup freeSetup = GetDocument()->GetMeasure()->GetFreeMeasurePageSetup ( j, Offset );
+					 aColor = freeSetup.reading;
+					 freeRef = freeSetup.ref;
+					 refColor = freeSetup.reference;
+					 YWhite = freeSetup.yWhite;
+					 isGS = freeSetup.isGS;
+					 bSpecialRef = freeSetup.specialRef;
 					 if ( freeRef.kind == FREE_REF_GRAY )
- 					 {
-						bSpecialRef = FALSE;
-						refColor = GetColorReference().GetWhite();
-						double valy;
-						ColorxyY tmpColor(GetColorReference().GetWhite());
-						isGS = TRUE;
-
-						if (GetConfig()->m_colorStandard == sRGB) mode = 99;
-						if (  (mode >= 4) )
-			            {
-                            double valx = ReadingGrayProp(aColor, x, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235());
-                            valy = getL_EOTF(valx, White, Black, GetConfig()->m_GammaRel, GetConfig()->m_Split, mode, GetConfig()->m_DiffuseL, GetConfig()->m_MasterMinL, GetConfig()->m_MasterMaxL, GetConfig()->m_TargetMinL, GetConfig()->m_TargetMaxL,GetConfig()->m_useToneMap, FALSE, GetConfig()->m_TargetSysGamma, GetConfig()->m_BT2390_BS, GetConfig()->m_BT2390_WS, GetConfig()->m_BT2390_WS1);
-			            }
-			            else
-			            {
-				            double valx=(ReadingGrayProp(aColor, x, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235())+Offset)/(1.0+Offset);
-				            valy=pow(valx, GetConfig()->m_useMeasuredGamma?(GetConfig()->m_GammaAvg):(GetConfig()->m_GammaRef));
-							if (mode == 1) //black compensation target
-								valy = (Black.GetY() + ( valy * ( YWhite - Black.GetY() ) )) / YWhite;
-			            }
-
-						if (mode  == 5)
-							tmpColor[2] = valy * 100. / YWhite;
-						else
-							tmpColor[2] = valy;
-
-						refColor_for_color_comp.SetxyYValue(tmpColor);
-
-						if ( GetConfig ()->m_dE_gray > 0 || GetConfig ()->m_dE_form == 5 )
-						{
-						// Compute reference Luminance regarding actual offset and reference gamma 
-                        // fixed to use correct gamma predicts
-                        // and added option to assume perfect gamma
-                        if (GetConfig ()->m_dE_gray == 2 || GetConfig ()->m_dE_form == 5 )
-								tmpColor[2] = aColor [ 1 ] / YWhite; //perfect gamma
-
-						refColor.SetxyYValue(tmpColor);
-					 }
-					 else
-					 {
-	                    YWhite = aColor [ 1 ];
-					 }
-					 }
+						refColor_for_color_comp.SetxyYValue ( freeSetup.grayTarget );	// the w/gamma target
 					 else if ( freeRef.kind == FREE_REF_WHITE_BALANCE )
-					 {
-						// Not displayed, near the white: a white-balance reading.
-						// A gray with no level - never its column's (x), never a
-						// gamma/EOTF target - judged against the white at its own
-						// luminance (the perfect-gamma form), so its dE is the
-						// chromaticity error alone whatever m_dE_gray says.
-						bSpecialRef = FALSE;
-						isGS = TRUE;
-						refColor = WhiteBalanceReference ( GetColorReference().GetWhite(), aColor [ 1 ], YWhite );
 						refColor_for_color_comp = refColor;
-					 }
 					 else if ( freeRef.kind == FREE_REF_COLOR )
-					 {
-						refColor = freeRef.reference;
 						FreeMeasureFamilyTints ( freeRef.family, &clrSpecial1, &clrSpecial2 );
 					 }
-					 else
-						refColor = noDataColor;	// no recognisable target: no dE. Without this
-												// the measure falls through to whatever refColor
-												// held -- reference white at Y=1.0 on the first
-												// column (a meaningless dE ~= 100 - L*), or the
-												// PREVIOUS column's primary after that, since
-												// refColor is declared outside the column loop.
 
 					 if ( pDataRef )
 						refDocColor = pDataRef->GetMeasure()->GetMeasurement(j);

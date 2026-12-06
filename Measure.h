@@ -229,6 +229,31 @@ struct FreeMeasureReference
 	FreeMeasureReference () : kind ( FREE_REF_NONE ), family ( FREE_FAMILY_NONE ), stampKind ( STAMP_NONE ), reference ( noDataColor ) {}
 };
 
+// The free-measures page's set-up for its column i + 1 (UpdateGrid case 2):
+// the reading, its reference (GetFreeMeasureReference) as the dE cell gets
+// it, and the white the cell is judged against. The measures grid builds the
+// column from it and CMeasure::GetFreeMeasurePageDE the figure from it, so
+// the grid and the CIE chart cannot judge one reading two ways.
+struct FreeMeasurePageSetup
+{
+	CColor               reading;     // GetMeasurement ( i )
+	FreeMeasureReference ref;         // GetFreeMeasureReference ( reading )
+	CColor               reference;   // the dE reference: a gray's target at its
+	                                  // level (with m_dE_gray 0 and dE formula
+	                                  // not 5, the white at Y = 1), the
+	                                  // white-balance reference, a color's;
+	                                  // noDataColor: none, no dE
+	ColorxyY             grayTarget;  // FREE_REF_GRAY: the w/gamma target before
+	                                  // the perfect-gamma override (the comparator's)
+	double               yWhite;      // the cell's YWhite: the gray scale's white,
+	                                  // else m_TargetMaxL; a gray judged on
+	                                  // chromaticity only: the reading's own Y
+	bool                 isGS;        // judged as a gray (GRAY, WHITE_BALANCE)
+	bool                 specialRef;  // the page's bSpecialRef: not judged as a gray
+
+	FreeMeasurePageSetup () : reading ( noDataColor ), reference ( noDataColor ), yWhite ( 0.0 ), isGS ( false ), specialRef ( true ) {}
+};
+
 class CMeasure : public CObject
 {
 public:
@@ -646,6 +671,11 @@ public:
 	// is asked for once per pass and handed to each point's call.
 	GridColorPageContext GetColorCheckerPageDEContext() const;
 	GridDEFigure GetColorCheckerPageDE(int i, const GridColorPageContext & ctx);	// not const: GetCC24Sat is not
+	// The free-measures page's column i + 1 (0 .. GetMeasurementsSize () - 1;
+	// gammaOffset as for GetGrayPageDE): its set-up (FreeMeasurePageSetup),
+	// which UpdateGrid's case 2 builds the column from, and its dE figure.
+	FreeMeasurePageSetup GetFreeMeasurePageSetup(int i, double gammaOffset) const;
+	GridDEFigure GetFreeMeasurePageDE(int i, double gammaOffset) const;
 	// The grid's luminance rows (GridLumaRows) for a reading of a color page:
 	// displayMode 1 (nCol 1..7, 7 = the white column), 5..10, 11; refLuma the
 	// reference's luminance as the page reads it before its HDR10 scale
