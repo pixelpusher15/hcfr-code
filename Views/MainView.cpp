@@ -1787,7 +1787,8 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 		CColor White = GetDocument()->GetMeasure()->GetGrayScaleWhite();
 		CColor Black = GetDocument()->GetMeasure()->GetGrayScaleBlack();
 		int mode = GetConfig()->m_GammaOffsetType;
-		double tmWhite = TmDiffuseWhiteNits(noDataColor, noDataColor) / 94.37844;
+		const double tmDiffuseNits = TmDiffuseWhiteNits(noDataColor, noDataColor);
+		double tmWhite = tmDiffuseNits / 94.37844;
 		// Manual generator (DVD) keeps the legacy 105.95640/94.37844 conventions
 		// upstream (UpdateGrid/GetItemText), so its comparator math stays legacy.
 		BOOL bManualGen = (GetConfig()->GetGeneratorType() == CColorHCFRConfig::enumManual);
@@ -1822,7 +1823,19 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 				// divisor, not the diffuse-white color convention of the last else.
 				if (m_displayMode==0||m_displayMode==3||m_displayMode==4||m_displayMode==12||(m_displayMode==2&&isGS))
 					Yref = GetConfig()->m_useToneMap?((GetConfig()->m_DiffuseL/94.37844) /(GetConfig()->m_TargetMaxL/10000.)):tmWhite/(GetConfig()->m_TargetMaxL/10000.);
+				else if (m_displayMode == 1 && !bManualGen && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
+					// The primaries page: the divisor this branch had, with the prime
+					// white held on its target (TmDiffuseWhiteNits, the light of the
+					// 50.22831% white patch), where GetPrimaryDENorm's refWhite is 1. The
+					// triplet no longer moves with the measured white: with tone mapping
+					// off a primary sent at 126,16,16 reads 126,16,16 whatever white was
+					// measured; with the white on target it reads what it read before.
+					Yref = 10000./94.37844;
+				else if (m_displayMode == 1 && !bManualGen)
+					// UHDTV2/3/4: the last else's divisor, white held on target as above.
+					Yref = 10000./94.37844*tmWhite;
 				else if (m_displayMode == 1 && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
+					// manual generator: unchanged
 					Yref = m_RefWhite * 10000./94.37844;
 				else if (m_displayMode == 2 && !isGS && GetDocument()->GetMeasure()->GetFreeMeasureReference ( m_SelectedColor ).hdrColorBasis)
 					// A free measure judged as a color: its reference is carried with
@@ -1924,7 +1937,19 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 					// with no reference, the prime white for a color).
 					if (m_displayMode==0||m_displayMode==3||m_displayMode==4||m_displayMode==12||m_displayMode==2)
 						Yref = GetConfig()->m_useToneMap?10000.*(GetConfig()->m_DiffuseL/94.37844):tmWhite*10000.;
+					else if (m_displayMode == 1 && !bManualGen && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
+						// The primaries page, as on the reference side: m_YWhite is
+						// GetPrimaryDENorm's yWhite for the selected column (minCol, the
+						// column UpdateGrid took it from); the same norm with the prime
+						// white on its target replaces it, so with tone mapping off the
+						// triplet is the code of the measured light.
+						Yref = GetDocument()->GetMeasure()->GetPrimaryDENorm ( tmDiffuseNits, minCol ).yWhite * 10000./94.37844;
+					else if (m_displayMode == 1 && !bManualGen)
+						// UHDTV2/3/4 (always diffuse-anchored: yWhite is the prime white),
+						// the last else's divisor with that white on its target.
+						Yref = tmDiffuseNits * 10000./94.37844*tmWhite;
 					else if (m_displayMode == 1 && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
+						// manual generator: unchanged
 						Yref = m_YWhite * 10000./94.37844;
 					else if ((!bManualGen && m_displayMode >= 5 && m_displayMode <= 11 && !bMasciorCC) || m_displayMode == 13)
 						// m_YWhite is the unrescaled measured white under the unified
