@@ -7522,7 +7522,9 @@ static void RunT52()
 //   (d) RESTARTPGENERATOR refusals;
 //   (e) conf integers: no value is not 0; DV needs both flags read cleanly;
 //   (f) legal black and the DV range note; the DoVi combo mapping;
-//   (g) the closing black is a full-field RECTANGLE patch, exact text.
+//   (g) the closing black is a full-field RECTANGLE patch, exact text;
+//   (h) the PGenerator address setting: blank is discovery, a dotted IPv4
+//       address is used without leading zeros, anything else is refused.
 //////////////////////////////////////////////////////////////////////////
 #include "../../libHCFR/PGenProtocol.h"
 
@@ -7712,6 +7714,45 @@ static void RunT53()
             Fail("T53 (g) closing black into a too-small buffer did not fail empty");
         if (FullFieldBlackCommand(NULL, 0, false, 3840, 2160))
             Fail("T53 (g) closing black into no buffer did not fail");
+    }
+
+    // (h) the address setting (generator page, "rPiAddress"): exact kind and exact text
+    {
+        char a[16];
+        const char* blank[] = { "", " ", "\t", "  \t  " };
+        for (int i = 0; i < 4; i++)
+        {
+            strcpy_s(a, sizeof(a), "x");
+            if (AddressFromText(blank[i], a, sizeof(a)) != ADDR_AUTO || a[0] != 0)
+                Fail("T53 (h) blank entry %d not automatic with empty text", i);
+        }
+        strcpy_s(a, sizeof(a), "x");
+        if (AddressFromText(NULL, a, sizeof(a)) != ADDR_AUTO || a[0] != 0)
+            Fail("T53 (h) no text not automatic");
+        static const struct { const char* in; const char* out; } ok[] = {
+            { "192.168.1.50", "192.168.1.50" }, { "  10.0.0.7\t", "10.0.0.7" },
+            { "010.001.000.255", "10.1.0.255" }, { "0.0.0.0", "0.0.0.0" },
+            { "255.255.255.255", "255.255.255.255" }, { "1.2.3.4", "1.2.3.4" } };
+        for (size_t i = 0; i < sizeof(ok) / sizeof(ok[0]); i++)
+        {
+            if (AddressFromText(ok[i].in, a, sizeof(a)) != ADDR_FIXED || strcmp(a, ok[i].out) != 0)
+                Fail("T53 (h) \"%s\" not the address \"%s\" (got \"%s\")", ok[i].in, ok[i].out, a);
+        }
+        static const char* const bad[] = {
+            "256.1.1.1", "1.2.3", "1.2.3.4.5", "1.2.3.", ".1.2.3", "1..2.3", "a.b.c.d",
+            "pgen.local", "1.2.3.4 5", "1. 2.3.4", "0001.2.3.4", "-1.2.3.4", "1.2.3.4:85",
+            "1.2.3.999", "192.168.1.50/24", "1,2,3,4" };
+        for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        {
+            strcpy_s(a, sizeof(a), "x");
+            if (AddressFromText(bad[i], a, sizeof(a)) != ADDR_INVALID || a[0] != 0)
+                Fail("T53 (h) \"%s\" not refused with empty text", bad[i]);
+        }
+        char short8[8] = "x";
+        if (AddressFromText("192.168.1.50", short8, sizeof(short8)) != ADDR_INVALID || short8[0] != 0)
+            Fail("T53 (h) an address into a too-small buffer not refused empty");
+        if (AddressFromText("1.2.3.4", NULL, 0) != ADDR_INVALID)
+            Fail("T53 (h) an address into no buffer not refused");
     }
 }
 

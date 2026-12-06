@@ -432,6 +432,7 @@ void CGDIGenerator::SetPropertiesSheetValues()
 	m_GDIGenePropertiesPage.m_brPi_user=m_brPi_user;
 	m_GDIGenePropertiesPage.m_b10bitPGen=m_b10bitPGen;
 	m_GDIGenePropertiesPage.m_b10bitMadvr=m_b10bitMadvr;
+	m_GDIGenePropertiesPage.m_pgenAddress=CGenerator::PGenFixedAddress();
 	m_GDIGenePropertiesPage.m_madVR_3d=m_madVR_3d;
 	m_GDIGenePropertiesPage.m_madVR_vLUT=m_madVR_vLUT;
 	m_GDIGenePropertiesPage.m_madVR_HDR=m_madVR_HDR;
@@ -544,6 +545,19 @@ void CGDIGenerator::GetPropertiesSheetValues()
 	{
 		m_b10bitPGen=m_GDIGenePropertiesPage.m_b10bitPGen;
 		GetConfig()->WriteProfileInt("GDIGenerator","TenBitPGen",m_b10bitPGen);
+		SetModifiedFlag(TRUE);
+	}
+
+	// The PGenerator address ("" = discovery). A change closes this generator's own connection
+	// through the generator-change teardown, black on the old device first (PGenDisconnect),
+	// and the shared one the status readout uses (PGenTargetChanged): the next use connects to
+	// the address now set. Another document's generator notices the change at its next Init.
+	if ( m_GDIGenePropertiesPage.m_pgenAddress!=CGenerator::PGenFixedAddress() )
+	{
+		GetConfig()->WriteProfileString("GDIGenerator","rPiAddress",m_GDIGenePropertiesPage.m_pgenAddress);
+		PGenDisconnect();
+		m_displayWindow.m_rPiSock = sock;
+		CGenerator::PGenTargetChanged();
 		SetModifiedFlag(TRUE);
 	}
 

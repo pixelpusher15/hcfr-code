@@ -823,7 +823,7 @@ BEGIN
     PUSHBUTTON      "Fermer",IDCANCEL,160,132,55,14
 END
 
-IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 368
+IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 389
 STYLE DS_SETFONT | WS_POPUP | WS_DISABLED | WS_CAPTION | WS_SYSMENU
 CAPTION "Affichage"
 FONT 8, "MS Sans Serif", 0, 0, 0x0
@@ -862,6 +862,8 @@ BEGIN
     EDITTEXT        IDC_XOFFSET_EDIT,40,51,26,12,ES_AUTOHSCROLL
     LTEXT           "XOffset",IDC_STATIC,13,53,25,8,NOT WS_GROUP
     LTEXT           "Décalage des motifs du centre [pixels]",IDC_STATIC,103,53,123,13,NOT WS_GROUP
+    LTEXT           "Adresse du PGenerator (vide = automatique) :",IDC_PGEN_ADDR_LABEL,10,4,84,18
+    EDITTEXT        IDC_PGEN_ADDR_EDIT,98,7,78,12,ES_AUTOHSCROLL
 END
 
 IDD_APPEARANCE_PROP_PAGE DIALOGEX 0, 0, 239, 102
@@ -4615,6 +4617,8 @@ BEGIN
     IDS_GEN_NETWORK_LINK_LOST       "Le générateur ne répond plus sur le réseau.\nVérifiez la connexion puis choisissez Réessayer, ou Annuler pour arrêter la séquence."
     IDS_GEN_PATCH_LOST_RUN_STOPPED  "La mire n'est pas parvenue au %s : les mesures en continu ont été arrêtées.\nVérifiez la connexion au générateur, puis relancez les mesures."
     IDS_GEN_END_BLACK_NOT_SENT      "HCFR n'a pas pu joindre le %s pour afficher du noir à la fin de la mesure ; la dernière mire est peut-être encore à l'écran.\nReconnectez le générateur et affichez une mire noire, ou éteignez l'écran."
+    IDS_PGEN_ADDR_INVALID           "L'adresse du PGenerator doit être formée de quatre nombres de 0 à 255 séparés par des points, par exemple 192.168.1.50.\nLaissez-la vide pour trouver le PGenerator automatiquement."
+    IDS_PGEN_ADDR_NOANSWER          "Aucun PGenerator n'a répondu à l'adresse %s.\nVérifiez l'adresse dans Options PGenerator, ou laissez-la vide pour trouver le PGenerator automatiquement."
     IDS_GEN_MURI_DV_STATE_ON        "Activé, %s"
     IDS_GEN_MURI_DV_STATE_OFF       "Non activé"
     IDS_DEVICE_UNVERIFIED           " (non vérifié)"

@@ -77,6 +77,7 @@ public:
 	CButton m_tenBitCheck;
 	BOOL m_b10bitMadvr;
 	CButton m_tenBitMadvrCheck;
+	CString m_pgenAddress;   // PGenerator address, "" = automatic (discovery); IDC_PGEN_ADDR_EDIT
 
 	HMONITOR	m_monitorHandle [ 16 ];
 	CGoogleCastWrapper m_GCast;

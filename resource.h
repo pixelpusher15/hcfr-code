@@ -2319,6 +2319,11 @@
 #define IDS_GEN_MURI_DV_CONTAINER_NONE   60240
 // 60302 and 60303 are taken on other branches (de-formula-names, pgen-dv-range-note).
 #define IDS_GEN_END_BLACK_NOT_SENT       60304
+// 60305 is taken on another branch. PGenerator address setting:
+#define IDS_PGEN_ADDR_INVALID            60306
+#define IDS_PGEN_ADDR_NOANSWER           60307
+#define IDC_PGEN_ADDR_LABEL             1565
+#define IDC_PGEN_ADDR_EDIT              1566
 #define IDC_PROFILE_PANE                1558
 #define IDC_COMBO_DE_TOLERANCE          1549
 #define IDC_COMBO_UPDATE_RING           1550
@@ -2333,7 +2338,7 @@
 #define _APS_3D_CONTROLS                     1
 #define _APS_NEXT_RESOURCE_VALUE        1404
 #define _APS_NEXT_COMMAND_VALUE         33120
-#define _APS_NEXT_CONTROL_VALUE         1565
+#define _APS_NEXT_CONTROL_VALUE         1567
 #define _APS_NEXT_SYMED_VALUE           143
 #endif
 #endif

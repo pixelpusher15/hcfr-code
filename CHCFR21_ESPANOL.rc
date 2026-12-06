@@ -481,7 +481,7 @@ BEGIN
     PUSHBUTTON      "Cerrar",IDCANCEL,160,132,55,14
 END
 
-IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 368
+IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 389
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Pantalla"
 FONT 8, "MS Sans Serif", 0, 0, 0x0
@@ -521,6 +521,8 @@ BEGIN
     LTEXT           "YOffset",IDC_STATIC,66,55,22,8,NOT WS_GROUP
     LTEXT           "XOffset",IDC_STATIC,14,55,25,8,NOT WS_GROUP
     LTEXT           "Desplazamiento del patrón desde el centro [píxeles]",IDC_STATIC,119,52,60,16,NOT WS_GROUP
+    LTEXT           "Dirección del PGenerator (vacío = automática):",IDC_PGEN_ADDR_LABEL,10,4,84,18
+    EDITTEXT        IDC_PGEN_ADDR_EDIT,98,7,78,12,ES_AUTOHSCROLL
 END
 
 IDD_APPEARANCE_PROP_PAGE DIALOGEX 0, 0, 214, 102
@@ -4507,6 +4509,8 @@ BEGIN
     IDS_GEN_NETWORK_LINK_LOST       "El generador ha dejado de responder en la red.\nCompruebe la conexión y elija Reintentar, o Cancelar para detener la secuencia."
     IDS_GEN_PATCH_LOST_RUN_STOPPED  "El patrón no llegó al %s, por lo que se detuvieron las medidas continuas.\nCompruebe la conexión con el generador y vuelva a iniciar las medidas."
     IDS_GEN_END_BLACK_NOT_SENT      "HCFR no pudo comunicarse con el %s para mostrar negro al final de la medición; es posible que el último patrón siga en pantalla.\nVuelva a conectar el generador y muestre un patrón negro, o apague la pantalla."
+    IDS_PGEN_ADDR_INVALID           "La dirección del PGenerator debe ser de cuatro números de 0 a 255 separados por puntos, por ejemplo 192.168.1.50.\nDéjela en blanco para encontrar el PGenerator automáticamente."
+    IDS_PGEN_ADDR_NOANSWER          "Ningún PGenerator respondió en %s.\nCompruebe la dirección en Opciones de PGenerator, o déjela en blanco para encontrar el PGenerator automáticamente."
     IDS_GEN_MURI_DV_STATE_ON        "Activado, %s"
     IDS_GEN_MURI_DV_STATE_OFF       "No activado"
     IDS_DEVICE_UNVERIFIED           " (sin verificar)"

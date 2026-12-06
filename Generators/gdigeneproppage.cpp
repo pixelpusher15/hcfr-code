@@ -199,6 +199,26 @@ CGDIGenePropPage::~CGDIGenePropPage()
 {
 }
 
+// The PGenerator address: blank (discovery) or a dotted IPv4 address, kept without leading
+// zeros. Not an address on OK with the PGenerator output selected: say so and keep the page
+// open on the field, as DDV_MinMaxUInt does for the numeric fields. With another output
+// selected the field is hidden, so such an entry gives way to the stored address instead of
+// blocking OK on a control that cannot be seen.
+static void DDV_PGenAddress(CDataExchange* pDX, CString& value, BOOL pgenSelected)
+{
+	if (!pDX->m_bSaveAndValidate) return;
+	char a[16];
+	if (PGenProtocol::AddressFromText((LPCSTR)value, a, sizeof(a)) == PGenProtocol::ADDR_INVALID)
+	{
+		if (!pgenSelected) { value = CGenerator::PGenFixedAddress(); return; }
+		CString msg; msg.LoadString(IDS_PGEN_ADDR_INVALID);
+		AfxMessageBox(msg, MB_ICONEXCLAMATION);
+		pDX->Fail();
+		return;
+	}
+	value = a;
+}
+
 void CGDIGenePropPage::DoDataExchange(CDataExchange* pDX)
 {
 	CPropertyPageWithHelp::DoDataExchange(pDX);
@@ -229,6 +249,8 @@ void CGDIGenePropPage::DoDataExchange(CDataExchange* pDX)
 	DDX_Check(pDX, IDC_DISP_TRIP3, m_brPi_user);
 	DDX_Check(pDX, IDC_ENBL_HDR, m_bHdr10);
 	//}}AFX_DATA_MAP
+	DDX_Text(pDX, IDC_PGEN_ADDR_EDIT, m_pgenAddress);
+	DDV_PGenAddress(pDX, m_pgenAddress, m_nDisplayMode == DISPLAY_rPI);
 }
 
 
@@ -659,7 +681,8 @@ void CGDIGenePropPage::Relayout()
 		IDC_MONITOR_COMBO, IDC_PATTERNSIZE_EDIT, IDC_BGSTIM_EDIT, IDC_INTENSITY_EDIT,
 		IDC_USEPIC, IDC_RGBLEVEL_RADIO1, IDC_RGBLEVEL_RADIO2, IDC_ENBL_HDR,
 		IDC_DISP_TRIP2, IDC_DISP_TRIP, IDC_MADVR_3D, IDC_MADVR_3D2, IDC_MADVR_HDR,
-		IDC_MADVR_OSD, IDC_CCAST_COMBO, IDC_XOFFSET_EDIT, IDC_YOFFSET_EDIT, IDC_DISP_TRIP3 };
+		IDC_MADVR_OSD, IDC_CCAST_COMBO, IDC_XOFFSET_EDIT, IDC_YOFFSET_EDIT, IDC_DISP_TRIP3,
+		IDC_PGEN_ADDR_LABEL, IDC_PGEN_ADDR_EDIT };
 	ShowIds(this, fieldIds, sizeof(fieldIds) / sizeof(fieldIds[0]), FALSE);
 	CWnd* groups[] = { m_grpDisplay, m_grpMadvr, m_grpCast, m_grpPgen, m_grpSignal, m_grpPattern, m_grpBlanking, m_grpDvdo, m_grpMuri };
 	for (int i = 0; i < (int)(sizeof(groups)/sizeof(groups[0])); i++) if (groups[i]) groups[i]->ShowWindow(SW_HIDE);
@@ -710,6 +733,15 @@ void CGDIGenePropPage::Relayout()
 		int top = y, cy = top + TOP_INSET;
 		int innerLeftPx = M.at(LBL_X, cy).x;
 		int innerW = grpRightPx - M.w(7) - innerLeftPx;
+		// The PGenerator address (blank = discovery) heads the group: the label in the label
+		// column, two lines tall, and the field beside it at the field column.
+		{
+			CWnd* al = GetDlgItem(IDC_PGEN_ADDR_LABEL);
+			CWnd* ae = GetDlgItem(IDC_PGEN_ADDR_EDIT);
+			if (al) { CPoint p = M.at(LBL_X, cy); al->MoveWindow(p.x, p.y, M.w(84), M.ht(18)); al->ShowWindow(SW_SHOW); }
+			if (ae) { CPoint p = M.at(FLD_X, cy + 3); ae->MoveWindow(p.x, p.y, grpRightPx - M.w(7) - p.x, M.ht(12)); ae->ShowWindow(SW_SHOW); }
+			cy += 21;
+		}
 		{ CPoint rp = M.at(LBL_X, cy); m_pgenReadout.MoveWindow(rp.x, rp.y, innerW, M.ht(87)); m_pgenReadout.ShowWindow(SW_SHOW); }	// ten rows: nine, and the DoVi mode row under Dolby Vision
 		cy += 91;
 		// Dolby Vision only (with the readout's DoVi mode row): the guidance on HCFR's pattern
@@ -992,7 +1024,19 @@ LRESULT CGDIGenePropPage::OnPgenQueryDone(WPARAM, LPARAM lp)
 	if (GetDlgItem(IDC_XOFFSET_EDIT)) GetDlgItem(IDC_XOFFSET_EDIT)->EnableWindow(r->ok);
 	if (GetDlgItem(IDC_YOFFSET_EDIT)) GetDlgItem(IDC_YOFFSET_EDIT)->EnableWindow(r->ok);
 	if (GetDlgItem(IDC_DISP_TRIP3)) GetDlgItem(IDC_DISP_TRIP3)->EnableWindow(r->ok);
-	if (!r->ok) { ShowPgenDisconnected(); delete r; return 0; }
+	if (!r->ok)
+	{
+		ShowPgenDisconnected();
+		// With an address set, the readout says which address did not answer.
+		if (!CGenerator::PGenFixedAddress().IsEmpty() && !r->err.IsEmpty() && m_pgenReadout.GetSafeHwnd())
+		{
+			CString e = r->err;
+			e.Replace(_T("\n"), _T("\r\n"));
+			m_pgenReadout.SetWindowText(e);
+		}
+		delete r;
+		return 0;
+	}
 	static const UINT lblIds[9] = {
 		IDS_PGEN_RO_NAME, IDS_PGEN_RO_IP, IDS_PGEN_RO_VERSION, IDS_PGEN_RO_DYNRANGE,
 		IDS_PGEN_RO_RESOLUTION, IDS_PGEN_RO_BITDEPTH, IDS_PGEN_RO_COLORSPACE, IDS_PGEN_RO_COLORFORMAT, IDS_PGEN_RO_SIGRANGE };
@@ -1227,7 +1271,7 @@ void CPGenSettingsDlg::OnOK()
 		// 20 s ago must not answer the reboot question).
 		{ MSG m; while (PeekMessage(&m, NULL, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE)) {} while (PeekMessage(&m, NULL, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE)) {} }
 		if (res == CGenerator::PGAPPLY_NOT_REACHED)
-			AfxMessageBox(LS(IDS_PGEN_ST_NOCONNECT), MB_OK | MB_ICONWARNING);
+			AfxMessageBox(CGenerator::PGenNoAnswerText(), MB_OK | MB_ICONWARNING);
 		else if (res == CGenerator::PGAPPLY_REFUSED)
 			AfxMessageBox(LS(IDS_PGEN_RESTART_REFUSED), MB_OK | MB_ICONWARNING);
 		else if (res == CGenerator::PGAPPLY_NOT_READY)
@@ -1243,7 +1287,7 @@ void CPGenSettingsDlg::OnOK()
 				{ CWaitCursor wait; rb = m_pGenerator->RebootPGeneratorAndWait(); }
 				if (rb == CGenerator::PGAPPLY_NOT_REACHED)
 				{
-					AfxMessageBox(LS(IDS_PGEN_ST_NOCONNECT), MB_OK | MB_ICONWARNING);
+					AfxMessageBox(CGenerator::PGenNoAnswerText(), MB_OK | MB_ICONWARNING);
 					// the host was just proven down: show it disconnected rather than have the
 					// caller's refresh block in the vendor DLL's connect against it
 					m_action = 1;
