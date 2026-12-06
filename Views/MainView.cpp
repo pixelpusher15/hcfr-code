@@ -1824,6 +1824,14 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 					Yref = GetConfig()->m_useToneMap?((GetConfig()->m_DiffuseL/94.37844) /(GetConfig()->m_TargetMaxL/10000.)):tmWhite/(GetConfig()->m_TargetMaxL/10000.);
 				else if (m_displayMode == 1 && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
 					Yref = m_RefWhite * 10000./94.37844;
+				else if (m_displayMode == 2 && !isGS && GetDocument()->GetMeasure()->GetFreeMeasureReference ( m_SelectedColor ).hdrColorBasis)
+					// A free measure judged as a color: its reference is carried with
+					// the tone-mapped diffuse white at Y = 1 (GetHDRRefScale, as
+					// CMeasure::GetFreeMeasureReference scales it). Undo that scale onto
+					// the gray scale page's absolute divisor (the measured side's below),
+					// so the triplet is the code of the target light whatever white was
+					// measured: a stamped 126,16,16 reads 126,16,16 with tone mapping off.
+					Yref = (GetConfig()->m_useToneMap?10000.*(GetConfig()->m_DiffuseL/94.37844):tmWhite*10000.) * GetDocument()->GetMeasure()->GetHDRRefScale() / 10000.;
 				else if ((!bManualGen && m_displayMode >= 5 && m_displayMode <= 11 && !bMasciorCC) || m_displayMode == 13)
 					// sat/CC/profile references are GetHDRRefScale-scaled (1.0 =
 					// tone-mapped diffuse white); without the legacy tmWhite factor
@@ -1910,9 +1918,11 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 				if (mode == 5)
 				{
 					double Yref;
-					// A free measure judged as gray: the gray scale page's divisor, as on
-					// the reference side above.
-					if (m_displayMode==0||m_displayMode==3||m_displayMode==4||m_displayMode==12||(m_displayMode==2&&isGS))
+					// A free measure, gray, color or with no reference: the gray scale
+					// page's divisor, so the triplet is the code of the measured light,
+					// not that light scaled by a white (the gray scale's for a reading
+					// with no reference, the prime white for a color).
+					if (m_displayMode==0||m_displayMode==3||m_displayMode==4||m_displayMode==12||m_displayMode==2)
 						Yref = GetConfig()->m_useToneMap?10000.*(GetConfig()->m_DiffuseL/94.37844):tmWhite*10000.;
 					else if (m_displayMode == 1 && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
 						Yref = m_YWhite * 10000./94.37844;
