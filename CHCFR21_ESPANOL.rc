@@ -481,7 +481,7 @@ BEGIN
     PUSHBUTTON      "Cerrar",IDCANCEL,160,132,55,14
 END
 
-IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 368
+IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 404
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Pantalla"
 FONT 8, "MS Sans Serif", 0, 0, 0x0
@@ -4509,6 +4509,8 @@ BEGIN
     IDS_GEN_END_BLACK_NOT_SENT      "HCFR no pudo comunicarse con el %s para mostrar negro al final de la medición; es posible que el último patrón siga en pantalla.\nVuelva a conectar el generador y muestre un patrón negro, o apague la pantalla."
     IDS_PGEN_ADDR_LABEL             "Dirección del PGenerator (vacío = automática):"
     IDS_PGEN_ADDR_NOANSWER          "Ningún PGenerator respondió en %s.\nCompruebe la dirección en Configuración de PGenerator, o déjela en blanco para encontrar el PGenerator automáticamente."
+    IDS_PGEN_LIMITED_RANGE          "El rango de señal del PGenerator está en Limited: convierte él mismo lo que HCFR envía de rango completo a rango limitado, aunque HCFR ya elige el rango de patrón (16 - 235 o 0 - 255). Con 16 - 235 en HCFR los niveles se comprimen dos veces: el negro 16 sale como 30 y el blanco 235 como 218. Con 0 - 255 la señal está en rango, pero los códigos que HCFR registra en cada lectura no son los que realmente se envían. Ponga el rango de señal en Full en Configuración de PGenerator."
+    IDS_PGEN_LIMITED_NOTE           "Rango de señal Limited: el PGenerator comprime él mismo los niveles, pero HCFR ya elige el rango de patrón - con 16 - 235 se comprimen dos veces. Póngalo en Full en Configuración de PGenerator."
     IDS_GEN_MURI_DV_STATE_ON        "Activado, %s"
     IDS_GEN_MURI_DV_STATE_OFF       "No activado"
     IDS_DEVICE_UNVERIFIED           " (sin verificar)"

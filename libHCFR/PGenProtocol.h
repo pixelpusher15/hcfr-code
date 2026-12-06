@@ -66,6 +66,21 @@ namespace PGenProtocol
 		return dolbyVision && !limitedRange && !alreadyShown;
 	}
 
+	// A PGenerator whose own RGB range is Limited (ReportedRgbRange) converts what HCFR sends
+	// from full to limited range itself. With HCFR's pattern range at 16 - 235 the levels are
+	// then compressed twice (measured 2026-09-22: black 16 went out as 30, white 235 landed
+	// near 82% of peak); with 0 - 255 the signal is in range, but the codes HCFR records on
+	// each reading's wire stamp are not the codes on the wire. Either way the device belongs
+	// on Full with HCFR choosing the range, so the rule does not take HCFR's range. It informs
+	// only: nothing is refused, and HCFR never changes the device's range. The note at a
+	// measurement's start (IDS_PGEN_LIMITED_RANGE) is due once a session, for a device that
+	// reports Limited; one that reports Full or no range gets none. The generator page's note
+	// (IDS_PGEN_LIMITED_NOTE) shows whenever the readout reports Limited.
+	inline bool LimitedRangeNoteDue(bool deviceReportsLimited, bool alreadyShown)
+	{
+		return deviceReportsLimited && !alreadyShown;
+	}
+
 	enum ExecReply { EXEC_EMPTY = 0, EXEC_PID, EXEC_NOT_EXECUTED, EXEC_OTHER };
 
 	inline ExecReply ClassifyExec(const char* r)
@@ -311,6 +326,47 @@ namespace PGenProtocol
 		if (strncmp(v, "ERR", 3) != 0) return false;
 		const char c = v[3];
 		return c == 0 || c == ':' || c == ' ' || c == '\t' || c == '\r' || c == '\n';
+	}
+
+	// s contains lowerWord (lower case), compared without regard to ASCII case.
+	inline bool ContainsNoCase(const char* s, const char* lowerWord)
+	{
+		if (!s || !lowerWord || !*lowerWord) return false;
+		const size_t n = strlen(lowerWord);
+		for (; *s; s++)
+		{
+			size_t i = 0;
+			for (; i < n && s[i]; i++)
+			{
+				char c = s[i];
+				if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+				if (c != lowerWord[i]) break;
+			}
+			if (i == n) return true;
+		}
+		return false;
+	}
+
+	// The RGB quantization range a PGenerator reports for its own HDMI output, as the status
+	// readout's Signal range row decides it: the GET_PGENERATOR_CONF_RGB_QUANT_RANGE value
+	// where it is one (2 = Full: the device passes HCFR's codes through; 1 = Limited: the
+	// device converts from full to limited range itself), else the GET_OUTPUT_RANGE text
+	// ("full", then "limit", in any case). A missing value, an error reply (IsErrorValue) or
+	// anything else is RGB_RANGE_UNKNOWN.
+	enum RgbRange { RGB_RANGE_UNKNOWN = 0, RGB_RANGE_FULL, RGB_RANGE_LIMITED };
+	inline RgbRange ReportedRgbRange(const char* quantRange, const char* outputRange)
+	{
+		if (quantRange && !IsErrorValue(quantRange))
+		{
+			if (strcmp(quantRange, "1") == 0) return RGB_RANGE_LIMITED;
+			if (strcmp(quantRange, "2") == 0) return RGB_RANGE_FULL;
+		}
+		if (outputRange && !IsErrorValue(outputRange))
+		{
+			if (ContainsNoCase(outputRange, "full")) return RGB_RANGE_FULL;
+			if (ContainsNoCase(outputRange, "limit")) return RGB_RANGE_LIMITED;
+		}
+		return RGB_RANGE_UNKNOWN;
 	}
 	inline AddressKind AddressFromText(const char* text, char* out, size_t cbOut)
 	{

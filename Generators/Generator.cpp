@@ -285,6 +285,20 @@ static void PgReadDoviState(SOCKET s)
 	// A lost reply must not turn a known DV state off (black would go out as 0 = red field).
 	g_pgenDovi = PGenProtocol::DoviStateFromStatus((LPCTSTR)m, (LPCTSTR)a, (LPCTSTR)b, !!g_pgenDovi) ? TRUE : FALSE;
 }
+// The device reports its own RGB range as Limited, decided as the status readout decides it
+// (PGenProtocol::ReportedRgbRange); GET_OUTPUT_RANGE is asked only when the quant range gives
+// no answer. No reply, or an error reply, is no range: FALSE.
+static BOOL PgReadsLimitedRange(SOCKET s)
+{
+	CString q = PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_RGB_QUANT_RANGE"), "GET_PGENERATOR_CONF_RGB_QUANT_RANGE");
+	PGenProtocol::RgbRange r = PGenProtocol::ReportedRgbRange((LPCTSTR)q, "");
+	if (r == PGenProtocol::RGB_RANGE_UNKNOWN)
+	{
+		CString o = PgenParseVal(PgSend(s, "CMD:GET_OUTPUT_RANGE"), "GET_OUTPUT_RANGE");
+		r = PGenProtocol::ReportedRgbRange((LPCTSTR)q, (LPCTSTR)o);
+	}
+	return (r == PGenProtocol::RGB_RANGE_LIMITED) ? TRUE : FALSE;
+}
 int CGenerator::PGenBlackCode(int bits) { return PGenProtocol::LegalBlackCode(!!g_pgenDovi, bits); }
 // The black left on screen at the end of a run and on disconnect: a full-field patch at the
 // resolution Init read from the generator (PGenProtocol::FullFieldBlackCommand has the why).
@@ -403,6 +417,7 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	vals.RemoveAll();
 	for (int i = 0; i < 9; i++) vals.Add(_T("-"));
 	vals.Add(_T(""));	// [9] the DoVi mode row's value; empty = no such row (not in Dolby Vision)
+	vals.Add(_T(""));	// [10] "1" while the device reports its own range as Limited, else empty
 
 	HINSTANCE hLib = PgenLib();
 	if (!hLib) { err.LoadString(IDS_PGEN_ST_NODLL); return FALSE; }
@@ -479,16 +494,13 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	else if (colm == "2") cs = _T("BT.709 (YCC)");
 	else if (colm == "9") cs = _T("BT.2020 (RGB)");
 
+	// The device's own range (PGenProtocol::ReportedRgbRange): the quant range, else the output
+	// range text; with neither, whatever the device answered is shown as it is.
+	const PGenProtocol::RgbRange devRange = PGenProtocol::ReportedRgbRange((LPCTSTR)quant, (LPCTSTR)outr);
 	CString range;
-	if (quant == "1") range = _T("Limited");
-	else if (quant == "2") range = _T("Full");
-	else
-	{
-		CString ol = outr; ol.MakeLower();
-		if (ol.Find("full") >= 0) range = _T("Full");
-		else if (ol.Find("limit") >= 0) range = _T("Limited");
-		else range = quant.IsEmpty() ? outr : quant;
-	}
+	if (devRange == PGenProtocol::RGB_RANGE_LIMITED) range = _T("Limited");
+	else if (devRange == PGenProtocol::RGB_RANGE_FULL) range = _T("Full");
+	else range = quant.IsEmpty() ? outr : quant;
 
 	if (host.IsEmpty()) host = _T("-");
 	if (bd.IsEmpty()) bd = _T("-");
@@ -506,6 +518,7 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	vals[7] = cf;
 	vals[8] = range;
 	vals[9] = doviRow;
+	vals[10] = (devRange == PGenProtocol::RGB_RANGE_LIMITED) ? _T("1") : _T("");
 	return TRUE;
 }
 
@@ -594,6 +607,19 @@ void CGenerator::PGenDoviRangeNoteAtInit()
 	CString msg;
 	if (PGenDoviFullRangeNote(g_pgenDovi, m_b16_235, msg))
 		GetColorApp()->InMeasureMessageBox(msg, "PGenerator", MB_ICONINFORMATION);
+}
+
+// The PGenerator reports its own RGB range as Limited (PGenProtocol::LimitedRangeNoteDue): the
+// user is told once a session, at the first measurement Init that finds it, whatever HCFR's
+// pattern range. Information only: Init goes on, and HCFR never changes the device's range.
+static bool g_pgenLimitedNoteShown = false;
+void CGenerator::PGenLimitedRangeNoteAtInit(BOOL deviceLimited)
+{
+	if (!PGenProtocol::LimitedRangeNoteDue(!!deviceLimited, g_pgenLimitedNoteShown)) return;
+	g_pgenLimitedNoteShown = true;
+	CString msg;
+	msg.LoadString(IDS_PGEN_LIMITED_RANGE);
+	GetColorApp()->InMeasureMessageBox(msg, "PGenerator", MB_ICONINFORMATION);
 }
 
 // Reboot the generator and wait until port 85 answers and a renderer PID is reported
@@ -872,8 +898,10 @@ BOOL CGenerator::Init(UINT nbMeasure, bool isSpecial)
 				else
 				{
 					PgReadDoviState(sock);   // DV may have been changed by another client
+					BOOL pgenLimited = PgReadsLimitedRange(sock);   // and so may the device's own range
 					setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&_rt, sizeof(_rt));
 					PGenDoviRangeNoteAtInit();
+					PGenLimitedRangeNoteAtInit(pgenLimited);
 				}
 			}
 			if (!sock) //initialization
@@ -960,6 +988,7 @@ BOOL CGenerator::Init(UINT nbMeasure, bool isSpecial)
 								cs6=cs4.Mid(3);
 								cs6.Remove('M');
 								rPi_memSize = atoi(cs6);
+								BOOL pgenLimited = FALSE;   // the device's own range is Limited; unread: no note
 								{
 									// PgSend sets its own receive timeout; put back the one the vendor
 									// DLL left on its socket. Unreadable: leave the socket alone and keep
@@ -968,10 +997,12 @@ BOOL CGenerator::Init(UINT nbMeasure, bool isSpecial)
 									if (getsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (char*)&_rt0, &_rl) == 0 && _rl == sizeof(_rt0))
 									{
 										PgReadDoviState(sock);
+										pgenLimited = PgReadsLimitedRange(sock);
 										setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&_rt0, sizeof(_rt0));
 									}
 								}
 								PGenDoviRangeNoteAtInit();
+								PGenLimitedRangeNoteAtInit(pgenLimited);
 								GetConfig()->WriteProfileInt("GDIGenerator", "rPiGPU", rPi_memSize);
 								GetConfig()->WriteProfileInt("GDIGenerator", "rPiWidth", rPi_xWidth);
 								GetConfig()->WriteProfileInt("GDIGenerator", "rPiHeight", rPi_yHeight);

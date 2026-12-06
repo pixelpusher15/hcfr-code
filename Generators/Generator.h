@@ -145,6 +145,9 @@ public:
 	// DoviFullRangeNoteDue): TRUE with msg set when it is due now, and it is then marked shown.
 	static BOOL PGenDoviFullRangeNote(BOOL dolbyVision, BOOL limitedRange, CString& msg);
 	void PGenDoviRangeNoteAtInit();   // Init: says that note (information only) if it is still due
+	// Init: the once-a-session note on the PGenerator's own range reported as Limited
+	// (PGenProtocol::LimitedRangeNoteDue), information only.
+	void PGenLimitedRangeNoteAtInit(BOOL deviceLimited);
 	// The PGenerator address set in the PGenerator settings dialog ("rPiAddress"), "" = automatic
 	// (discovery). A measurement connects to it (Init).
 	static CString PGenFixedAddress();

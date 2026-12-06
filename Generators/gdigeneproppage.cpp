@@ -169,6 +169,7 @@ CGDIGenePropPage::CGDIGenePropPage() : CPropertyPageWithHelp(CGDIGenePropPage::I
 	m_pgenQuerySettle = FALSE;
 	m_pgenLastOk = FALSE;
 	m_pgenReadoutDovi = FALSE;
+	m_pgenReadoutLimited = FALSE;
 	m_offsety =0;
 	m_bgStimPercent = 0;
 	m_Intensity = 0;
@@ -539,6 +540,9 @@ void CGDIGenePropPage::BuildRuntimeLayout()
 	if (m_pgenDvNote.GetSafeHwnd()) m_pgenDvNote.DestroyWindow();
 	m_pgenDvNote.Create(LS(IDS_PGEN_DV_RANGE_NOTE), WS_CHILD | SS_LEFT | SS_NOPREFIX, CRect(0, 0, M.w(166), M.ht(24)), this);
 	m_pgenDvNote.SetFont(font);
+	if (m_pgenLimNote.GetSafeHwnd()) m_pgenLimNote.DestroyWindow();
+	m_pgenLimNote.Create(LS(IDS_PGEN_LIMITED_NOTE), WS_CHILD | SS_LEFT | SS_NOPREFIX, CRect(0, 0, M.w(166), M.ht(32)), this);
+	m_pgenLimNote.SetFont(font);
 	if (m_pgenSettingsBtn.GetSafeHwnd()) m_pgenSettingsBtn.DestroyWindow();
 	{
 		CPoint spt = M.at(LBL_X, 130);
@@ -629,6 +633,25 @@ void CGDIGenePropPage::BuildRuntimeLayout()
 	m_lblRange     = AddText(this, m_dynAll, font, M, LS(IDS_GEN_RGB_RANGE),     LBL_X, 0, 42, 9);
 }
 
+// A note under the PGenerator status readout, at the readout's width: as many lines as its
+// text wraps to (one line = 8 dlu, the font's height), shown; cy moves past it and a 4 dlu gap.
+static void PlacePgenNote(CStatic& note, DlgMap& M, int innerW, int& cy, int fallbackLines)
+{
+	CString t; note.GetWindowText(t);
+	CClientDC dc(&note);
+	CFont* of = dc.SelectObject(note.GetFont());
+	TEXTMETRIC tm; dc.GetTextMetrics(&tm);
+	CRect tr(0, 0, innerW, 0);
+	dc.DrawText(t, tr, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
+	dc.SelectObject(of);
+	int lines = (tm.tmHeight > 0) ? (tr.Height() + tm.tmHeight - 1) / tm.tmHeight : fallbackLines;
+	if (lines < 1) lines = 1;
+	CPoint np = M.at(LBL_X, cy);
+	note.MoveWindow(np.x, np.y, innerW, M.ht(8 * lines));
+	note.ShowWindow(SW_SHOW);
+	cy += 8 * lines + 4;
+}
+
 void CGDIGenePropPage::Relayout()
 {
 	if (!m_grpDisplay) return;   // not built yet
@@ -669,6 +692,7 @@ void CGDIGenePropPage::Relayout()
 	for (int i = 0; i < (int)(sizeof(groups)/sizeof(groups[0])); i++) if (groups[i]) groups[i]->ShowWindow(SW_HIDE);
 	if (m_pgenReadout.GetSafeHwnd()) m_pgenReadout.ShowWindow(SW_HIDE);
 	if (m_pgenDvNote.GetSafeHwnd()) m_pgenDvNote.ShowWindow(SW_HIDE);
+	if (m_pgenLimNote.GetSafeHwnd()) m_pgenLimNote.ShowWindow(SW_HIDE);
 	if (m_pgenSettingsBtn.GetSafeHwnd()) m_pgenSettingsBtn.ShowWindow(SW_HIDE);
 	if (m_tenBitCheck.GetSafeHwnd()) m_tenBitCheck.ShowWindow(SW_HIDE);
 	if (m_tenBitMadvrCheck.GetSafeHwnd()) m_tenBitMadvrCheck.ShowWindow(SW_HIDE);
@@ -717,24 +741,12 @@ void CGDIGenePropPage::Relayout()
 		{ CPoint rp = M.at(LBL_X, cy); m_pgenReadout.MoveWindow(rp.x, rp.y, innerW, M.ht(87)); m_pgenReadout.ShowWindow(SW_SHOW); }	// ten rows: nine, and the DoVi mode row under Dolby Vision
 		cy += 91;
 		// Dolby Vision only (with the readout's DoVi mode row): the guidance on HCFR's pattern
-		// range, as many lines as it wraps to at this width (three in every language at the
-		// page's 166 dlu; the template's height reserves three). The rows below move down.
-		if (m_pgenReadoutDovi && m_pgenDvNote.GetSafeHwnd())
-		{
-			CString t; m_pgenDvNote.GetWindowText(t);
-			CClientDC dc(&m_pgenDvNote);
-			CFont* of = dc.SelectObject(m_pgenDvNote.GetFont());
-			TEXTMETRIC tm; dc.GetTextMetrics(&tm);
-			CRect tr(0, 0, innerW, 0);
-			dc.DrawText(t, tr, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
-			dc.SelectObject(of);
-			int lines = (tm.tmHeight > 0) ? (tr.Height() + tm.tmHeight - 1) / tm.tmHeight : 3;
-			if (lines < 1) lines = 1;
-			CPoint np = M.at(LBL_X, cy);
-			m_pgenDvNote.MoveWindow(np.x, np.y, innerW, M.ht(8 * lines));	// one line = 8 dlu (the font's height)
-			m_pgenDvNote.ShowWindow(SW_SHOW);
-			cy += 8 * lines + 4;
-		}
+		// range. The device's own range reported as Limited (the readout's Signal range row): the
+		// note to set it to Full, under the Dolby Vision one when both are due. Each takes as many
+		// lines as it wraps to at this width (three and four in every language at the page's
+		// 166 dlu; the template's height reserves both). The rows below move down.
+		if (m_pgenReadoutDovi && m_pgenDvNote.GetSafeHwnd()) PlacePgenNote(m_pgenDvNote, M, innerW, cy, 3);
+		if (m_pgenReadoutLimited && m_pgenLimNote.GetSafeHwnd()) PlacePgenNote(m_pgenLimNote, M, innerW, cy, 4);
 		{ CPoint bp = M.at(LBL_X, cy); m_pgenSettingsBtn.MoveWindow(bp.x, bp.y, M.w(106), M.ht(14)); m_pgenSettingsBtn.ShowWindow(SW_SHOW); }
 			{ CPoint rfp = M.at(LBL_X + 110, cy); m_pgenRefreshBtn.MoveWindow(rfp.x, rfp.y, M.w(18), M.ht(14)); m_pgenRefreshBtn.ShowWindow(SW_SHOW); }
 		cy += 18;
@@ -1031,7 +1043,8 @@ LRESULT CGDIGenePropPage::OnPgenQueryDone(WPARAM, LPARAM lp)
 		}
 	}
 	if (m_pgenReadout.GetSafeHwnd()) m_pgenReadout.SetWindowText(out);
-	SetPgenReadoutDovi((r->vals.GetSize() > 9 && !r->vals[9].IsEmpty()) ? TRUE : FALSE);
+	SetPgenReadoutNotes((r->vals.GetSize() > 9 && !r->vals[9].IsEmpty()) ? TRUE : FALSE,
+		(r->vals.GetSize() > 10 && !r->vals[10].IsEmpty()) ? TRUE : FALSE);
 	delete r;
 	return 0;
 }
@@ -2420,17 +2433,19 @@ void CGDIGenePropPage::ShowPgenDisconnected()
 	if (GetDlgItem(IDC_YOFFSET_EDIT)) GetDlgItem(IDC_YOFFSET_EDIT)->EnableWindow(FALSE);
 	if (GetDlgItem(IDC_DISP_TRIP3)) GetDlgItem(IDC_DISP_TRIP3)->EnableWindow(FALSE);
 	if (m_pgenReadout.GetSafeHwnd()) m_pgenReadout.SetWindowText(LS(IDS_PGEN_ST_NOTCONN));
-	SetPgenReadoutDovi(FALSE);
+	SetPgenReadoutNotes(FALSE, FALSE);
 }
 
-// The pattern-range guidance shows exactly while the readout reports Dolby Vision. A change
+// The pattern-range guidance shows exactly while the readout reports Dolby Vision, and the
+// note on the device's own range exactly while it reports Signal range Limited. A change
 // re-flows the PGenerator group; Relayout sets the range radios from m_b16_235, so a range
 // clicked but not yet confirmed with OK is carried into it first. Outside the PGenerator
 // output only the state is kept: the next Relayout there uses it.
-void CGDIGenePropPage::SetPgenReadoutDovi(BOOL dv)
+void CGDIGenePropPage::SetPgenReadoutNotes(BOOL dv, BOOL limited)
 {
-	if (dv == m_pgenReadoutDovi) return;
+	if (dv == m_pgenReadoutDovi && limited == m_pgenReadoutLimited) return;
 	m_pgenReadoutDovi = dv;
+	m_pgenReadoutLimited = limited;
 	if (m_nDisplayMode != DISPLAY_rPI || !GetSafeHwnd()) return;
 	m_b16_235 = IsDlgButtonChecked(IDC_RGBLEVEL_RADIO2) ? TRUE : FALSE;
 	Relayout();

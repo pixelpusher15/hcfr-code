@@ -7524,7 +7524,10 @@ static void RunT52()
 //   (f) legal black and the DV range note; the DoVi combo mapping;
 //   (g) the closing black is a full-field RECTANGLE patch, exact text;
 //   (h) the PGenerator address setting: blank is discovery, a dotted IPv4
-//       address is used without leading zeros, anything else is refused.
+//       address is used without leading zeros, anything else is refused;
+//   (i) a status query answered with an error is no value;
+//   (j) the PGenerator's own RGB range as the readout decides it, and the
+//       note on a device that reports Limited.
 //////////////////////////////////////////////////////////////////////////
 #include "../../libHCFR/PGenProtocol.h"
 
@@ -7767,6 +7770,48 @@ static void RunT53()
                 Fail("T53 (i) value \"%s\" taken for an error reply", val[i]);
         if (IsErrorValue(NULL))
             Fail("T53 (i) no text taken for an error reply");
+    }
+
+    // (j) The PGenerator's own RGB range (ReportedRgbRange): the quant range decides
+    // where it is 1 or 2, else the output range text ("full" first, then "limit", any
+    // case); an error reply is no value. The note on Limited (LimitedRangeNoteDue) is due
+    // only for a device that reports Limited and only once; it takes no HCFR range, so it
+    // is due with HCFR at 16 - 235 and at 0 - 255 alike (maintainer, 2026-12-05).
+    {
+        static const struct { const char* quant; const char* outr; RgbRange want; } rr[] = {
+            { "1", "", RGB_RANGE_LIMITED }, { "2", "", RGB_RANGE_FULL },
+            { "1", "Full", RGB_RANGE_LIMITED }, { "2", "Limited", RGB_RANGE_FULL },
+            { "", "Full", RGB_RANGE_FULL }, { "", "Limited", RGB_RANGE_LIMITED },
+            { NULL, "FULL RANGE", RGB_RANGE_FULL }, { "", "limited (16-235)", RGB_RANGE_LIMITED },
+            { "", "full, not limited", RGB_RANGE_FULL },
+            { "ERR", "Limited", RGB_RANGE_LIMITED }, { "ERR:Unknown command", "Full", RGB_RANGE_FULL },
+            { "0", "Limited", RGB_RANGE_LIMITED }, { "3", "", RGB_RANGE_UNKNOWN },
+            { "", "", RGB_RANGE_UNKNOWN }, { NULL, NULL, RGB_RANGE_UNKNOWN },
+            { "ERR", "ERR", RGB_RANGE_UNKNOWN }, { "ERR", "ERR:limited not supported", RGB_RANGE_UNKNOWN },
+            { "", "auto", RGB_RANGE_UNKNOWN } };
+        for (size_t i = 0; i < sizeof(rr) / sizeof(rr[0]); i++)
+        {
+            const RgbRange got = ReportedRgbRange(rr[i].quant, rr[i].outr);
+            if (got != rr[i].want)
+                Fail("T53 (j) quant \"%s\" output \"%s\": range %d, expected %d (0 unknown, 1 full, 2 limited)",
+                     rr[i].quant ? rr[i].quant : "(none)", rr[i].outr ? rr[i].outr : "(none)", (int)got, (int)rr[i].want);
+        }
+        // index = deviceReportsLimited * 2 + alreadyShown
+        static const bool kLimNoteDue[4] = { false, false, true, false };
+        for (int c = 0; c < 4; c++)
+        {
+            const bool limited = (c & 2) != 0, shown = (c & 1) != 0;
+            if (LimitedRangeNoteDue(limited, shown) != kLimNoteDue[c])
+                Fail("T53 (j) limited-range note: limited=%d shown=%d should %sbe due",
+                     (int)limited, (int)shown, kLimNoteDue[c] ? "" : "not ");
+        }
+        // A device that answers both range queries with an error reports no range: no note.
+        if (LimitedRangeNoteDue(ReportedRgbRange("ERR", "ERR") == RGB_RANGE_LIMITED, false))
+            Fail("T53 (j) error replies to both range queries gave a limited-range note");
+        if (!LimitedRangeNoteDue(ReportedRgbRange("1", "ERR") == RGB_RANGE_LIMITED, false))
+            Fail("T53 (j) quant range 1 with an error output range gave no limited-range note");
+        if (LimitedRangeNoteDue(ReportedRgbRange("2", "Limited") == RGB_RANGE_LIMITED, false))
+            Fail("T53 (j) quant range 2 (Full) gave a limited-range note");
     }
 }
 
