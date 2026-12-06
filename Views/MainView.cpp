@@ -3734,6 +3734,16 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 						YWhite = pn.yWhite;
 						RefWhite = pn.refWhite;
 					}
+					else if ( m_displayMode == 2 )
+					{
+						// A free measure judged as a color: under PQ the rule's white
+						// basis (FreeMeasureReference::hdrColorBasis, the saturation
+						// pages'); YWhite is already its yWhite (UpdateGrid case 2,
+						// UpdateMeasurementsAfterBkgndMeasure). Elsewhere RefWhite 1.
+						const FreeMeasureReference freeBasis = GetDocument()->GetMeasure()->GetFreeMeasureReference ( aMeasure );
+						if ( freeBasis.hdrColorBasis )
+							RefWhite = freeBasis.refWhite;
+					}
 					else if ( isHDR )
 					{
 			            CColor White = GetDocument() -> GetMeasure () -> GetGrayScaleWhite();
@@ -8514,6 +8524,10 @@ void CMainView::UpdateMeasurementsAfterBkgndMeasure ()
 		{
 			refColor = freeRef.reference;
 			FreeMeasureFamilyTints ( freeRef.family, &clrSpecial1, &clrSpecial2 );
+			// PQ: the rule's white basis (CMeasure::GetFreeMeasurePageSetup);
+			// GetItemText pairs it with its refWhite.
+			if ( freeRef.hdrColorBasis )
+				YWhite = freeRef.yWhite;
 		}
 		else
 			refColor = noDataColor;	// no recognisable target: no dE (same as UpdateGrid case 2)

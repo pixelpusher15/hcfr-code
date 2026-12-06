@@ -109,6 +109,8 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 	// branch below with no level at all - the white at the reading's own
 	// luminance, chromaticity only.
 	bool bWhiteBalance = false;
+	// A free measure's reference (display mode 2), kept for its white basis.
+	FreeMeasureReference freeRef;   // no reading: no reference
 	if ( m_pRefColor)
 	{
 		if ( m_displayMode == 2 )
@@ -119,7 +121,6 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 			// level; a color is judged as a primaries-page selection is,
 			// against its reference; with none there is no target - empty
 			// wells and no dE, as the primaries page's black column.
-			FreeMeasureReference freeRef;   // no reading: no reference
 			if ( m_pRefColor->isValid() )
 				freeRef = m_pDocument->GetMeasure()->GetFreeMeasureReference ( *m_pRefColor );
 			if ( freeRef.kind == FREE_REF_GRAY )
@@ -341,6 +342,17 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 			ColorxyY fallbackWhite ( cRef.GetWhite() );
 			fallbackWhite[2] = GetConfig()->m_TargetMaxL;
 			white.SetxyYValue ( fallbackWhite );
+		}
+		// A free measure judged as a color under PQ: the rule's white basis
+		// (FreeMeasureReference::hdrColorBasis), the measures grid's - the dE
+		// below takes yWhite and refWhite, the bars the tone-mapped diffuse
+		// white yWhite / refWhite its reference is carried against.
+		const bool bFreeHdrColor = ( m_displayMode == 2 && freeRef.kind == FREE_REF_COLOR && freeRef.hdrColorBasis );
+		if ( bFreeHdrColor )
+		{
+			ColorxyY freeWhite ( cRef.GetWhite() );
+			freeWhite[2] = freeRef.yWhite;
+			white.SetxyYValue ( freeWhite );
 		}
 
 		//special case check if user has done a less than 100% primaries run and use grayscale white instead for colorchecker
@@ -596,6 +608,8 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 								white.SetY(tmWhiteRef);
 					}
 				}
+				else if ( bFreeHdrColor )
+					white.SetY ( freeRef.yWhite / freeRef.refWhite );
 				aColor[0]=aColor[0]/white.GetY();
 				aColor[1]=aColor[1]/white.GetY();
 				aColor[2]=aColor[2]/white.GetY();
@@ -640,6 +654,8 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 			YWhite = pn.yWhite;
 			RefWhite = pn.refWhite;
 		}
+		else if ( bFreeHdrColor )
+			RefWhite = freeRef.refWhite;	// YWhite is already freeRef.yWhite (above)
 		else if ( isHDR )
 		{
 			if (DVD)
