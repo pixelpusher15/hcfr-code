@@ -393,6 +393,21 @@ namespace PGenProtocol
 	{
 		return range == RGB_RANGE_LIMITED && !YCbCrColorFormat(colorFormat);
 	}
+	// The readout's Dynamic range row of a generator in Dolby Vision. It names the transport
+	// where the device reports one (GET_PGENERATOR_CONF_DV_TRANSPORT of a Rampecho 3.0:
+	// "lldv" or "standard", any case), because the two put different signals on the wire
+	// (low latency: 12-bit YCbCr 4:2:2 limited; standard: 8-bit RGB full) and HCFR does not
+	// choose between them: the device keeps the transport set on its own page. A device that
+	// reports none (PGenerator 1.6: an error reply), or anything else, is "Dolby Vision".
+	inline const char* DoviStatusText(const char* dvTransport)
+	{
+		if (dvTransport && !IsErrorValue(dvTransport))
+		{
+			if (ContainsNoCase(dvTransport, "lldv")) return "Dolby Vision, low latency";
+			if (ContainsNoCase(dvTransport, "standard")) return "Dolby Vision, standard";
+		}
+		return "Dolby Vision";
+	}
 	inline AddressKind AddressFromText(const char* text, char* out, size_t cbOut)
 	{
 		if (out && cbOut) out[0] = 0;

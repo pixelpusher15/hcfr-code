@@ -467,7 +467,8 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	// wire of a PGenerator 1.6) - PGenProtocol::DoviStateFromStatus.
 	if (PGenProtocol::DoviStateFromStatus((LPCTSTR)sigMode, (LPCTSTR)isStdDov, (LPCTSTR)isLLDov, false))
 	{
-		status = _T("Dolby Vision");
+		// The row names the transport where the device reports one (PGenProtocol::DoviStatusText).
+		status = PGenProtocol::DoviStatusText((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_DV_TRANSPORT"), "GET_PGENERATOR_CONF_DV_TRANSPORT"));
 		// Verify / Absolute and Calibrate / Relative behave completely differently,
 		// so the readout names the mode the generator reports (PGenProtocol.h).
 		int mapMode = PGenProtocol::ConfIntOr((LPCTSTR)PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_DV_MAP_MODE"), "GET_PGENERATOR_CONF_DV_MAP_MODE"), -1);

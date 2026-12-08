@@ -7842,6 +7842,25 @@ static void RunT53()
         if (LimitedRangeNoteDue(ReportsLimitedRgb(ReportedRgbRange("2", ""), "0"), false))
             Fail("T53 (j) Full on an RGB output gave a limited-range note");
     }
+
+    // (k) The readout's Dynamic range row in Dolby Vision names the transport a device
+    // reports ("lldv" or "standard", any case); no value, an error reply or anything else
+    // leaves it at "Dolby Vision".
+    {
+        static const struct { const char* tr; const char* want; } dt[] = {
+            { "lldv", "Dolby Vision, low latency" }, { "LLDV", "Dolby Vision, low latency" },
+            { "standard", "Dolby Vision, standard" }, { "Standard", "Dolby Vision, standard" },
+            { "", "Dolby Vision" }, { NULL, "Dolby Vision" }, { "ERR", "Dolby Vision" },
+            { "ERR:Unknown command", "Dolby Vision" }, { "ERR:lldv not supported", "Dolby Vision" },
+            { "1", "Dolby Vision" }, { "auto", "Dolby Vision" } };
+        for (size_t i = 0; i < sizeof(dt) / sizeof(dt[0]); i++)
+        {
+            const char* got = DoviStatusText(dt[i].tr);
+            if (got == NULL || strcmp(got, dt[i].want) != 0)
+                Fail("T53 (k) transport \"%s\": row \"%s\", expected \"%s\"",
+                     dt[i].tr ? dt[i].tr : "(none)", got ? got : "(null)", dt[i].want);
+        }
+    }
 }
 
 //////////////////////////////////////////////////////////////////////////
