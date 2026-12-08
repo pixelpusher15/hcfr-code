@@ -405,7 +405,7 @@ BEGIN
     PUSHBUTTON      "Chiudi",IDCANCEL,160,132,55,14
 END
 
-IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 404
+IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 368
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Schermo"
 FONT 8, "MS Sans Serif", 0, 0, 0x0
@@ -4588,7 +4588,7 @@ BEGIN
     IDS_PGEN_ADDR_LABEL             "Indirizzo PGenerator (vuoto = automatico):"
     IDS_PGEN_ADDR_NOANSWER          "Nessun PGenerator ha risposto all'indirizzo %s.\nControllare l'indirizzo in Impostazioni PGenerator, oppure lasciarlo vuoto per trovare il PGenerator automaticamente."
     IDS_PGEN_LIMITED_RANGE          "La gamma segnale del PGenerator è impostata su Limited: converte da solo ciò che HCFR invia dalla gamma completa alla gamma limitata, mentre HCFR sceglie già la gamma pattern (16 - 235 o 0 - 255). Con 16 - 235 in HCFR i livelli vengono compressi due volte: il nero 16 esce come 30 e il bianco 235 come 218. Con 0 - 255 il segnale è nella gamma giusta, ma i codici che HCFR registra per ogni lettura non sono quelli realmente inviati. Impostare la gamma segnale su Full in Impostazioni PGenerator."
-    IDS_PGEN_LIMITED_NOTE           "Gamma segnale Limited: il PGenerator converte da solo in 16 - 235, ma HCFR sceglie già la gamma pattern - con 16 - 235 i livelli vengono compressi due volte. Impostarla su Full in Impostazioni PGenerator."
+    IDS_PGEN_LIMITED_ROW            "Limited - usare Full"
     IDS_GEN_MURI_DV_STATE_ON        "Attivo, %s"
     IDS_GEN_MURI_DV_STATE_OFF       "Non attivo"
     IDS_DEVICE_UNVERIFIED           " (non verificato)"

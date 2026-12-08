@@ -74,8 +74,9 @@ namespace PGenProtocol
 	// on Full with HCFR choosing the range, so the rule does not take HCFR's range. It informs
 	// only: nothing is refused, and HCFR never changes the device's range. The note at a
 	// measurement's start (IDS_PGEN_LIMITED_RANGE) is due once a session, for a device that
-	// reports Limited; one that reports Full or no range gets none. The generator page's note
-	// (IDS_PGEN_LIMITED_NOTE) shows whenever the readout reports Limited.
+	// reports Limited; one that reports Full or no range gets none. The generator page's
+	// readout marks its Signal range row (IDS_PGEN_LIMITED_ROW) whenever the device reports
+	// Limited.
 	inline bool LimitedRangeNoteDue(bool deviceReportsLimited, bool alreadyShown)
 	{
 		return deviceReportsLimited && !alreadyShown;

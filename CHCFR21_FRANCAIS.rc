@@ -823,7 +823,7 @@ BEGIN
     PUSHBUTTON      "Fermer",IDCANCEL,160,132,55,14
 END
 
-IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 404
+IDD_GENERATOR_GDI_PROP_PAGE DIALOGEX 0, 0, 186, 368
 STYLE DS_SETFONT | WS_POPUP | WS_DISABLED | WS_CAPTION | WS_SYSMENU
 CAPTION "Affichage"
 FONT 8, "MS Sans Serif", 0, 0, 0x0
@@ -4618,7 +4618,7 @@ BEGIN
     IDS_PGEN_ADDR_LABEL             "Adresse du PGenerator (vide = automatique) :"
     IDS_PGEN_ADDR_NOANSWER          "Aucun PGenerator n'a répondu à l'adresse %s.\nVérifiez l'adresse dans Paramètres PGenerator, ou laissez-la vide pour trouver le PGenerator automatiquement."
     IDS_PGEN_LIMITED_RANGE          "La plage du signal du PGenerator est réglée sur Limited : il convertit lui-même ce que HCFR envoie de la plage complète vers la plage limitée, alors que HCFR choisit déjà la plage de mire (16 - 235 ou 0 - 255). Avec 16 - 235 dans HCFR, les niveaux sont compressés deux fois : le noir 16 sort en 30 et le blanc 235 en 218. Avec 0 - 255, le signal est dans la bonne plage, mais les codes que HCFR enregistre pour chaque mesure ne sont pas ceux réellement envoyés. Réglez la plage du signal sur Full dans Réglages PGenerator."
-    IDS_PGEN_LIMITED_NOTE           "Plage du signal Limited : le PGenerator compresse lui-même les niveaux, or HCFR choisit déjà la plage de mire - en 16 - 235, ils sont compressés deux fois. Réglez-la sur Full dans Réglages PGenerator."
+    IDS_PGEN_LIMITED_ROW            "Limited - utiliser Full"
     IDS_GEN_MURI_DV_STATE_ON        "Activé, %s"
     IDS_GEN_MURI_DV_STATE_OFF       "Non activé"
     IDS_DEVICE_UNVERIFIED           " (non vérifié)"

@@ -96,8 +96,6 @@ public:
 	CEdit		m_pgenReadout;
 	CStatic		m_pgenDvNote;		// pattern-range guidance, shown only while the readout reports Dolby Vision
 	BOOL		m_pgenReadoutDovi;	// the last readout reported Dolby Vision (the DoVi mode row)
-	CStatic		m_pgenLimNote;		// the device's own range note, shown only while the readout reports Signal range Limited
-	BOOL		m_pgenReadoutLimited;	// the last readout reported Signal range Limited
 	CButton		m_pgenSettingsBtn;
 	CButton m_pgenRefreshBtn;
 	// DVDO AVLab TPG (DISPLAY_DVDO) config controls, created programmatically.
@@ -177,7 +175,7 @@ protected:
 	void Relayout();
 	void QueryPGenerator(bool settle = false);
 	void ShowPgenDisconnected();
-	void SetPgenReadoutNotes(BOOL dv, BOOL limited);
+	void SetPgenReadoutDovi(BOOL dv);
 	void PopulateCast();
 	int  ComboToMode(int sel);
 	int  ModeToCombo(int mode);
