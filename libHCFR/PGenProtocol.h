@@ -74,9 +74,10 @@ namespace PGenProtocol
 	// on Full with HCFR choosing the range, so the rule does not take HCFR's range. It informs
 	// only: nothing is refused, and HCFR never changes the device's range. The note at a
 	// measurement's start (IDS_PGEN_LIMITED_RANGE) is due once a session, for a device that
-	// reports Limited; one that reports Full or no range gets none. The generator page's
-	// readout marks its Signal range row (IDS_PGEN_LIMITED_ROW) whenever the device reports
-	// Limited.
+	// reports Limited on an RGB output (ReportsLimitedRgb); one that reports Full or no range
+	// gets none, and neither does one that sends YCbCr, where limited range is the format's
+	// own and not a setting to change. The generator page's readout marks its Signal range
+	// row (IDS_PGEN_LIMITED_ROW) in the same case.
 	inline bool LimitedRangeNoteDue(bool deviceReportsLimited, bool alreadyShown)
 	{
 		return deviceReportsLimited && !alreadyShown;
@@ -368,6 +369,29 @@ namespace PGenProtocol
 			if (ContainsNoCase(outputRange, "limit")) return RGB_RANGE_LIMITED;
 		}
 		return RGB_RANGE_UNKNOWN;
+	}
+	// The device's output is YCbCr: a GET_PGENERATOR_CONF_COLOR_FORMAT value other than 0
+	// (0 = RGB, 1 = YCbCr 4:4:4, 2 = YCbCr 4:2:2). A YCbCr signal is limited range by its
+	// format - there is no Full to choose - so Limited there is not the user's RGB range
+	// choice (a Rampecho 3.0 reports quant range 1 in every YCbCr state, low-latency Dolby
+	// Vision included). A missing value, an error reply or anything that is not a number is
+	// not YCbCr: a device that reports no color format is taken to send RGB.
+	inline bool YCbCrColorFormat(const char* colorFormat)
+	{
+		if (!colorFormat || !colorFormat[0] || IsErrorValue(colorFormat)) return false;
+		bool nonZero = false;
+		for (const char* p = colorFormat; *p; p++)
+		{
+			if (*p < '0' || *p > '9') return false;
+			if (*p != '0') nonZero = true;
+		}
+		return nonZero;
+	}
+	// The case the limited-range note and the readout's row mark are for: the device reports
+	// Limited and sends RGB.
+	inline bool ReportsLimitedRgb(RgbRange range, const char* colorFormat)
+	{
+		return range == RGB_RANGE_LIMITED && !YCbCrColorFormat(colorFormat);
 	}
 	inline AddressKind AddressFromText(const char* text, char* out, size_t cbOut)
 	{

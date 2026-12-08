@@ -7812,6 +7812,35 @@ static void RunT53()
             Fail("T53 (j) quant range 1 with an error output range gave no limited-range note");
         if (LimitedRangeNoteDue(ReportedRgbRange("2", "Limited") == RGB_RANGE_LIMITED, false))
             Fail("T53 (j) quant range 2 (Full) gave a limited-range note");
+
+        // A YCbCr output is limited range by its format, so Limited there is no RGB range
+        // choice and gets no note and no row mark (maintainer, 2026-12-08). Color format 0
+        // is RGB, any other number is YCbCr; no value or an error reply is taken as RGB.
+        static const struct { const char* fmt; bool ycc; } cfm[] = {
+            { "0", false }, { "1", true }, { "2", true }, { "3", true }, { "00", false },
+            { "", false }, { NULL, false }, { "ERR", false }, { "ERR:Unknown command", false },
+            { "RGB", false }, { "1x", false } };
+        for (size_t i = 0; i < sizeof(cfm) / sizeof(cfm[0]); i++)
+        {
+            const char* nm = cfm[i].fmt ? cfm[i].fmt : "(none)";
+            if (YCbCrColorFormat(cfm[i].fmt) != cfm[i].ycc)
+                Fail("T53 (j) color format \"%s\" should %sread as YCbCr", nm, cfm[i].ycc ? "" : "not ");
+            if (ReportsLimitedRgb(RGB_RANGE_LIMITED, cfm[i].fmt) != !cfm[i].ycc)
+                Fail("T53 (j) Limited with color format \"%s\" should %sbe marked", nm, cfm[i].ycc ? "not " : "");
+            if (ReportsLimitedRgb(RGB_RANGE_FULL, cfm[i].fmt) || ReportsLimitedRgb(RGB_RANGE_UNKNOWN, cfm[i].fmt))
+                Fail("T53 (j) a range that is not Limited was marked with color format \"%s\"", nm);
+        }
+        // The two devices as captured: a PGenerator 1.6 set to Limited (quant 1, RGB) is
+        // marked; a Rampecho 3.0 in low-latency Dolby Vision (quant 1, YCbCr 4:2:2) and in
+        // YCbCr 4:4:4 SDR is not; its standard Dolby Vision (quant 2, RGB) is not either.
+        if (!LimitedRangeNoteDue(ReportsLimitedRgb(ReportedRgbRange("1", "Limited"), "0"), false))
+            Fail("T53 (j) Limited on an RGB output gave no limited-range note");
+        if (LimitedRangeNoteDue(ReportsLimitedRgb(ReportedRgbRange("1", ""), "2"), false))
+            Fail("T53 (j) Limited on a YCbCr 4:2:2 output gave a limited-range note");
+        if (LimitedRangeNoteDue(ReportsLimitedRgb(ReportedRgbRange("1", ""), "1"), false))
+            Fail("T53 (j) Limited on a YCbCr 4:4:4 output gave a limited-range note");
+        if (LimitedRangeNoteDue(ReportsLimitedRgb(ReportedRgbRange("2", ""), "0"), false))
+            Fail("T53 (j) Full on an RGB output gave a limited-range note");
     }
 }
 

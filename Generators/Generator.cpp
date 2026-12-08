@@ -287,7 +287,9 @@ static void PgReadDoviState(SOCKET s)
 }
 // The device reports its own RGB range as Limited, decided as the status readout decides it
 // (PGenProtocol::ReportedRgbRange); GET_OUTPUT_RANGE is asked only when the quant range gives
-// no answer. No reply, or an error reply, is no range: FALSE.
+// no answer. No reply, or an error reply, is no range: FALSE. So is Limited on a YCbCr output
+// (PGenProtocol::ReportsLimitedRgb), where it is the format's own range; the color format is
+// asked only of a device that reports Limited.
 static BOOL PgReadsLimitedRange(SOCKET s)
 {
 	CString q = PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_RGB_QUANT_RANGE"), "GET_PGENERATOR_CONF_RGB_QUANT_RANGE");
@@ -297,7 +299,9 @@ static BOOL PgReadsLimitedRange(SOCKET s)
 		CString o = PgenParseVal(PgSend(s, "CMD:GET_OUTPUT_RANGE"), "GET_OUTPUT_RANGE");
 		r = PGenProtocol::ReportedRgbRange((LPCTSTR)q, (LPCTSTR)o);
 	}
-	return (r == PGenProtocol::RGB_RANGE_LIMITED) ? TRUE : FALSE;
+	if (r != PGenProtocol::RGB_RANGE_LIMITED) return FALSE;
+	CString f = PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_CONF_COLOR_FORMAT"), "GET_PGENERATOR_CONF_COLOR_FORMAT");
+	return PGenProtocol::ReportsLimitedRgb(r, (LPCTSTR)f) ? TRUE : FALSE;
 }
 int CGenerator::PGenBlackCode(int bits) { return PGenProtocol::LegalBlackCode(!!g_pgenDovi, bits); }
 // The black left on screen at the end of a run and on disconnect: a full-field patch at the
@@ -518,7 +522,8 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	vals[7] = cf;
 	vals[8] = range;
 	vals[9] = doviRow;
-	vals[10] = (devRange == PGenProtocol::RGB_RANGE_LIMITED) ? _T("1") : _T("");
+	// The row is marked only where Limited is an RGB range choice, not on a YCbCr output.
+	vals[10] = PGenProtocol::ReportsLimitedRgb(devRange, (LPCTSTR)fmt) ? _T("1") : _T("");
 	return TRUE;
 }
 
