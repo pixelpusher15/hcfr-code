@@ -8769,7 +8769,9 @@ static void RunT55()
             { 0, false, A, RE, true,  false, OFF     },   // HCFR's armed state, no record (R8)
             { 0, false, N, D,  false, false, NOTHING },   // nothing of HCFR's
             { 0, true,  N, D,  false, false, NOTHING },
-            { 0, false, X, D,  false, false, NOREPLY },   // Off, no record, reads unanswered
+            { 0, false, X, D,  false, false, NOTHING },   // Off, no record, reads unanswered: nothing of
+                                                          // HCFR's to undo (Kyle, 2026-12-09; was NO_REPLY)
+            { 0, true,  X, D,  false, false, NOTHING },
             { 4, false, N, D,  false, false, NOTHING },   // a value no build wrote reads as Off
             { -1, false, A, AB, false, false, OFF    },
             // the container (Kyle, 2026-11-20): armed with the reference's container confirms;
@@ -8800,6 +8802,17 @@ static void RunT55()
             if (DvApplyNeedsRead(nr[k].setting, nr[k].record) != nr[k].want)
                 Fail("T55 (w) needs-read for choice %d, record %d: %d, want %d", nr[k].setting, (int)nr[k].record,
                      (int)!nr[k].want, (int)nr[k].want);
+        // an engaging choice whose reads got no reply still sends nothing: the device's state is not
+        // known (only Off with no record takes an unreadable device as nothing to undo)
+        for (int s = 1; s < DV_SETTING_COUNT; s++)
+            for (int r = 0; r < 2; r++)
+                for (int c = 0; c < CONTAINER_COUNT; c++)
+                {
+                    const int got = DvApplyActionFor(s, r != 0, c, X, D, false, P3, r != 0);
+                    if (got != NOREPLY)
+                        Fail("T55 (w) engaging choice %d, record %d, container %d, reads unanswered: action %d, want %d (no reply)",
+                             s, r, c, got, NOREPLY);
+                }
         if (NOTHING == CONFIRM || CONFIRM == ENGAGE || ENGAGE == OFF || OFF == NOREPLY || NOTHING == NOREPLY || A == N || N == X || A == X)
             Fail("T55 (w) the action / device markers are not distinct");
     }

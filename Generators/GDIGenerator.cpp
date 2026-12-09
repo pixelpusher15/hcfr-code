@@ -4039,10 +4039,11 @@ CString CGDIGenerator_MuriDvContainerLine()
 //   OFF - what was found before the first engage goes back (this session's record, else the
 //     INI's, else - a device left armed with no record - the default metadata and VSIF mode
 //     Auto), then a normal black (MuriDvRestore).
-//   NOTHING - Off with nothing of HCFR's on the device: nothing is sent.
-// False with msgOut set on a failure, including reads with no reply (the device's state is then
-// not known and nothing is sent). True with msgOut set: done, with a note (the closing black of
-// an Off did not go out).
+//   NOTHING - Off with nothing of HCFR's on the device: nothing is sent. Also Off with no record
+//     when the reads got no reply (a transcript note says so): nothing of HCFR's to undo.
+// False with msgOut set on a failure, including an engaging choice whose reads got no reply (the
+// device's state is then not known and nothing is sent). True with msgOut set: done, with a note
+// (the closing black of an Off did not go out).
 static bool MuriDvApplyChoice(int setting, CString& msgOut)
 {
 	using namespace DolbyVisionTunnel;
@@ -4084,6 +4085,12 @@ static bool MuriDvApplyChoice(int setting, CString& msgOut)
 	switch (action)
 	{
 	case DV_APPLY_NOTHING:
+		if (device == DV_DEVICE_UNREADABLE)
+		{
+			CString note;
+			note.Format(_T("Dolby Vision Apply: the device's Dolby Vision state could not be read (no reply to 0x%04X); Off taken as nothing to undo"), kw);
+			MuriTraceNote(note);
+		}
 		return true;
 	case DV_APPLY_NO_REPLY:
 		msgOut.Format(LS(SettingEngages(setting) ? IDS_GEN_MURI_DV_NO_REPLY : IDS_GEN_MURI_DV_OFF_NO_REPLY), CGDIGenerator_MuriModelName(), kw);

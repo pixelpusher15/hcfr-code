@@ -693,7 +693,11 @@ namespace DolbyVisionTunnel
 	//     DV_APPLY_ENGAGE
 	//   choice Off, HCFR has a record, or the device holds HCFR's armed state -> DV_APPLY_OFF
 	//   choice Off, nothing of HCFR's on the device -> DV_APPLY_NOTHING
-	//   a read that was needed got no reply -> DV_APPLY_NO_REPLY: nothing is sent, the device's
+	//   choice Off, no record, and a read got no reply -> DV_APPLY_NOTHING: there is nothing of
+	//     HCFR's to undo, and the Apply goes on to the output settings - a device that does not
+	//     implement the reads (older firmware, possibly the SIX-G) could otherwise never apply
+	//     anything (Kyle, 2026-12-09)
+	//   choice engages, a read got no reply -> DV_APPLY_NO_REPLY: nothing is sent, the device's
 	//     state is not known
 	enum { DV_DEVICE_UNREADABLE = -1, DV_DEVICE_NOT_ARMED = 0, DV_DEVICE_ARMED = 1 };
 	enum { DV_APPLY_NOTHING = 0, DV_APPLY_CONFIRM, DV_APPLY_ENGAGE, DV_APPLY_OFF, DV_APPLY_NO_REPLY };
@@ -708,7 +712,7 @@ namespace DolbyVisionTunnel
 		if (!SettingEngages(setting))
 		{
 			if (hcfrRecord || device == DV_DEVICE_ARMED) return DV_APPLY_OFF;
-			return (device == DV_DEVICE_NOT_ARMED) ? DV_APPLY_NOTHING : DV_APPLY_NO_REPLY;
+			return DV_APPLY_NOTHING;		// not armed, or not readable with no record of HCFR's
 		}
 		if (device == DV_DEVICE_ARMED)
 			return (deviceRunMode == RunModeForSetting(setting) && deviceFullRange == fullRange
