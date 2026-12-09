@@ -1073,8 +1073,8 @@ bool CExport::SavePDF()
 			aMeasure[1] = 0.5;
 			aMeasure[2] = 0.5;
 		}
-		if ( ( bCCNoWhite && ! bCCItpFree ) || ! bCCShowDE )
-			str2[0] = '\0';	// no white: no dE, as on the patch-list page
+		if ( ( bCCNoWhite && ! bCCItpFree ) || ! bCCShowDE || ! aColor.isValid() )
+			str2[0] = '\0';	// no white, or no reading of this patch: no dE, as on the patch-list page
 		else
 			sprintf(str2,"%.2f",dE);
 
