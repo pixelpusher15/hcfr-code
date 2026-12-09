@@ -9735,7 +9735,7 @@ ColorDENorm CMeasure::GetGridColorDENorm(int displayMode, int nCol, double white
 		return n;
 	// The manual generator in PQ: UpdateGrid carries the reference at the fixed
 	// 105.95640 (x 100 for a Mascior set, which it checks first), and
-	// GetItemText's DVD branch (checked before its Mascior one) normalises
+	// GetItemText's DVD branch (checked before its Mascior one) normalizes
 	// UpdateGrid's white by the disc's 0.50-code white: YWhiteRef = W / tm, and
 	// YWhite = W * 94.37844 / tm except on the saturation pages of the standards
 	// whose sweep anchors at diffuse white (UHDTV2's last step, HDTV, UHDTV).

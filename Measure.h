@@ -562,11 +562,11 @@ public:
 	// measured white, is shown without one, and spends the whites
 	// DEItpSpendWhites gives for GetHDRRefScale(). Same arguments as above.
 	bool IsDEWhiteFree(int kind, int nCol, bool manualConvention) const;
-	// The measures grid's sat/CC dE normalisation for column nCol (1-based) of
+	// The measures grid's sat/CC dE normalization for column nCol (1-based) of
 	// page displayMode (5..10 saturation, 11 color checker): GetColorDENorm
 	// exactly, except the manual generator in PQ, where it is GetItemText's
 	// legacy branch (reference at 105.95640, x 100 for a Mascior set; the 0.50-
-	// code white normalising the white) that GetColorDENorm does not model.
+	// code white normalizing the white) that GetColorDENorm does not model.
 	ColorDENorm GetGridColorDENorm(int displayMode, int nCol, double whiteYOverride = 0.0) const;
 	// The grid's dE figure for one reading, page by page (GridDEFigure): the
 	// gray scale page's column i + 1 (gammaOffset: the offset UpdateGrid's
