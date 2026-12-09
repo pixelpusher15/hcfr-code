@@ -332,6 +332,16 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 			white = m_pDocument -> GetMeasure () ->GetGrayScaleWhite();
 		if ( m_displayMode > 4 && (GetConfig()->m_colorStandard == HDTVa || GetConfig()->m_colorStandard == HDTVb))
 			white = m_pDocument -> GetMeasure () ->GetOnOffWhite();
+		// A free measure in a document with no gray scale: the measures grid's
+		// fallback (UpdateGrid's YWhiteGray, the 3D view's and the measures
+		// history's too), a white at m_TargetMaxL, so the pane judges the reading
+		// against the same white as they do. Only its Y is read below.
+		if ( m_displayMode == 2 && !white.isValid() )
+		{
+			ColorxyY fallbackWhite ( cRef.GetWhite() );
+			fallbackWhite[2] = GetConfig()->m_TargetMaxL;
+			white.SetxyYValue ( fallbackWhite );
+		}
 
 		//special case check if user has done a less than 100% primaries run and use grayscale white instead for colorchecker
 		if (m_pDocument->GetMeasure()->IsOnOffWhiteMeasured() && m_pDocument->GetMeasure()->GetOnOffWhite().isValid())
