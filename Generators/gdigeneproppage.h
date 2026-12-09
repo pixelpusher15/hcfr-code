@@ -332,7 +332,9 @@ protected:
 	CString   m_com, m_csvPath;
 	int       m_id, m_ack, m_readBack;
 	bool      m_busy, m_stop;	// stepping over rejected ids; Close or Esc asked it to stop
+	bool      m_blackSent;		// the closing black was sent (EndOnBlack), once
 	void ShowId(int id, bool skipRejectedForward);
+	void EndOnBlack(int result);
 	CString CatalogName(int id);
 	void AppendRow(const CString& observed);
 	virtual BOOL OnInitDialog();

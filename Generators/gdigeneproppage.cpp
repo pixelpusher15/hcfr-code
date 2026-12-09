@@ -133,6 +133,7 @@ extern bool        CGDIGenerator_MuriApplySettings(bool useNet, const CString& i
 extern bool        CGDIGenerator_MuriReadSinkInfo(bool useNet, const CString& ip, const CString& comPort, int tcpPort, CString& summaryOut);
 extern bool        CGDIGenerator_MuriShowPattern(bool useNet, const CString& ip, const CString& comPort, int patternId, int patternBer, CString& msgOut);
 extern bool        CGDIGenerator_MuriPatternsOff(bool useNet, const CString& ip, const CString& comPort, CString& msgOut);
+extern void        CGDIGenerator_MuriTraceNote(const CString& text);
 extern bool        CGDIGenerator_MuriQueryReadout(const CString& ip, CString& readoutOut);
 extern bool        CGDIGenerator_MuriQueryReadoutSerial(const CString& comPort, CString& readoutOut);
 // The SIX-G shares the Seven-G's panel and dialogs; the selected model picks the tables,
@@ -2544,7 +2545,7 @@ namespace
 	}
 }
 
-CSixGSurveyDlg::CSixGSurveyDlg(CWnd* pParent) : CDialog(CSixGSurveyDlg::IDD, pParent), m_id(0), m_ack(-1), m_readBack(-1), m_busy(false), m_stop(false) {}
+CSixGSurveyDlg::CSixGSurveyDlg(CWnd* pParent) : CDialog(CSixGSurveyDlg::IDD, pParent), m_id(0), m_ack(-1), m_readBack(-1), m_busy(false), m_stop(false), m_blackSent(false) {}
 
 BEGIN_MESSAGE_MAP(CSixGSurveyDlg, CDialog)
 	ON_BN_CLICKED(IDC_SIXG_SURVEY_BACK, OnBack)
@@ -2671,7 +2672,7 @@ void CSixGSurveyDlg::ShowId(int id, bool skipRejectedForward)
 			if (m_stop)
 			{
 				m_busy = false;
-				EndDialog(IDOK);
+				EndOnBlack(IDOK);
 				return;
 			}
 			id++;
@@ -2717,8 +2718,26 @@ void CSixGSurveyDlg::OnBack()
 void CSixGSurveyDlg::OnOK() { if (!m_busy) OnRecord(); }
 // While ids are being passed over, Close and Esc only ask the walk to stop: it ends the
 // dialog itself, after the step in hand, so nothing is torn down under the loop.
-void CSixGSurveyDlg::OnClose2() { if (m_busy) m_stop = true; else EndDialog(IDOK); }
-void CSixGSurveyDlg::OnCancel() { if (m_busy) m_stop = true; else CDialog::OnCancel(); }
+void CSixGSurveyDlg::OnClose2() { if (m_busy) m_stop = true; else EndOnBlack(IDOK); }
+void CSixGSurveyDlg::OnCancel() { if (m_busy) m_stop = true; else EndOnBlack(IDCANCEL); }
+
+// Every way out of the survey ends on black (unattended-OLED rule): the black the panel's
+// "Patterns off" sends (CGDIGenerator_MuriPatternsOff, which takes the generator lock and sends
+// the Dolby Vision black instead while the device is engaged), once. A black that cannot be sent
+// does not keep the dialog open; the device transcript says so.
+void CSixGSurveyDlg::EndOnBlack(int result)
+{
+	if (!m_blackSent && !m_com.IsEmpty())
+	{
+		m_blackSent = true;
+		CString msg;
+		bool ok;
+		{ CWaitCursor wait; ok = CGDIGenerator_MuriPatternsOff(false, CString(), m_com, msg); }
+		if (!ok)
+			CGDIGenerator_MuriTraceNote(_T("survey: the closing black could not be sent (") + msg + _T(")"));
+	}
+	EndDialog(result);
+}
 
 
 

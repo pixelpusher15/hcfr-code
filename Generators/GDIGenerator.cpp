@@ -4315,6 +4315,13 @@ bool CGDIGenerator_MuriPatternsOff(bool useNet, const CString& ip, const CString
 	return ok;
 }
 
+// A note in the Murideo device transcript, for the generator panel's dialogs (the SIX-G survey).
+void CGDIGenerator_MuriTraceNote(const CString& text)
+{
+	CSingleLock lock ( &s_genSerialLock, TRUE );
+	MuriTraceNote(text);
+}
+
 // The readout's Dolby Vision line (R1): whether HCFR has the device the transport addresses
 // engaged, and in which map mode (the settings dialog's names). HCFR's own record, so the
 // line costs no extra traffic; a device another tool put in DV shows "not engaged".
