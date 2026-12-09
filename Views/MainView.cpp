@@ -4457,6 +4457,7 @@ void CMainView::UpdateGrid()
 		double			YWhiteGrayRefDoc = -1.0;
 		double			YWhite = -1.0;
 		double			YWhiteRefDoc = -1.0;
+		bool			bRefDocNoWhite = false;	// free measures: no reference-document white of this column's kind
 		double			Gamma,Offset = 0.0;
 		bool			bGammaFit = false;	// ComputeGammaAndOffset made a fit
 		COLORREF		clrSpecial1=RGB(128,128,128), clrSpecial2=RGB(128,128,128);
@@ -5029,6 +5030,20 @@ void CMainView::UpdateGrid()
 					 YWhite = freeSetup.yWhite;
 					 isGS = freeSetup.isGS;
 					 bSpecialRef = freeSetup.specialRef;
+					 // The reference document's reading of this column is normalized by
+					 // the same kind of white as this one: a color judged on the PQ
+					 // primaries pages' white (hdrColorBasis) pairs with the reference
+					 // document's own white of that kind, built as GetFreeMeasureReference
+					 // builds yWhite (GetColorDENorm(5)); everything else with its gray
+					 // scale's white. A reference document with no such white gets no
+					 // figure in that row, not one on two different whites.
+					 YWhiteRefDoc = YWhiteGrayRefDoc;
+					 bRefDocNoWhite = false;
+					 if ( freeRef.hdrColorBasis && pDataRef )
+					 {
+						YWhiteRefDoc = pDataRef->GetMeasure()->GetColorDENorm ( 5 ).whiteY;
+						bRefDocNoWhite = ( YWhiteRefDoc <= 0.0 && GetConfig()->m_dE_form != DE_FORM_ITP );
+					 }
 					 if ( freeRef.kind == FREE_REF_GRAY )
 						refColor_for_color_comp.SetxyYValue ( freeSetup.grayTarget );	// the w/gamma target
 					 else if ( freeRef.kind == FREE_REF_WHITE_BALANCE )
@@ -5375,6 +5390,8 @@ void CMainView::UpdateGrid()
 						m_YWhite = keepYWhite;
 						m_dE = keepDE;
 					}
+					if ( bRefDocNoWhite && i == 5 )
+						Item.strText.Empty ();
 				}
 				
 				m_pGrayScaleGrid->SetItem(&Item);
@@ -8620,6 +8637,17 @@ void CMainView::UpdateMeasurementsAfterBkgndMeasure ()
 		if ( pDataRef )
 			refDocColor = pDataRef->GetMeasure()->GetMeasurement(n-1);
 
+		// The reference document's reading on the same kind of white as this one
+		// (UpdateGrid case 2): a PQ color-basis free measure pairs with the
+		// reference document's own white of that kind (GetColorDENorm(5), as
+		// GetFreeMeasureReference builds yWhite); with none the row stays empty.
+		bool bRefDocNoWhite = false;
+		if ( freeRef.hdrColorBasis && pDataRef )
+		{
+			YWhiteRefDoc = pDataRef->GetMeasure()->GetColorDENorm ( 5 ).whiteY;
+			bRefDocNoWhite = ( YWhiteRefDoc <= 0.0 && GetConfig()->m_dE_form != DE_FORM_ITP );
+		}
+
 		// dE ITP (formula 7): no dE against a reference not established in cd/m2,
 		// as UpdateGrid (CMeasure::IsDEFigureShown; always shown for 0-6).
 		const bool bItpNoDE = ! GetDocument()->GetMeasure()->IsDEFigureShown (
@@ -8630,6 +8658,8 @@ void CMainView::UpdateMeasurementsAfterBkgndMeasure ()
 			Item.row = i+1;
 			Item.col = n;
 			Item.strText = GetItemText ( MeasuredColor, YWhite, ( i == 3 && bItpNoDE ) ? itpNoRef : refColor, refDocColor, YWhiteRefDoc, i, n, 0.0, isGS );
+			if ( bRefDocNoWhite && i == 5 )
+				Item.strText.Empty ();
 			
 			m_pGrayScaleGrid->SetItem(&Item);
 			UpdateGrid();
