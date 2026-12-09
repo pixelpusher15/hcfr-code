@@ -1939,10 +1939,10 @@ void C3DColorView::Render(const CRect& rc)
 		}
 		wchar_t buf[160];
 		if ( nDE > 0 && nDE != nVisible )
-			// The points the figures are over, when not all of them: "10 points,
-			// 9 graded" for a list whose black has no color to grade.
-			swprintf( buf, 160, L"%s   \x2022   %d points   \x2022   %d graded   \x2022   avg \x0394" L"E %.1f   max %.1f",
-					  spaceName, nVisible, nDE, sumDE / nDE, maxDE );
+			// The points the figures are over, when not all of them: "9/10
+			// points" for a list whose black has no color to grade.
+			swprintf( buf, 160, L"%s   \x2022   %d/%d points   \x2022   avg \x0394" L"E %.1f   max %.1f",
+					  spaceName, nDE, nVisible, sumDE / nDE, maxDE );
 		else if ( nDE > 0 )
 			// NB: "\x0394" and "E" must be separate literals -- \x greedily
 			// consumes the E as a hex digit otherwise (0x394E = a CJK glyph).
