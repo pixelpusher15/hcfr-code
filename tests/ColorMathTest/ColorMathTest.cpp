@@ -13648,7 +13648,7 @@ namespace T64Itp
             Fail("T64(t) DEItpSpendWhites(true, refScale 0) moved the whites to (%.17g, %.17g)", yw, ywr);
     }
 
-    // (u) The CIE chart hover's shown rule for a dE line is the measures grid's
+    // (y) The CIE chart hover's shown rule for a dE line is the measures grid's
     // for the dE row of the same reading (CMeasure::GetPrimaryPageDE /
     // GetColorCheckerPageDE spend these). Literal tables, index figureShown * 2
     // + whiteFree, from UpdateGrid's bPageRowBlank / bItpRefill: a column read
@@ -13672,7 +13672,7 @@ namespace T64Itp
                     const bool want = primTable[r][fs * 2 + wf] == '1';
                     const bool got = PrimaryPageDEShown((PrimaryPageColumnRead)r, fs != 0, wf != 0);
                     if (got != want)
-                        Fail("T64(u) PrimaryPageDEShown(read %d, figureShown %d, whiteFree %d) = %d, expected %d", r, fs, wf, got, want);
+                        Fail("T64(y) PrimaryPageDEShown(read %d, figureShown %d, whiteFree %d) = %d, expected %d", r, fs, wf, got, want);
                 }
         static const char * listTable[2] = {
             "0011",   // the list's points have a white (or a built-in set)
@@ -13684,7 +13684,7 @@ namespace T64Itp
                     const bool want = listTable[nw][fs * 2 + wf] == '1';
                     const bool got = PatchListPointDEShown(nw != 0, fs != 0, wf != 0);
                     if (got != want)
-                        Fail("T64(u) PatchListPointDEShown(listNoWhite %d, figureShown %d, whiteFree %d) = %d, expected %d", nw, fs, wf, got, want);
+                        Fail("T64(y) PatchListPointDEShown(listNoWhite %d, figureShown %d, whiteFree %d) = %d, expected %d", nw, fs, wf, got, want);
                 }
         static const int forms[5] = { 0, 3, 6, 7, 8 };
         for (int kind = DEITP_REF_PRIMARY; kind <= DEITP_REF_CC; kind += DEITP_REF_CC - DEITP_REF_PRIMARY)
@@ -13708,7 +13708,7 @@ namespace T64Itp
                                                                  "PatchListPointDEShown(white)", "PatchListPointDEShown(no white)" };
                                 for (int k = 0; k < 4; ++k)
                                     if (got[k] != want[k])
-                                        Fail("T64(u) %s for form %d, kind %d, pq %d, manual %d, mascior %d, anchored %d = %d, DEFigureShownWithWhite says %d",
+                                        Fail("T64(y) %s for form %d, kind %d, pq %d, manual %d, mascior %d, anchored %d = %d, DEFigureShownWithWhite says %d",
                                              what[k], forms[fi], kind, pq, man, mas, anc, got[k], want[k]);
                             }
     }
