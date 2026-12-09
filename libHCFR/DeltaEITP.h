@@ -138,7 +138,7 @@ enum DEItpRefKind
 // times the peak gray white) do not reduce to the PQ target, so they are not
 // shown.
 // manualGenerator: the manual generator is in use AND the site spends a
-// manual-generator (DVD) normalisation branch for it. primaryDiffuseAnchored:
+// manual-generator (DVD) normalization branch for it. primaryDiffuseAnchored:
 // the primary's PQ target is its share times the tone-mapped diffuse white
 // (DEItpPrimaryTargetKnown).
 bool DEItpReferenceKnown ( int kind, bool pqHdr10, bool manualGenerator, bool masciorCC, bool primaryDiffuseAnchored );
