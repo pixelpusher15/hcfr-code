@@ -37,6 +37,7 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <string>
 
 namespace PGenProtocol
 {
@@ -328,6 +329,45 @@ namespace PGenProtocol
 		if (strncmp(v, "ERR", 3) != 0) return false;
 		const char c = v[3];
 		return c == 0 || c == ':' || c == ' ' || c == '\t' || c == '\r' || c == '\n';
+	}
+
+	// The value of one port-85 reply, as every status and conf read takes it
+	// (Generator.cpp PgenParseVal). The reply is cut at its first control character (the
+	// frame's CR / LF) and stripped of leading and trailing blanks; then the value is the
+	// text after "<name>:" (name is the query, e.g. "GET_OUTPUT_RANGE"), else after a
+	// leading "OK:", else after the last ':', else the whole text, each stripped of blanks.
+	// An error reply (IsErrorValue: "ERR", "ERR:<reason>") is returned whole, before any
+	// of those colon rules: cut at its colon, "ERR:limited not supported" read as a Limited
+	// range and "ERR:Unknown command" as a host name. "<name>:ERR" and "OK:ERR" still
+	// give "ERR", which IsErrorValue recognizes. No reply (NULL) is "".
+	inline void TrimReplyBlanks(std::string& s)
+	{
+		const size_t b = s.find_first_not_of(' ');
+		if (b == std::string::npos) { s.clear(); return; }
+		s.erase(s.find_last_not_of(' ') + 1);
+		s.erase(0, b);
+	}
+	inline std::string ParseReplyValue(const char* resp, const char* name)
+	{
+		if (!resp) return std::string();
+		size_t len = 0;
+		while (resp[len] != 0 && (unsigned char)resp[len] >= 0x20) len++;
+		std::string r(resp, len);
+		TrimReplyBlanks(r);
+		if (IsErrorValue(r.c_str())) return r;
+		std::string v;
+		const std::string key = std::string(name ? name : "") + ":";
+		const size_t idx = r.find(key);
+		if (idx != std::string::npos) v = r.substr(idx + key.size());
+		else if (r.compare(0, 3, "OK:") == 0) v = r.substr(3);
+		else
+		{
+			const size_t c = r.rfind(':');
+			if (c == std::string::npos) return r;
+			v = r.substr(c + 1);
+		}
+		TrimReplyBlanks(v);
+		return v;
 	}
 
 	// s contains lowerWord (lower case), compared without regard to ASCII case.

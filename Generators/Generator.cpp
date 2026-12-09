@@ -168,20 +168,10 @@ BOOL CGenerator::Configure()
 	return result==IDOK;
 }
 
+// One reply's value: PGenProtocol::ParseReplyValue (T53), which keeps an error reply whole.
 static CString PgenParseVal(const char* resp, const char* name)
 {
-	if (!resp) return CString();
-	int len = 0;
-	while (resp[len] != 0 && (unsigned char)resp[len] >= 0x20) len++;
-	CString r(resp, len);
-	r.TrimLeft(); r.TrimRight();
-	CString key(name); key += ":";
-	int idx = r.Find(key);
-	if (idx >= 0) { CString v = r.Mid(idx + key.GetLength()); v.TrimLeft(); v.TrimRight(); return v; }
-	if (r.Left(3) == "OK:") { CString v = r.Mid(3); v.TrimLeft(); v.TrimRight(); return v; }
-	int c = r.ReverseFind(':');
-	if (c >= 0) { CString v = r.Mid(c + 1); v.TrimLeft(); v.TrimRight(); return v; }
-	return r;
+	return CString(PGenProtocol::ParseReplyValue(resp, name).c_str());
 }
 
 static char* PgSafeDisc(RB8PG_discovery f) { __try { return f(); } __except(EXCEPTION_EXECUTE_HANDLER) { return NULL; } }

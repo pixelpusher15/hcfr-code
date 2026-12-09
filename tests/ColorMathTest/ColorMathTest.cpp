@@ -7528,6 +7528,8 @@ static void RunT52()
 //   (i) a status query answered with an error is no value;
 //   (j) the PGenerator's own RGB range as the readout decides it, and the
 //       note on a device that reports Limited.
+//   (l) a reply's value through the parse step (ParseReplyValue, which
+//       PgenParseVal wraps): an error reply stays an error reply whole.
 //////////////////////////////////////////////////////////////////////////
 #include "../../libHCFR/PGenProtocol.h"
 
@@ -7860,6 +7862,69 @@ static void RunT53()
                 Fail("T53 (k) transport \"%s\": row \"%s\", expected \"%s\"",
                      dt[i].tr ? dt[i].tr : "(none)", got ? got : "(null)", dt[i].want);
         }
+    }
+
+    // (l) A reply's value through the parse step every status read takes
+    // (ParseReplyValue; Generator.cpp PgenParseVal wraps it), with the real query
+    // names. An error reply is kept whole, so IsErrorValue still sees it and its reason
+    // is never read as a value: "ERR:limited not supported" is no Limited range,
+    // "ERR:lldv not supported" no low-latency transport, "ERR:Unknown command" no host
+    // name. Every other reply parses as before: "<name>:" first, then a leading "OK:",
+    // then the last ':', then the whole text, each without blanks, the reply cut at its
+    // first control character. "<name>:ERR" and "OK:ERR" give "ERR", an error value.
+    {
+        static const struct { const char* resp; const char* name; const char* want; } pv[] = {
+            // error replies, kept whole
+            { "ERR:limited not supported", "GET_OUTPUT_RANGE", "ERR:limited not supported" },
+            { "ERR:lldv not supported", "GET_PGENERATOR_CONF_DV_TRANSPORT", "ERR:lldv not supported" },
+            { "ERR:Unknown command", "GET_HOSTNAME", "ERR:Unknown command" },
+            { " ERR:Refused\r\n", "GET_PGENERATOR_CONF_RGB_QUANT_RANGE", "ERR:Refused" },
+            { "ERR", "GET_HOSTNAME", "ERR" },
+            { "ERR\r\n", "GET_PGENERATOR_VERSION", "ERR" },
+            // an error after the name or after OK: the error value itself
+            { "GET_HOSTNAME:ERR", "GET_HOSTNAME", "ERR" },
+            { "OK:ERR", "GET_OUTPUT_RANGE", "ERR" },
+            { "OK:ERR:Refused", "GET_PGENERATOR_CONF_COLOR_FORMAT", "ERR:Refused" },
+            // normal replies, as before
+            { "OK:value", "GET_HOSTNAME", "value" },
+            { "GET_HOSTNAME:pgenerator", "GET_HOSTNAME", "pgenerator" },
+            { "OK:GET_PGENERATOR_VERSION:1.6", "GET_PGENERATOR_VERSION", "1.6" },
+            { "a:b:value", "GET_MODE", "value" },
+            { "OK:2\r\n", "GET_PGENERATOR_CONF_RGB_QUANT_RANGE", "2" },
+            { "GET_MODE:1920x1080 60Hz\rtrailing", "GET_MODE", "1920x1080 60Hz" },
+            { "   OK:  Full  ", "GET_OUTPUT_RANGE", "Full" },
+            { "  GET_RESOLUTION:  1920x1080 \n", "GET_RESOLUTION", "1920x1080" },
+            { "plain text", "GET_HOSTNAME", "plain text" },
+            { "ERRATIC:x", "GET_HOSTNAME", "x" },
+            { "OK:", "GET_HOSTNAME", "" },
+            { "GET_HOSTNAME:", "GET_HOSTNAME", "" },
+            { "", "GET_HOSTNAME", "" },
+            { "   \r\n", "GET_HOSTNAME", "" },
+            { "\r\nOK:1", "GET_HOSTNAME", "" },
+            { NULL, "GET_HOSTNAME", "" },
+            { "x:y:z", NULL, "y:z" } };
+        for (size_t i = 0; i < sizeof(pv) / sizeof(pv[0]); i++)
+        {
+            const std::string got = ParseReplyValue(pv[i].resp, pv[i].name);
+            if (got != pv[i].want)
+                Fail("T53 (l) reply %d to %s: value \"%s\", expected \"%s\"", (int)i,
+                     pv[i].name ? pv[i].name : "(no name)", got.c_str(), pv[i].want);
+        }
+        // What the callers then decide from the parsed value.
+        if (!IsErrorValue(ParseReplyValue("GET_HOSTNAME:ERR", "GET_HOSTNAME").c_str())
+            || !IsErrorValue(ParseReplyValue("OK:ERR", "GET_OUTPUT_RANGE").c_str())
+            || !IsErrorValue(ParseReplyValue("ERR:Unknown command", "GET_HOSTNAME").c_str()))
+            Fail("T53 (l) an error reply parsed into a value IsErrorValue does not recognize");
+        if (ReportedRgbRange("", ParseReplyValue("ERR:limited not supported", "GET_OUTPUT_RANGE").c_str()) != RGB_RANGE_UNKNOWN)
+            Fail("T53 (l) \"ERR:limited not supported\" to GET_OUTPUT_RANGE read as a range");
+        if (ReportedRgbRange(ParseReplyValue("ERR:1", "GET_PGENERATOR_CONF_RGB_QUANT_RANGE").c_str(), "") != RGB_RANGE_UNKNOWN)
+            Fail("T53 (l) \"ERR:1\" to GET_PGENERATOR_CONF_RGB_QUANT_RANGE read as a range");
+        if (strcmp(DoviStatusText(ParseReplyValue("ERR:lldv not supported", "GET_PGENERATOR_CONF_DV_TRANSPORT").c_str()), "Dolby Vision") != 0)
+            Fail("T53 (l) \"ERR:lldv not supported\" to GET_PGENERATOR_CONF_DV_TRANSPORT named a transport");
+        if (YCbCrColorFormat(ParseReplyValue("ERR:2", "GET_PGENERATOR_CONF_COLOR_FORMAT").c_str()))
+            Fail("T53 (l) \"ERR:2\" to GET_PGENERATOR_CONF_COLOR_FORMAT read as YCbCr");
+        if (ReportedRgbRange("", ParseReplyValue("OK:Limited\r\n", "GET_OUTPUT_RANGE").c_str()) != RGB_RANGE_LIMITED)
+            Fail("T53 (l) \"OK:Limited\" to GET_OUTPUT_RANGE not read as Limited");
     }
 }
 
