@@ -69,6 +69,16 @@ namespace DEAverageRule
 	{
 		return TargetCounts ( targetValid, blackTarget ) && std::isfinite ( dE );
 	}
+
+	// A page's average and maximum when it has graded patches (a reading with
+	// a target and a dE) but none of them counts - say a patch list whose only
+	// measured patches are black targets: absent, as before any measure, not
+	// the figure an earlier pass left behind. A page with nothing graded at
+	// all is not this case (the caller keeps its last figure there).
+	inline bool FigureAbsent ( int graded, int counted )
+	{
+		return graded > 0 && counted == 0;
+	}
 }
 
 #endif // !defined(DEAVERAGERULE_H_INCLUDED_)

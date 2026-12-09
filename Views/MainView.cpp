@@ -3564,6 +3564,12 @@ void CMainView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 }
 
 
+// m_ccDECache sentinel for a column that was graded (a reading, a target and a
+// dE) but does not count toward the average (DEAverageRule::Counts: a black
+// target, or a dE that is not a number). Negative, so every reader that skips
+// "< 0.0" skips it; -1.0 stays "no dE here" (no reading or no target).
+static const double CC_DE_GRADED_UNCOUNTED = -2.0;
+
 CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aReference, CColor & aRefDocColor, double YWhiteRefDoc, int aComponentNum, int nCol, double Offset, bool isGS)
 {
 	CString str;
@@ -3780,8 +3786,9 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 					// re-aggregation (UpdateGrid). Valid dE only: a NaN dE (broken
 					// reading) stays at the -1 sentinel and is excluded there, where
 					// the classic accumulation above pushed a garbage running sum.
-					// A black target stays at the sentinel too: the cache holds
-					// exactly the columns DEAverageRule::Counts admits.
+					// A black target is excluded too: the cache's non-negative
+					// entries are exactly the columns DEAverageRule::Counts admits,
+					// and the others it grades are CC_DE_GRADED_UNCOUNTED (below).
 					if ( m_displayMode == 11 && nCol >= 1 && nCol <= (int)m_ccDECache.size() && DEAverageRule::Counts ( true, dE, ! bInAverage ) )
 					{
 						m_ccDECache[nCol-1] = dE;
@@ -3791,6 +3798,12 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 						m_ccDLCache[nCol-1] = isNan(dL) ? 0.0 : dL;
 						m_ccDCCache[nCol-1] = isNan(dC) ? 0.0 : dC;
 						m_ccDHCache[nCol-1] = isNan(dH) ? 0.0 : dH;
+					}
+					else if ( m_displayMode == 11 && nCol >= 1 && nCol <= (int)m_ccDECache.size() )
+					{
+						// Graded but not counted: UpdateGrid tells this page apart
+						// from one with nothing measured (DEAverageRule::FigureAbsent).
+						m_ccDECache[nCol-1] = CC_DE_GRADED_UNCOUNTED;
 					}
 
 					if (nCol == minCol)
@@ -5625,16 +5638,24 @@ void CMainView::UpdateGrid()
 			{
 				char	szBuf [ 256 ];
 				CString dEform;
+				// Columns graded this page: a counted dE, or graded but not
+				// counted (CC_DE_GRADED_UNCOUNTED); -1 is a column with no dE.
+				int nGraded = 0;
+				for ( int j = 0 ; j < (int)m_ccDECache.size () ; j ++ )
+					if ( m_ccDECache[j] >= 0.0 || m_ccDECache[j] == CC_DE_GRADED_UNCOUNTED )
+						nGraded ++;
 				if ( dEcnt > 0 )
 				{
 					dEavg_cc = dEavg / dEcntSafe;
 					dEmax_cc = dEmax;
 				}
-				else if ( bListNoWhite )
+				else if ( bListNoWhite || DEAverageRule::FigureAbsent ( nGraded, dEcnt ) )
 				{
-					// The user list with no white has no dE: the report's figure is
-					// absent ("No data", as before any measure), not the last one
-					// this page computed. Every other set keeps its last figure.
+					// The user list with no white has no dE, and a page whose graded
+					// patches none count (only black targets measured) has no
+					// average: the report's figure is absent ("No data", as before
+					// any measure), not the last one this page computed. A page with
+					// nothing graded keeps its last figure, as every set always has.
 					dEavg_cc = 0;
 					dEmax_cc = 0;
 				}

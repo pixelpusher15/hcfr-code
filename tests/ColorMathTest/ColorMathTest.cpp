@@ -13855,6 +13855,9 @@ static void RunT64()
 //   (e) The 10-row patch list of the report (white, black, five grays, red,
 //       cyan, blue) with its per-column dE as the grid prints them: the black
 //       row is left out, so 9 rows count, average 31.1 / 9, maximum 13.5.
+//   (f) FigureAbsent: graded patches but none counted -> absent; nothing
+//       graded, or any patch counted -> not absent. Includes a list whose only
+//       measured patch is its black target.
 //////////////////////////////////////////////////////////////////////////
 #include "../../libHCFR/DEAverageRule.h"
 
@@ -13949,6 +13952,35 @@ namespace T68Avg
         if (maxv != 13.5)
             Fail("T68(e) maximum = %.3f, expected 13.5", maxv);
     }
+
+    static void CheckFigureAbsent()
+    {
+        struct { const char * what; int graded, counted; bool expect; } rows[] = {
+            { "nothing graded",                 0,  0,  false },
+            { "graded, none counted",           3,  0,  true },
+            { "one graded, none counted",       1,  0,  true },
+            { "all graded counted",             3,  3,  false },
+            { "some graded counted",            10, 9,  false },
+        };
+        for (auto & r : rows)
+            if (DEAverageRule::FigureAbsent(r.graded, r.counted) != r.expect)
+                Fail("T68(f) FigureAbsent(%s) = %d, expected %d", r.what, !r.expect, r.expect);
+
+        // A patch list whose only measured patch is its black target (dE 0.4):
+        // one graded, none counted, so the figure is absent.
+        struct { double dE, targetY; } list[] = { { 0.4, 0.0 } };
+        int graded = 0, counted = 0;
+        for (auto & r : list)
+        {
+            graded++;
+            if (DEAverageRule::Counts(true, r.dE, DEAverageRule::IsBlackTarget(r.targetY)))
+                counted++;
+        }
+        if (graded != 1 || counted != 0)
+            Fail("T68(f) black-only list: graded %d counted %d, expected 1 and 0", graded, counted);
+        if (!DEAverageRule::FigureAbsent(graded, counted))
+            Fail("T68(f) black-only list: figure not absent");
+    }
 }
 
 static void RunT68()
@@ -13958,6 +13990,7 @@ static void RunT68()
     T68Avg::CheckGrayBlackSlot();
     T68Avg::CheckCounts();
     T68Avg::CheckPatchListExample();
+    T68Avg::CheckFigureAbsent();
 }
 
 #include "../../libHCFR/SweepShownRule.h"
