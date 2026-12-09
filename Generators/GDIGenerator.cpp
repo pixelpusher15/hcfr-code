@@ -4579,14 +4579,14 @@ static void MuriReadDvOutputSettings(int* hdr, int* gamut)
 // the frame declares (DolbyVisionTunnel::MurideoBlackCode). It used to be code 0 whatever the range:
 // with the page at 16 - 235 a settings Apply ended on code 0 (rig 2026-11-19 11:20:07), below the
 // black every patch of the run is drawn on.
-// The colour-space byte rewrites the device's cat-99 register (see MuriCmdRgbTriplet),
+// The color-space byte rewrites the device's cat-99 register (see MuriCmdRgbTriplet),
 // so it must be the one the device is in: the caller's when it knows it, else the device's own,
 // else the last one Apply recorded, else 0 - what an unconfigured session sends (see Init).
 // The depth byte follows the same order, ending at the page's level depth.
 static bool MuriSendBlackKnown(int csId, int depth)
 {
 	const bool lim = GetConfig()->GetProfileInt("GDIGenerator", "RGB_16_235", 1) != 0;
-	if (s_muriModel == 1)		// 0x006C has no depth or colour-space byte: 8-bit codes
+	if (s_muriModel == 1)		// 0x006C has no depth or color-space byte: 8-bit codes
 	{
 		const int k8 = DolbyVisionTunnel::MurideoBlackCode(lim, 0);
 		return SixGCmdRgbTriplet(k8, k8, k8, k8, k8, k8, 100);
@@ -6083,7 +6083,7 @@ static bool DvdoRunEndBlack(const CString& comPort, int colorSpace, int outputRa
 // gets outside Dolby Vision (PGenBlackCode). The colour-space byte rewrites the device's cat-99
 // register (see MuriCmdRgbTriplet), so it carries the session's id, exactly as the sweep's own
 // patches did, and the depth byte the sweep's depth.
-// The SIX-G gets its own 0x006C black (8-bit, no colour-space byte; see SixGCmdRgbTriplet).
+// The SIX-G gets its own 0x006C black (8-bit, no color-space byte; see SixGCmdRgbTriplet).
 // Returns false only when a patch HCFR sent may still be on the screen (s_muriPatchUp) and the
 // black could not be sent - the same contract as DvdoRunEndBlack, and the caller reports it the
 // same way. On serial a failed write gets one reopen and one more black: a handle that went

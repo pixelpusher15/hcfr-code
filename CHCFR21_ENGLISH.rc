@@ -4384,7 +4384,6 @@ BEGIN
     IDS_GEN_SIXG_DEPTH_12           "12 bit"
     IDS_GEN_SIXG_DEPTH_16           "16 bit"
     IDS_GEN_SIXG_STATUS_HDR_NAMED   "%s (DRM %d)"
-    IDS_GEN_SIXG_STATUS_16BIT       "16Bit"
     IDS_GEN_SERIAL_LINK_LOST        "The generator stopped responding on its serial port.\nReconnect it and choose Retry, or Cancel to stop the sequence."
     IDS_GEN_NETWORK_LINK_LOST       "The generator stopped responding on the network.\nCheck the connection and choose Retry, or Cancel to stop the sequence."
     IDS_GEN_PATCH_LOST_RUN_STOPPED  "The pattern did not reach the %s, so the continuous measures were stopped.\nCheck the connection to the generator, then start the measures again."

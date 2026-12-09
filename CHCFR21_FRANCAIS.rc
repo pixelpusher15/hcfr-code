@@ -4610,7 +4610,6 @@ BEGIN
     IDS_GEN_SIXG_DEPTH_12           "12 bits"
     IDS_GEN_SIXG_DEPTH_16           "16 bits"
     IDS_GEN_SIXG_STATUS_HDR_NAMED   "%s (DRM %d)"
-    IDS_GEN_SIXG_STATUS_16BIT       "16Bit"
     IDS_GEN_SERIAL_LINK_LOST        "Le générateur ne répond plus sur son port série.\nReconnectez-le puis choisissez Réessayer, ou Annuler pour arrêter la séquence."
     IDS_GEN_NETWORK_LINK_LOST       "Le générateur ne répond plus sur le réseau.\nVérifiez la connexion puis choisissez Réessayer, ou Annuler pour arrêter la séquence."
     IDS_GEN_PATCH_LOST_RUN_STOPPED  "La mire n'est pas parvenue au %s : les mesures en continu ont été arrêtées.\nVérifiez la connexion au générateur, puis relancez les mesures."

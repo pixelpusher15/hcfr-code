@@ -1488,7 +1488,7 @@ void CMuriSettingsDlg::OnFmtChange()
 }
 
 // While the Dolby Vision choice engages, the Color space (cat 0x70) and Dynamic range (cat
-// 0x6F) combos are greyed out - the pattern OnFmtChange uses for the range - and Apply sends
+// 0x6F) combos are grayed out - the pattern OnFmtChange uses for the range - and Apply sends
 // neither (OnApply). Dolby Vision needs cat 0x70 at 0 (BT.709): with it at 1 every color
 // measured wrong (rig 2026-11-19, bench traces/srcrange/hdrpreset-h1.txt), and the engage
 // itself now sets it to 0 and puts the found value back at Off (GDIGenerator.cpp,
@@ -1574,7 +1574,7 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	y += 15;
 	MK_LBL(m_lblDepth, LS(IDS_GEN_BIT_DEPTH)); MK_CB(m_depthCombo, IDC_MURI_DEPTH_COMBO, 60);
 	m_depthCombo.AddString(_T("8 bit")); m_depthCombo.AddString(_T("10 bit"));
-	if (sixG) { m_depthCombo.AddString(LS(IDS_GEN_SIXG_DEPTH_12)); m_depthCombo.AddString(LS(IDS_GEN_SIXG_DEPTH_16)); }	// SIX-G output deep colour (Table-8)
+	if (sixG) { m_depthCombo.AddString(LS(IDS_GEN_SIXG_DEPTH_12)); m_depthCombo.AddString(LS(IDS_GEN_SIXG_DEPTH_16)); }	// SIX-G output deep color (Table-8)
 	y += 15;
 	// Dolby Vision: Off, or the map mode, worded as the PGenerator dialog words it. The index
 	// is the stored setting (libHCFR/DolbyVisionTunnel.h, RunModeForSetting).
@@ -1706,7 +1706,7 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 // does not depend on this read: Apply reads the device again and sends what differs from it
 // (CGDIGenerator_MuriApplySettings) - the device can be changed while the dialog is open.
 // While the Dolby Vision choice engages, Color space and Dynamic range keep the stored values:
-// an engaged device holds cat 0x70 and 0x6F at 0 by HCFR's own doing, and the greyed combos show
+// an engaged device holds cat 0x70 and 0x6F at 0 by HCFR's own doing, and the grayed combos show
 // what applies when Dolby Vision is Off again (round 3) - an Off then compares them with what
 // its restore put back on the device.
 //
@@ -1806,7 +1806,7 @@ void CMuriSettingsDlg::OnApply()
 	int hdr   = Sel(m_hdrCombo);
 	int depth = Sel(m_depthCombo);	// 0=8bit,1=10bit -> cat100
 	int dv = m_dvCombo.GetCurSel(); if (dv < 0) dv = 0;
-	// Greyed out under an engaging Dolby Vision choice (OnDvChange): neither is sent nor recorded.
+	// Grayed out under an engaging Dolby Vision choice (OnDvChange): neither is sent nor recorded.
 	if (DolbyVisionTunnel::SettingEngages(dv)) { gamut = -1; hdr = -1; }
 	m_status.SetWindowText(LS(IDS_GEN_CONNECTING));
 	m_status.UpdateWindow();
@@ -1887,7 +1887,7 @@ void CMuriSettingsDlg::PersistTransport()
 // storeOut) - so the configuration records what the hardware is actually set to.
 //
 // The index is a bit position in the masks CGDIGenerator_MuriApplySettings fills in, so this
-// switch MUST stay in step with its kMuriApplyCat array: 0 timing (cat 97), 1 colour space
+// switch MUST stay in step with its kMuriApplyCat array: 0 timing (cat 97), 1 color space
 // (cat 99), 2 gamut (cat 112), 3 HDR mode (cat 111), 4 bit depth (cat 100). Reordering one
 // without the other would persist the wrong key for every setting, silently.
 void CMuriSettingsDlg::PersistSetting(int idx)
