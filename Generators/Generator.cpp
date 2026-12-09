@@ -498,6 +498,8 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	else range = quant.IsEmpty() ? outr : quant;
 
 	if (host.IsEmpty()) host = _T("-");
+	if (ver.IsEmpty()) ver = _T("-");
+	if (resval.IsEmpty()) resval = _T("-");
 	if (bd.IsEmpty()) bd = _T("-");
 	if (cs.IsEmpty()) cs = _T("-");
 	if (cf.IsEmpty()) cf = _T("-");
