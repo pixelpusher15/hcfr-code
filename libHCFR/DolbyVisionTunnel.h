@@ -756,6 +756,23 @@ namespace DolbyVisionTunnel
 		return n;
 	}
 
+	// The Dolby Vision black at the end of a run (GDIGenerator.cpp, CGDIGenerator_MuriDvOnRelease),
+	// as the normal Murideo run-end black (MuriRunEndBlack) and the DVDO's do it (Kyle,
+	// 2026-12-09): a black that did not go out - the device could not be reached, or the write
+	// failed - gets one reopen of the link and one more black; when that one does not go out
+	// either, the run's end reports it. A black that went out is done whatever the device
+	// answered: acknowledged, refused (the caller then restores) or not acknowledged.
+	// attempt: 0 for the first black, 1 for the one after the reopen. wentOut: the device was
+	// reached and the black's frames were sent. canReopen: there is a handle to replace (serial);
+	// the network transport is connectionless, so there a black that did not go out is reported
+	// at once, as on the normal path.
+	enum { DV_END_BLACK_DONE = 0, DV_END_BLACK_RETRY, DV_END_BLACK_NOT_SENT };
+	inline int DvEndBlackStep(int attempt, bool wentOut, bool canReopen)
+	{
+		if (wentOut) return DV_END_BLACK_DONE;
+		return (attempt == 0 && canReopen) ? DV_END_BLACK_RETRY : DV_END_BLACK_NOT_SENT;
+	}
+
 	// Bytes <-> upper-case hex, for the found state kept in the INI. out needs 2n + 1 chars.
 	inline void BytesToHex(const unsigned char* b, int n, char* out)
 	{

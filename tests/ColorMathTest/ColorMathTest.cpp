@@ -9103,6 +9103,35 @@ static void RunT55()
         if (MurideoFindAck(&reply[0], (int)reply.size(), 0x007C) != -1)
             Fail("T55 (y) the 0x0062 acknowledgment taken for a 0x007C one");
     }
+
+    // (z) the Dolby Vision black at the end of a run (DvEndBlackStep; Kyle, 2026-12-09): a
+    // black that did not go out gets one reopen and one more black on serial, and is then
+    // reported (Release's PostEndBlackNotSent), as the normal Murideo and DVDO run-end blacks
+    // are. One that went out - acknowledged, refused or not acknowledged - is done at once.
+    // The network transport has no handle to replace: reported at once, as on the normal path.
+    {
+        const int DONE = DV_END_BLACK_DONE, RETRY = DV_END_BLACK_RETRY, NOTSENT = DV_END_BLACK_NOT_SENT;
+        struct Eb { int attempt; bool wentOut, canReopen; int want; };
+        const Eb eb[] = {
+            { 0, true,  true,  DONE    },   // the first black went out (serial)
+            { 0, true,  false, DONE    },   // ... (network)
+            { 0, false, true,  RETRY   },   // not sent or not reachable, serial: reopen once
+            { 1, true,  true,  DONE    },   // the black after the reopen went out
+            { 1, false, true,  NOTSENT },   // nor after the reopen: reported
+            { 0, false, false, NOTSENT },   // network: no handle to replace, reported at once
+            { 1, false, false, NOTSENT },
+            { 2, false, true,  NOTSENT },   // never a second reopen
+        };
+        for (int k = 0; k < (int)(sizeof(eb) / sizeof(eb[0])); k++)
+        {
+            const int got = DvEndBlackStep(eb[k].attempt, eb[k].wentOut, eb[k].canReopen);
+            if (got != eb[k].want)
+                Fail("T55 (z) row %d (attempt %d, went out %d, can reopen %d): step %d, want %d",
+                     k, eb[k].attempt, (int)eb[k].wentOut, (int)eb[k].canReopen, got, eb[k].want);
+        }
+        if (DONE == RETRY || RETRY == NOTSENT || DONE == NOTSENT)
+            Fail("T55 (z) the end-black steps are not distinct");
+    }
 }
 
 //////////////////////////////////////////////////////////////////////////

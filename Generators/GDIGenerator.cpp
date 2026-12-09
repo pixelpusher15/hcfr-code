@@ -603,7 +603,7 @@ namespace
 namespace { bool DvdoOpen(const CString& comPort, int outputFormat, CString* fwOut, bool sendSetup); void DvdoClose(); }
 namespace { bool MuriConnect(bool useNet, const CString& ip, const CString& com, bool establish = false); void MuriDisconnect(); void MuriSetTcpPort(int port); void MuriClose(); }
 namespace { bool MuriDvEngage(int runMode, CString& msgOut); bool MuriDvLeaveForNormal(CString& msgOut, CString* noteOut = NULL); bool MuriDvIsEngaged(); }
-bool CGDIGenerator_MuriDvOnRelease();
+bool CGDIGenerator_MuriDvOnRelease(bool* blackNotSent);
 bool CGDIGenerator_MuriDvFullRangeNote(int dvSetting, BOOL b16_235, CString& msgOut, bool onlyIfNotShown);
 CString CGDIGenerator_MuriDvNoContainerText();	// the reference has no Dolby Vision container (below)
 static void MuriReadDvOutputSettings(int* hdr, int* gamut);	// cat 0x6F and 0x70; defined after MuriReadDevState
@@ -4124,12 +4124,17 @@ static bool MuriDvApplyChoice(int setting, CString& msgOut)
 // is the one the LIVE transport addresses (Release comes before the transport closes), else
 // the configured output's; either way the black and any restore go only to the device the
 // record was read from. A device that refuses the black is disengaged (restore, normal
-// black). Silent by ruling (no box at the end of a run); a failure is noted in the device
-// transcript. True when a device was engaged: the black (DV, or the normal one after a
-// refused DV black and its restore) is then this path's, and Release sends no normal-mode
-// run-end black on top of it, which would drop the sink out of Dolby Vision.
-bool CGDIGenerator_MuriDvOnRelease()
+// black); a refusal or a missing acknowledgment is noted in the device transcript only. A
+// black that did not go out (the device not reachable, or the write failed) gets one reopen
+// of the link and one more black, as the normal run-end black does (MuriRunEndBlack,
+// DolbyVisionTunnel::DvEndBlackStep); when that one does not go out either, *blackNotSent is
+// set and Release reports it (PostEndBlackNotSent) - the last patch may still be up. True when
+// a device was engaged: the black (DV, or the normal one after a refused DV black and its
+// restore) is then this path's, and Release sends no normal-mode run-end black on top of it,
+// which would drop the sink out of Dolby Vision.
+bool CGDIGenerator_MuriDvOnRelease(bool* blackNotSent)
 {
+	*blackNotSent = false;
 	CSingleLock lock ( &s_genSerialLock, TRUE );
 	int i = MuriDvFind(MuriDvKeyNow());
 	if (i < 0 || !s_muriDvDevs[i].engaged)
@@ -4137,11 +4142,33 @@ bool CGDIGenerator_MuriDvOnRelease()
 	if (i < 0 || !s_muriDvDevs[i].engaged || s_muriDvDevs[i].model != s_muriModel)
 		return false;
 	const MuriDvDevice d = s_muriDvDevs[i];
-	if (MuriDvKeyNow() != d.key)
-		MuriConnect(d.useNet, d.ip, d.com, true);
-	if (MuriDvKeyNow() != d.key)
-		return true;		// engaged but not reachable: a normal black could not get there either
-	const int st = MuriDvBlack(d.fullRange, d.container);
+	int st = DVSEND_NOT_SENT;
+	for (int attempt = 0; ; ++attempt)
+	{
+		if (attempt == 1)
+		{
+			MuriDisconnect();
+			Sleep(300);		// an immediate reopen can fail on a virtual COM driver (see MuriConnect)
+		}
+		if (MuriDvKeyNow() != d.key)
+			MuriConnect(d.useNet, d.ip, d.com, true);
+		const bool reached = (MuriDvKeyNow() == d.key);	// else a normal black could not get there either
+		st = reached ? MuriDvBlack(d.fullRange, d.container) : DVSEND_NOT_SENT;
+		const int step = DolbyVisionTunnel::DvEndBlackStep(attempt, st != DVSEND_NOT_SENT, !d.useNet);
+		if (step == DolbyVisionTunnel::DV_END_BLACK_RETRY)
+		{
+			MuriTraceNote(reached ? _T("Dolby Vision: the run-end black was not sent; reopening the link once")
+								  : _T("Dolby Vision: the engaged device was not reachable at the run's end; reopening the link once"));
+			continue;
+		}
+		if (step == DolbyVisionTunnel::DV_END_BLACK_NOT_SENT)
+		{
+			MuriTraceNote(_T("Dolby Vision: the run-end black did not go out; the last patch may still be up"));
+			*blackNotSent = true;
+			return true;
+		}
+		break;
+	}
 	if (st > 0)		// refused: the 0x007C, or the 0x0062 select after it
 	{
 		int kw = 0;
@@ -6102,8 +6129,12 @@ BOOL CGDIGenerator::Release(INT nbNext)
 	GetColorApp() -> SetPatternWindow ( NULL );
 	// Dolby Vision engaged: the end of a run, an abort and a disconnect all leave the DV
 	// black up, never a normal-mode black while DV is engaged (unattended-OLED rule).
-	const bool dvBlack = CGDIGenerator_MuriDvOnRelease();
+	bool dvBlackNotSent = false;
+	const bool dvBlack = CGDIGenerator_MuriDvOnRelease(&dvBlackNotSent);
 	if (dvBlack) s_muriPatchUp = false;	// the Dolby Vision black replaced whatever normal patch was up
+	// Not s_muriPatchUp even when that black did not go out: an owed normal-mode black would reach
+	// the device at its next open while it is still engaged. The black is reported instead.
+	if (dvBlackNotSent) PostEndBlackNotSent(CGDIGenerator_MuriModelName());
 	// Black first, while the transport is still up - see DvdoRunEndBlack. Keyed on the output the
 	// patches were routed to (DisplayRGBColor routes on the page's mode), so a GDI or madVR run
 	// never touches a wired device the user may have left showing a pattern of their own.
