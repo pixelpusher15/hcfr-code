@@ -356,6 +356,7 @@ void C3DColorView::AppendMeasure(const CColor & c, double whiteY, CColorReferenc
 	p.mcx = (float)mxyY[0]; p.mcy = (float)mxyY[1];
 	p.mYr = (float)( whiteY > 0.0 ? mxyY[2] / whiteY : mxyY[2] );
 	p.tcx = p.tcy = p.tYr = 0.0f;
+	p.gridLuma = false;
 
 	// A (near-)black measurement has no defined chromaticity (X+Y+Z ~ 0), so a
 	// chromaticity-based dE against it is meaningless -- it shows up as a bogus
@@ -431,6 +432,30 @@ void C3DColorView::AppendMeasure(const CColor & c, double whiteY, CColorReferenc
 		p.trueColor = RgbSwatch( markerTarget.GetRGBValue( activeRef ) );
 	}
 	m_points.push_back( p );
+}
+
+void C3DColorView::SetGridLuma(size_t nBefore, const CColor & c, const GridLumaRows & rows, bool grayRow)
+{
+	if ( m_points.size() <= nBefore )
+		return;	// AppendMeasure dropped the reading
+	ScenePoint & p = m_points.back();
+	wchar_t b[48];
+	p.gridLuma = true;
+	swprintf( b, 48, L"%.3f cd/m2", c.GetY() );
+	p.lumMeasured = b;
+	if ( rows.shown )
+	{
+		if ( grayRow )
+			swprintf( b, 48, L"%.3f cd/m2", rows.targetY );
+		else
+			swprintf( b, 48, L"%.1f %s", rows.targetY, rows.targetLux ? L"lux" : L"cd/m2" );
+		p.lumTarget = b;
+	}
+	if ( rows.shown && rows.hasDelta )
+	{
+		swprintf( b, 48, L"%S", rows.deltaL );
+		p.lumDelta = b;
+	}
 }
 
 // Diffuse-white luminance used to normalise the scene and scale reference
@@ -602,6 +627,11 @@ void C3DColorView::BuildScene()
 	const double markPerGrid = ( whiteY > 0.0 ) ? gsWhiteY / whiteY : 1.0;
 
 	n = pMeasure->GetGrayScaleSize();
+	// The gray pages' "Y target" row (SetGridLuma) takes UpdateGrid's offset:
+	// its fit is made whatever the gray handling, unlike gammaOffset below.
+	double lumGamma = GetConfig()->m_GammaRef, lumOffset = 0.0;
+	if ( n > 0 )
+		pDoc->ComputeGammaAndOffset( &lumGamma, &lumOffset, 1, 1, n, false );
 	double gammaOpt = 2.2, gammaOffset = 0.0;
 	if ( n > 0 && dEgray == 1 && gammaMode < 4 )
 		pDoc->ComputeGammaAndOffset( &gammaOpt, &gammaOffset, 1, 1, n, false );
@@ -641,8 +671,10 @@ void C3DColorView::BuildScene()
 		wchar_t lbl[48];
 		std::wstring grayFmt = LoadResWide( IDS_3D_GRAYPCT );
 		swprintf( lbl, 48, grayFmt.c_str(), (int)( pMeasure->GetGrayReadingLevel( GRAY_SERIES_GRAYSCALE, i ) + 0.5 ) );
+		const size_t nBeforeGray = m_points.size();
 		AppendMeasure( c, whiteY, ref, dET, markT, true, ywForDE, lbl, SRC_GRAY, i, 0, 0, -1.0,
 					   DEAverageRule::IsGraySeriesBlackSlot( true, i ) );
+		SetGridLuma( nBeforeGray, c, pMeasure->GetGridGrayLumaRow( 0, i + 1, lumOffset ), true );
 	}
 
 	// Near-black / near-white. These follow the SAME m_dE_gray convention as the
@@ -686,8 +718,10 @@ void C3DColorView::BuildScene()
 			markT.SetxyYValue( wChroma[0], wChroma[1], markRatio );
 			wchar_t lbl[48];
 			swprintf( lbl, 48, nb ? L"Near white #%d" : L"Near black #%d", i + 1 );
+			const size_t nBeforeNear = m_points.size();
 			AppendMeasure( c, whiteY, ref, dET, markT, true, ywForDE, lbl, nb ? SRC_NEARWHITE : SRC_NEARBLACK, i, 0, 0, -1.0,
 						   DEAverageRule::IsGraySeriesBlackSlot( nb == 0, i ) );
+			SetGridLuma( nBeforeNear, c, pMeasure->GetGridGrayLumaRow( nb ? 4 : 3, i + 1, lumOffset ), true );
 		}
 	}
 
@@ -794,11 +828,16 @@ void C3DColorView::BuildScene()
 			src  = SRC_PRIMEWHITE;
 			srcA = 0;
 		}
+		// The primaries page's luminance rows for the reading (the white column
+		// against a reference luminance of 1.0, as the page).
+		const GridLumaRows primRows = pMeasure->GetGridColorLumaRows( 1, nCol, c, ( i < 6 ) ? refC.GetLuminance() : 1.0 );
+		const size_t nBeforePrim = m_points.size();
 		if ( !c.isValid() || !refC.isValid() )
 		{
 			// AppendMeasure drops a no-data reading itself; a reading without a
 			// reference still plots, untargeted, as before.
 			AppendMeasure( c, primWhiteY, ref, refC, refC, false, primWhiteY, lbl, src, srcA );
+			SetGridLuma( nBeforePrim, c, primRows, false );
 			continue;
 		}
 		const PrimaryDENorm pn = pMeasure->GetPrimaryDENorm( yWhite, nCol );
@@ -825,6 +864,7 @@ void C3DColorView::BuildScene()
 		refMark.SetZ( refC.GetZ() * markScale );
 		AppendMeasure( c, primWhiteY, ref, refDE, refMark, false, deWhite, lbl, src, srcA, 0, 0, dE,
 					   DEAverageRule::IsBlackTarget( refDE.GetY() ) );
+		SetGridLuma( nBeforePrim, c, primRows, false );
 	}
 
 	// Saturation sweeps: plot EVERY measured stimulus level from the store, not
@@ -915,8 +955,12 @@ void C3DColorView::BuildScene()
 				wchar_t lbl[64];
 				swprintf( lbl, 64, L"%s %d%% sat @ %d%% stim", hueName[h], (int)( satRatio * 100.0 + 0.5 ), stimPct );
 				const double satItpDE = satItpFree ? ViewerItpWhiteFreeDE( set.sat[h][i], refC, itpRefScale, ref ) : -1.0;
+				const size_t nBeforeSat = m_points.size();
 				AppendMeasure( set.sat[h][i], whiteY, ref, refDE, refMark, false, satDEWhite, lbl, SRC_SAT, i, h, L, satItpDE,
 							   refDE.isValid() && DEAverageRule::IsBlackTarget( refDE.GetY() ) );
+				// The saturation page's luminance rows: this level's reference, the
+				// page's white (the grid shows the active level with the same rows).
+				SetGridLuma( nBeforeSat, set.sat[h][i], pMeasure->GetGridColorLumaRows( 5 + h, i + 1, set.sat[h][i], refC.GetLuminance() ), false );
 			}
 		}
 	}
@@ -960,6 +1004,9 @@ void C3DColorView::BuildScene()
 	// that half is derived rather than observed.
 	const double ccMarkScale = ( whiteY > 0.0 ) ? ccDEScale * ccDEWhite / whiteY
 												: ccNorm.markScale;
+	// The page's part of its luminance rows, once (the list point white is a
+	// walk of the list's rows; nothing in it depends on the column there).
+	const GridLumaPage ccLumaPage = pMeasure->GetGridLumaPage( 11, 1 );
 	for ( i = 0; i < n; i++ )
 	{
 		CColor c = pMeasure->GetCC24Sat( i );
@@ -967,6 +1014,9 @@ void C3DColorView::BuildScene()
 			continue;
 		CColor refC;
 		pMeasure->GetRefCC24Sat( i, refC );
+		// the reference luminance the page's luminance rows read, before the
+		// no-white rule below takes the target away
+		const double ccRefLuma = refC.GetLuminance();
 		if ( !ccHasWhite && !ccItpFree )
 			refC = noDataColor;	// no white: AppendMeasure gives no target, no dE
 		CColor refMark = refC, refDE = refC;
@@ -987,8 +1037,10 @@ void C3DColorView::BuildScene()
 		else
 			swprintf( lbl, 48, L"Color checker #%d", i + 1 );
 		const double ccItpDE = ccItpFree ? ViewerItpWhiteFreeDE( c, refC, ccItpRefScale, ref ) : -1.0;
+		const size_t nBeforeCC = m_points.size();
 		AppendMeasure( c, whiteY, ref, refDE, refMark, false, ccDEWhite, lbl, SRC_CC24, i, 0, 0, ccItpDE,
 					   refDE.isValid() && DEAverageRule::IsBlackTarget( refDE.GetY() ) );
+		SetGridLuma( nBeforeCC, c, pMeasure->GetGridColorLumaRows( ccLumaPage, 11, i + 1, c, ccRefLuma ), false );
 	}
 
 	// Free measures. Shared with the incremental UPD_FREEMEASUREAPPENDED path.
@@ -2037,11 +2089,33 @@ void C3DColorView::Render(const CRect& rc)
 			wchar_t line[4][96];
 			int nLines = 0;
 			swprintf( line[nLines++], 96, L"%s", S.label.c_str() );
-			swprintf( line[nLines++], 96, L"measured   x %.4f   y %.4f   Y %.1f%%", S.mcx, S.mcy, S.mYr * 100.0 );
+			// Luminance: the measures grid's figures for the reading where the
+			// point carries them (gridLuma; an empty one is a row the grid leaves
+			// empty), else the Y ratios against the scene white as before.
+			if ( S.gridLuma )
+				swprintf( line[nLines++], 96, L"measured   x %.4f   y %.4f   Y %s", S.mcx, S.mcy, S.lumMeasured.c_str() );
+			else
+				swprintf( line[nLines++], 96, L"measured   x %.4f   y %.4f   Y %.1f%%", S.mcx, S.mcy, S.mYr * 100.0 );
 			if ( S.hasTarget )
 			{
-				swprintf( line[nLines++], 96, L"target       x %.4f   y %.4f   Y %.1f%%", S.tcx, S.tcy, S.tYr * 100.0 );
-				swprintf( line[nLines++], 96, L"\x0394" L"E %.2f", S.dE );
+				if ( !S.gridLuma )
+					swprintf( line[nLines++], 96, L"target       x %.4f   y %.4f   Y %.1f%%", S.tcx, S.tcy, S.tYr * 100.0 );
+				else if ( !S.lumTarget.empty() )
+					swprintf( line[nLines++], 96, L"target       x %.4f   y %.4f   Y %s", S.tcx, S.tcy, S.lumTarget.c_str() );
+				else
+					swprintf( line[nLines++], 96, L"target       x %.4f   y %.4f", S.tcx, S.tcy );
+				if ( S.gridLuma && !S.lumDelta.empty() )
+					swprintf( line[nLines++], 96, L"\x0394" L"E %.2f   delta L %s", S.dE, S.lumDelta.c_str() );
+				else
+					swprintf( line[nLines++], 96, L"\x0394" L"E %.2f", S.dE );
+			}
+			else if ( S.gridLuma && !S.lumTarget.empty() )
+			{
+				// no target marker (no dE), but the grid still has its rows
+				if ( !S.lumDelta.empty() )
+					swprintf( line[nLines++], 96, L"Y target %s   delta L %s", S.lumTarget.c_str(), S.lumDelta.c_str() );
+				else
+					swprintf( line[nLines++], 96, L"Y target %s", S.lumTarget.c_str() );
 			}
 
 			// size the panel to its widest line

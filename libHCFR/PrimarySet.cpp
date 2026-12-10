@@ -25,6 +25,7 @@
 #include "DeltaEITP.h"	// DEItpRowIsDE
 #include <vector>
 #include <math.h>
+#include <stdio.h>
 
 bool PrimarySetRowCounts ( const CsvPatchRow & row, int color )
 {
@@ -453,4 +454,29 @@ bool PatchListPointDEShown ( bool listNoWhite, bool figureShown, bool whiteFree 
 	if ( ! ( listNoWhite && PatchListRowUsesWhite ( 3, false, false ) ) )
 		return figureShown;
 	return DEItpRowIsDE ( 3, false ) && figureShown && whiteFree;
+}
+
+void FormatGridDeltaL ( double measValue, double whiteValue, double refLuma, char * buf, int n )
+{
+	if ( buf == NULL || n <= 0 )
+		return;
+	const double d = measValue / whiteValue;
+	if ( fabs ( ( refLuma - d ) / refLuma ) < 0.001 )
+		_snprintf_s ( buf, n, _TRUNCATE, "=" );
+	else if ( d < refLuma )
+		_snprintf_s ( buf, n, _TRUNCATE, "-%.1f %%", 100.0 * ( refLuma - d ) / refLuma );
+	else
+		_snprintf_s ( buf, n, _TRUNCATE, "+%.1f %%", 100.0 * ( d - refLuma ) / refLuma );
+}
+
+double GridColorTargetY ( double whiteValue, double refLuma )
+{
+	return whiteValue * ( refLuma );
+}
+
+double GrayTargetYFromCurve ( int mode, double curve, double whiteY, double yblack )
+{
+	if ( mode >= 4 )
+		return ( mode == 5 ) ? curve * 100. : curve * whiteY;
+	return yblack + ( curve * ( whiteY - yblack ) );
 }
