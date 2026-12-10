@@ -21,6 +21,8 @@
 // set with the .ti3 export writer and reads it back through the in-tree CGATS reader.
 // T45 asserts that the #256 spectral-correction sync ends the same whichever comes
 // first, a measurement or the sensor sheet, and pins its rules.
+// T65 reads CSV files back through the export's own CSpreadSheet reader and pins
+// their row and column counts (#257: a header-only sheet read as 0 columns).
 // The .chc round-trip originally planned for the T7
 // slot needs app-level linkage and is deliberately still not in this console harness.
 
@@ -35,6 +37,7 @@
 #include "../../libHCFR/DeltaEITP.h"
 #include "../../libHCFR/DeltaEFormulaLabel.h"
 #include "../../Tools/spectro/cgats.h"
+#include "../../CSpreadSheet.h"
 
 #include <cstdio>
 #include <cstdarg>
@@ -14059,6 +14062,146 @@ static void RunT68()
     T68Avg::CheckFigureAbsent();
 }
 
+// T65 - CSV export read-back: CSpreadSheet column count (issue #257).
+// CExport::CheckExistingLayout and SaveColorCheckerSheet compare the existing
+// colorchecker CSV's GetTotalColumns() with the new header width (8 + 3 per Raw /
+// Stimulus option) and refuse an add on a mismatch. The text-file Open() used to
+// scan rows with a 0-based index into the 1-based ReadRow (0 = "next row"), so a
+// header-only file - what an export writes when the colorchecker was never
+// measured - counted 0 columns and every add was refused; the LAST row of a
+// longer file was never counted either. Files are written byte for byte as
+// CSpreadSheet::AddRow writes them: every cell quoted, joined by the separator.
+// Exact integer expectations; no tolerance.
+//////////////////////////////////////////////////////////////////////////
+namespace T65Csv
+{
+    static std::string TempPath(const char* name)
+    {
+        char dir[MAX_PATH];
+        DWORD n = GetTempPathA(MAX_PATH, dir);
+        return std::string((n > 0 && n < MAX_PATH) ? dir : ".\\") + name;
+    }
+
+    // One line of cols quoted cells "<tag>1";"<tag>2";...
+    static std::string Line(const char* tag, int cols, const char* sep)
+    {
+        std::string s;
+        for (int c = 1; c <= cols; c++)
+        {
+            char cell[32];
+            sprintf(cell, "\"%s%d\"", tag, c);
+            s += cell;
+            if (c != cols)
+                s += sep;
+        }
+        return s + "\r\n";
+    }
+
+    // widths[0] is the header; returns false (and reports) when the file cannot be written
+    static bool WriteCsv(const std::string& path, const int* widths, int nRows, const char* sep)
+    {
+        FILE* f = fopen(path.c_str(), "wb");
+        if (!f)
+        {
+            Fail("T65 cannot write %s", path.c_str());
+            return false;
+        }
+        for (int r = 0; r < nRows; r++)
+        {
+            std::string l = Line(r == 0 ? "h" : "v", widths[r], sep);
+            fwrite(l.data(), 1, l.size(), f);
+        }
+        fclose(f);
+        return true;
+    }
+
+    struct Case
+    {
+        const char* what;
+        const char* sep;
+        int nRows;
+        int widths[4];
+        long expectRows;
+        int expectCols;
+    };
+
+    static void CheckCounts()
+    {
+        const Case cases[] =
+        {
+            // the #257 file: colorchecker never measured, no options (8 columns)
+            { "header only, 8 columns",                    ";", 1, { 8 },          1, 8 },
+            // header only, Raw + Stimulus (8 + 3 + 3): must still read 14, so a
+            // no-option add against it stays refused (14 != 8)
+            { "header only, 14 columns (Raw+Stimulus)",    ";", 1, { 14 },         1, 14 },
+            { "header only, 11 columns, comma separator",  ",", 1, { 11 },         1, 11 },
+            // already right before the fix; kept as the regression floor
+            { "header + 1 row, 8 columns",                 ";", 2, { 8, 8 },       2, 8 },
+            { "header + 3 rows, 11 columns",               ";", 4, { 11, 11, 11, 11 }, 4, 11 },
+            // the widest row is the LAST one: the old scan never read it
+            { "header + 2 rows, last row widest",          ";", 3, { 8, 8, 11 },   3, 11 },
+        };
+        for (int k = 0; k < (int)(sizeof(cases) / sizeof(cases[0])); k++)
+        {
+            const Case& c = cases[k];
+            std::string path = TempPath("HCFR_T65.ColorCheckerSheet.csv");
+            if (!WriteCsv(path, c.widths, c.nRows, c.sep))
+                continue;
+            {
+                CSpreadSheet ss(path.c_str(), c.sep, false);
+                if (ss.GetTotalRows() != c.expectRows)
+                    Fail("T65 %s: GetTotalRows() = %ld, expected %ld", c.what, ss.GetTotalRows(), c.expectRows);
+                if ((int)ss.GetTotalColumns() != c.expectCols)
+                    Fail("T65 %s: GetTotalColumns() = %d, expected %d", c.what, (int)ss.GetTotalColumns(), c.expectCols);
+
+                // the header is still read whole, cell values unquoted
+                CStringArray names;
+                ss.GetFieldNames(names);
+                if ((int)names.GetSize() != c.widths[0])
+                    Fail("T65 %s: GetFieldNames() size = %d, expected %d", c.what, (int)names.GetSize(), c.widths[0]);
+                else if (names.GetAt(0) != "h1")
+                    Fail("T65 %s: first field name = '%s', expected 'h1'", c.what, (LPCTSTR)names.GetAt(0));
+
+                // an explicit read of every row still works after Open()
+                for (int r = 1; r <= c.nRows; r++)
+                {
+                    CRowArray row;
+                    if (!ss.ReadRow(row, r))
+                        Fail("T65 %s: ReadRow(%d) failed", c.what, r);
+                    else if ((int)row.GetSize() != c.widths[r - 1])
+                        Fail("T65 %s: ReadRow(%d) size = %d, expected %d", c.what, r, (int)row.GetSize(), c.widths[r - 1]);
+                }
+            }
+            remove(path.c_str());
+        }
+
+        // an empty file and a missing file: no rows, no columns
+        {
+            std::string path = TempPath("HCFR_T65.empty.csv");
+            FILE* f = fopen(path.c_str(), "wb");
+            if (f)
+                fclose(f);
+            {
+                CSpreadSheet ss(path.c_str(), ";", false);
+                if (ss.GetTotalRows() != 0 || ss.GetTotalColumns() != 0)
+                    Fail("T65 empty file: rows %ld, columns %d, expected 0, 0", ss.GetTotalRows(), (int)ss.GetTotalColumns());
+            }
+            remove(path.c_str());
+            {
+                CSpreadSheet ss(path.c_str(), ";", false);
+                if (ss.GetTotalRows() != 0 || ss.GetTotalColumns() != 0)
+                    Fail("T65 missing file: rows %ld, columns %d, expected 0, 0", ss.GetTotalRows(), (int)ss.GetTotalColumns());
+            }
+        }
+    }
+}
+
+static void RunT65()
+{
+    printf("T65 CSV export read-back column counts...\n");
+    T65Csv::CheckCounts();
+}
+
 #include "../../libHCFR/SweepShownRule.h"
 
 //////////////////////////////////////////////////////////////////////////
@@ -14304,6 +14447,7 @@ int main(int argc, char* argv[])
     RunT63();
     RunT64();
     RunT68();
+    RunT65();
     RunT71();
 
     if (g_failures)

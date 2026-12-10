@@ -1370,8 +1370,10 @@ bool CSpreadSheet::Open()
 					// Get total number of rows
 					m_dTotalRows = m_aRows.GetSize();
 
-					// Get the largest number of columns
-					for (int i = 0; i < m_aRows.GetSize(); i++)
+					// Get the largest number of columns. ReadRow is 1-based and treats
+					// row 0 as "the next row", so a 0-based scan skipped the last row and,
+					// on a header-only file, read nothing: 0 columns (#257).
+					for (int i = 1; i <= m_aRows.GetSize(); i++)
 					{
 						ReadRow(m_atempArray, i);
 						if (m_atempArray.GetSize() > m_dTotalColumns)

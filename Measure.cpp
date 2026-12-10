@@ -599,6 +599,7 @@ CMeasure::CMeasure()
 	m_OnOffBlack.SetXYZValue(PlaceholderOnOffBlack());	// a placeholder too (IsRawlessPlaceholder)
 	m_AnsiBlack=m_AnsiWhite=noDataColor;
 	m_CCStr = (CString)"";
+	m_bCCStrStale = FALSE;
 	SetInfoString((CString)"Calibration by: \r\nDisplay: \r\nNote: \r\n");
 	m_currentIndex = 0;
 	m_bIREScaleMode = GetConfig()->GetProfileInt("References","IRELevels",FALSE);
@@ -2214,6 +2215,12 @@ CString CMeasure::GetInfoString() const
 
 CString CMeasure::GetGeneratedInfoString() const
 {
+	if ( m_bCCStrStale )
+	{
+		// cleared before the rebuild, so a write landing during it raises it again
+		m_bCCStrStale = FALSE;
+		m_CCStr = GetCCStr ();
+	}
 	return m_CCStr + GetGrayGraphAnchorStr ();
 }
 
@@ -8282,6 +8289,7 @@ void CMeasure::FreeMeasurementAppended(int isPrimary, int last_minCol)
 				i = PATTERN_SIZE + 250 + 500 + last_minCol - 1;
 						m_cc24SatMeasureArray_master[i] = m_cc24SatMeasureArray[last_minCol - 1];
 			}
+			m_bCCStrStale = TRUE;	// the set may have gained its first reading
 			break;
 		}
 		m_isModified=TRUE;
@@ -8900,6 +8908,19 @@ CColor CMeasure::GetCC24Sat(int i)
 
 	return m_cc24SatMeasureArray_master[i + (iCC<=RANDOM250?(iCC * 100):(iCC==RANDOM500?PATTERN_SIZE+250:PATTERN_SIZE+250+500))];  //index increments by 100 until slot 19 (then 250 & 500 & user MAX_USER_CC_PATCH_SIZE & 2020_50)
 } 
+
+// The write-side mirror of GetCC24Sat (Measure.h). CC24MasterBandBase is the
+// offset GetCC24Sat's master read adds. A slot past the set's band is not
+// written to the master: it would land in the next set's band.
+void CMeasure::SetCC24SatShown ( int i, const CColor & aColor )
+{
+	SetCC24Sat ( i, aColor );
+	int iCC = GetConfig()->m_CCMode;
+	int j = i + CC24MasterBandBase ( iCC );
+	if ( i >= 0 && i < CC24MasterBandSize ( iCC ) && j < m_cc24SatMeasureArray_master.GetSize() )
+		m_cc24SatMeasureArray_master[j] = aColor;
+	m_bCCStrStale = TRUE;	// the set may have gained its first reading or lost its last
+}
 
 // An aborted color-checker sweep leaves its measured patches only in the live
 // array: SweepActiveGuard clears m_binMeasure on every early return, after

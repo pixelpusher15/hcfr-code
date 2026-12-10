@@ -1053,6 +1053,16 @@ void CColorHCFRConfig::ApplySettings(BOOL isStartupApply)
 		}
 	}
 
+	// Whether a page changed anything that the views show, decided now, before
+	// anything below can clear the pages' flags. The WM_SYSCOLORCHANGE broadcast
+	// below reaches every CMainView, whose OnSysColorChange runs UpdateGrid, and
+	// UpdateGrid calls SetPropertiesSheetValues, which resets the General,
+	// Appearance and Advanced pages' m_isModified. Read after the broadcast, the
+	// test at the end found nothing modified for a change on those pages, so no
+	// view was sent UPD_EVERYTHING: the grid was current from its own refresh,
+	// but the CIE chart, the graphs and the 3D viewer kept the old figures.
+	const BOOL bViewsNeedUpdate = ( m_generalPropertiesPage.m_isModified || m_referencesPropertiesPage.m_isModified || m_advancedPropertiesPage.m_isModified || m_appearancePropertiesPage.m_isWhiteModified || m_isModified || m_appearancePropertiesPage.m_isModified );
+
 	// Refresh the cached 10-bit-levels flag AFTER GetPropertiesSheetValues has
 	// applied m_bUse10bit from the Preferences page (else the change is one
 	// settings-apply stale).
@@ -1124,7 +1134,7 @@ void CColorHCFRConfig::ApplySettings(BOOL isStartupApply)
 		if(m_appearancePropertiesPage.m_isModified)// || m_generalPropertiesPage.m_isModified)	
 			AfxGetMainWnd()->SendMessage(WM_SYSCOLORCHANGE); // to update color changes 
 
-		if(m_generalPropertiesPage.m_isModified || m_referencesPropertiesPage.m_isModified || m_advancedPropertiesPage.m_isModified || m_appearancePropertiesPage.m_isWhiteModified || m_isModified || m_appearancePropertiesPage.m_isModified)	
+		if( bViewsNeedUpdate )
 		{
 			CDocEnumerator docEnumerator;	// Update all views of all docs
 			CDocument* pDoc;
