@@ -1,5 +1,33 @@
 #include "ArgyllMeterWrapper.h"
 #include "SpectralSample.h"
+#ifndef SALONEINSTLIB
+#define SALONEINSTLIB
+#endif
+#ifndef ENABLE_USB
+#define ENABLE_USB
+#endif
+#ifndef ENABLE_FAST_SERIAL
+#define ENABLE_FAST_SERIAL
+#endif
+#if defined(_WIN32) && !defined(NT)
+#define NT
+#endif
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable:4200)
+#include <winsock.h>
+#endif
+#include "numsup.h"
+#include "cgats.h"
+#include "xspect.h"
+#include "insttypes.h"
+#include "conv.h"
+#include "icoms.h"
+#include "inst.h"
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+#include <cstring>
 #include <stdexcept>
 #include <cppunit/config/SourcePrefix.h>
 #include <cppunit/extensions/HelperMacros.h>
@@ -23,6 +51,7 @@ class THIS_TEST_CASE : public CPPUNIT_NS::TestFixture
     CPPUNIT_TEST( correlationCsvRoundTrip );
     CPPUNIT_TEST( correlationCsvShortRowThrows );
     CPPUNIT_TEST( correlationCsvNormIsOne );
+    CPPUNIT_TEST( icomsAbiMatchesSpectroLib );
     CPPUNIT_TEST_SUITE_END();
 
 public:
@@ -156,6 +185,92 @@ protected:
         remove(csvPath);
         remove(ccssPath);
         CPPUNIT_ASSERT_DOUBLES_EQUAL( 1.0, norm, 0.0 );
+    }
+
+protected:
+    static instType mockGetItype(struct _inst *)
+    {
+        return instSpyder2024;
+    }
+
+    static inst_code mockGetSetOpt(struct _inst *, inst_opt_type, ...)
+    {
+        return inst_ok;
+    }
+
+    static void mockCapabilities(struct _inst *, inst_mode *cap1, inst2_capability *cap2, inst3_capability *cap3)
+    {
+        if (cap1) *cap1 = inst_mode_none;
+        if (cap2) *cap2 = inst2_none;
+        if (cap3) *cap3 = inst3_none;
+    }
+
+    static void mockDel(struct _inst *)
+    {
+    }
+
+    // Verify ArgyllMeterWrapper.lib and spectro.lib agree on struct _icoms layout
+    // (specifically offsetof(struct _icoms, log) across ENABLE_USB / ENABLE_FAST_SERIAL).
+    // Without ENABLE_USB in ArgyllMeterWrapper, m_meter->icom->log reads USB fields
+    // (vid/pid/ep[]) instead of a1log *log, crashing on non-zero USB metadata or
+    // silently failing to update icom->log.
+    void icomsAbiMatchesSpectroLib()
+    {
+        icompath fakePath;
+        std::memset(&fakePath, 0, sizeof(fakePath));
+        fakePath.name = (char *)"usb-abi-regression-test";
+        fakePath.dtype = instSpyder2024;
+        fakePath.dctype = (icom_type)(icomt_usb | icomt_instrument);
+        fakePath.vid = 0x085c;
+        fakePath.pid = 0x0a0b;
+        fakePath.nep = 2;
+
+        a1log *baseLog = new_a1log(NULL, 0, 0, NULL, NULL, NULL, NULL);
+        CPPUNIT_ASSERT( baseLog != NULL );
+
+        icoms *ic = new_icoms(&fakePath, baseLog);
+        CPPUNIT_ASSERT( ic != NULL );
+        CPPUNIT_ASSERT( ic->log != NULL );
+        CPPUNIT_ASSERT_EQUAL( 0, ic->log->verb );
+        CPPUNIT_ASSERT_EQUAL( 0, ic->log->debug );
+
+        // Populate USB endpoint descriptors with non-zero values so any ABI offset
+        // mismatch into the USB block dereferences non-NULL bytes instead of zero.
+        for (int i = 0; i < 32; ++i)
+        {
+            ic->ep[i].valid = 1;
+            ic->ep[i].addr = 0x81;
+            ic->ep[i].packetsize = 64;
+            ic->ep[i].type = ICOM_EP_TYPE_BULK;
+            ic->ep[i].ifaceno = 0;
+        }
+
+        _inst mockInst;
+        std::memset(&mockInst, 0, sizeof(mockInst));
+        mockInst.dtype = instSpyder2024;
+        mockInst.log = new_a1log(NULL, 0, 0, NULL, NULL, NULL, NULL);
+        mockInst.icom = ic;
+        mockInst.inited = 1;
+        mockInst.get_itype = &THIS_TEST_CASE::mockGetItype;
+        mockInst.get_set_opt = &THIS_TEST_CASE::mockGetSetOpt;
+        mockInst.capabilities = &THIS_TEST_CASE::mockCapabilities;
+        mockInst.del = &THIS_TEST_CASE::mockDel;
+
+        {
+            ArgyllMeterWrapper wrapper(&mockInst);
+            std::string err;
+            bool ok = wrapper.connectAndStartMeter(err, ArgyllMeterWrapper::DISPLAY, "Default", true, 0.0, false);
+            CPPUNIT_ASSERT( !ok );
+        }
+
+        CPPUNIT_ASSERT_EQUAL( 3, ic->log->verb );
+        CPPUNIT_ASSERT_EQUAL( 6, ic->log->debug );
+        CPPUNIT_ASSERT_EQUAL( 3, mockInst.log->verb );
+        CPPUNIT_ASSERT_EQUAL( 6, mockInst.log->debug );
+
+        del_a1log(mockInst.log);
+        ic->del(ic);
+        del_a1log(baseLog);
     }
 
 protected:

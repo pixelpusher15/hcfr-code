@@ -137,6 +137,11 @@ typedef struct _icompaths icompaths;
 typedef struct _icoms icoms;
 
 
+/* HCFR local: _usb_cancelt (usbio.h) and _icoms use amutex (CRITICAL_SECTION),
+   defined in conv.h. Include conv.h ahead of ENABLE_USB / usbio.h so C++
+   consumers (e.g. ArgyllMeterWrapper) compile cleanly with ENABLE_USB. */
+#include "conv.h"
+
 #ifdef ENABLE_USB
 
 struct usb_idevice;		/* Forward declarations */
@@ -364,12 +369,6 @@ void usb_init_cancel(usb_cancelt *p);
 void usb_uninit_cancel(usb_cancelt *p);
 void usb_reinit_cancel(usb_cancelt *p);
 #endif
-
-/* HCFR local: _icoms uses amutex (CRITICAL_SECTION), defined in conv.h. Ensure it
-   is available for C++ consumers (e.g. ArgyllMeterWrapper) that include icoms.h
-   without including conv.h first. conv.h is guarded, so this is a no-op when the
-   normal C build already included it ahead of icoms.h. */
-#include "conv.h"
 
 struct _icoms {
   /* Private: */

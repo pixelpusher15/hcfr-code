@@ -29,9 +29,15 @@
 #include <stdexcept>
 #include "libHCFR/SpectralCorrection.h"
 
-//#define SALONEINSTLIB
-//#define ENABLE_USB
+#ifndef SALONEINSTLIB
+#define SALONEINSTLIB
+#endif
+#ifndef ENABLE_USB
+#define ENABLE_USB
+#endif
+#ifndef ENABLE_FAST_SERIAL
 #define ENABLE_FAST_SERIAL
+#endif
 #if defined(_MSC_VER)
 #pragma warning(disable:4200)
 #include <winsock.h>
