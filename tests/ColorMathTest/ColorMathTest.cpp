@@ -7524,7 +7524,12 @@ static void RunT52()
 //   (f) legal black and the DV range note; the DoVi combo mapping;
 //   (g) the closing black is a full-field RECTANGLE patch, exact text;
 //   (h) the PGenerator address setting: blank is discovery, a dotted IPv4
-//       address is used without leading zeros, anything else is refused.
+//       address is used without leading zeros, anything else is refused;
+//   (i) a status query answered with an error is no value;
+//   (j) the PGenerator's own RGB range as the readout decides it, and the
+//       note on a device that reports Limited.
+//   (l) a reply's value through the parse step (ParseReplyValue, which
+//       PgenParseVal wraps): an error reply stays an error reply whole.
 //////////////////////////////////////////////////////////////////////////
 #include "../../libHCFR/PGenProtocol.h"
 
@@ -7753,6 +7758,173 @@ static void RunT53()
             Fail("T53 (h) an address into a too-small buffer not refused empty");
         if (AddressFromText("1.2.3.4", NULL, 0) != ADDR_INVALID)
             Fail("T53 (h) an address into no buffer not refused");
+    }
+
+    // (i) A status query answered with an error is no value (IsErrorValue).
+    {
+        const char* err[] = { "ERR", "ERR:Unknown command", " ERR", "ERR ", "ERR\r\n", "\tERR:Refused" };
+        for (int i = 0; i < (int)(sizeof(err) / sizeof(err[0])); i++)
+            if (!IsErrorValue(err[i]))
+                Fail("T53 (i) error reply %d not recognized", i);
+        const char* val[] = { "", "1", "2", "TedCalibrationDisk", "1.6", "1920x1080", "ERRATIC", "err", "Full", "OK", "0" };
+        for (int i = 0; i < (int)(sizeof(val) / sizeof(val[0])); i++)
+            if (IsErrorValue(val[i]))
+                Fail("T53 (i) value \"%s\" taken for an error reply", val[i]);
+        if (IsErrorValue(NULL))
+            Fail("T53 (i) no text taken for an error reply");
+    }
+
+    // (j) The PGenerator's own RGB range (ReportedRgbRange): the quant range decides
+    // where it is 1 or 2, else the output range text ("full" first, then "limit", any
+    // case); an error reply is no value. The note on Limited (LimitedRangeNoteDue) is due
+    // only for a device that reports Limited and only once; it takes no HCFR range, so it
+    // is due with HCFR at 16 - 235 and at 0 - 255 alike (maintainer, 2026-12-05).
+    {
+        static const struct { const char* quant; const char* outr; RgbRange want; } rr[] = {
+            { "1", "", RGB_RANGE_LIMITED }, { "2", "", RGB_RANGE_FULL },
+            { "1", "Full", RGB_RANGE_LIMITED }, { "2", "Limited", RGB_RANGE_FULL },
+            { "", "Full", RGB_RANGE_FULL }, { "", "Limited", RGB_RANGE_LIMITED },
+            { NULL, "FULL RANGE", RGB_RANGE_FULL }, { "", "limited (16-235)", RGB_RANGE_LIMITED },
+            { "", "full, not limited", RGB_RANGE_FULL },
+            { "ERR", "Limited", RGB_RANGE_LIMITED }, { "ERR:Unknown command", "Full", RGB_RANGE_FULL },
+            { "0", "Limited", RGB_RANGE_LIMITED }, { "3", "", RGB_RANGE_UNKNOWN },
+            { "", "", RGB_RANGE_UNKNOWN }, { NULL, NULL, RGB_RANGE_UNKNOWN },
+            { "ERR", "ERR", RGB_RANGE_UNKNOWN }, { "ERR", "ERR:limited not supported", RGB_RANGE_UNKNOWN },
+            { "", "auto", RGB_RANGE_UNKNOWN } };
+        for (size_t i = 0; i < sizeof(rr) / sizeof(rr[0]); i++)
+        {
+            const RgbRange got = ReportedRgbRange(rr[i].quant, rr[i].outr);
+            if (got != rr[i].want)
+                Fail("T53 (j) quant \"%s\" output \"%s\": range %d, expected %d (0 unknown, 1 full, 2 limited)",
+                     rr[i].quant ? rr[i].quant : "(none)", rr[i].outr ? rr[i].outr : "(none)", (int)got, (int)rr[i].want);
+        }
+        // index = deviceReportsLimited * 2 + alreadyShown
+        static const bool kLimNoteDue[4] = { false, false, true, false };
+        for (int c = 0; c < 4; c++)
+        {
+            const bool limited = (c & 2) != 0, shown = (c & 1) != 0;
+            if (LimitedRangeNoteDue(limited, shown) != kLimNoteDue[c])
+                Fail("T53 (j) limited-range note: limited=%d shown=%d should %sbe due",
+                     (int)limited, (int)shown, kLimNoteDue[c] ? "" : "not ");
+        }
+        // A device that answers both range queries with an error reports no range: no note.
+        if (LimitedRangeNoteDue(ReportedRgbRange("ERR", "ERR") == RGB_RANGE_LIMITED, false))
+            Fail("T53 (j) error replies to both range queries gave a limited-range note");
+        if (!LimitedRangeNoteDue(ReportedRgbRange("1", "ERR") == RGB_RANGE_LIMITED, false))
+            Fail("T53 (j) quant range 1 with an error output range gave no limited-range note");
+        if (LimitedRangeNoteDue(ReportedRgbRange("2", "Limited") == RGB_RANGE_LIMITED, false))
+            Fail("T53 (j) quant range 2 (Full) gave a limited-range note");
+
+        // A YCbCr output is limited range by its format, so Limited there is no RGB range
+        // choice and gets no note and no row mark (maintainer, 2026-12-08). Color format 0
+        // is RGB, any other number is YCbCr; no value or an error reply is taken as RGB.
+        static const struct { const char* fmt; bool ycc; } cfm[] = {
+            { "0", false }, { "1", true }, { "2", true }, { "3", true }, { "00", false },
+            { "", false }, { NULL, false }, { "ERR", false }, { "ERR:Unknown command", false },
+            { "RGB", false }, { "1x", false } };
+        for (size_t i = 0; i < sizeof(cfm) / sizeof(cfm[0]); i++)
+        {
+            const char* nm = cfm[i].fmt ? cfm[i].fmt : "(none)";
+            if (YCbCrColorFormat(cfm[i].fmt) != cfm[i].ycc)
+                Fail("T53 (j) color format \"%s\" should %sread as YCbCr", nm, cfm[i].ycc ? "" : "not ");
+            if (ReportsLimitedRgb(RGB_RANGE_LIMITED, cfm[i].fmt) != !cfm[i].ycc)
+                Fail("T53 (j) Limited with color format \"%s\" should %sbe marked", nm, cfm[i].ycc ? "not " : "");
+            if (ReportsLimitedRgb(RGB_RANGE_FULL, cfm[i].fmt) || ReportsLimitedRgb(RGB_RANGE_UNKNOWN, cfm[i].fmt))
+                Fail("T53 (j) a range that is not Limited was marked with color format \"%s\"", nm);
+        }
+        // The two devices as captured: a PGenerator 1.6 set to Limited (quant 1, RGB) is
+        // marked; a Rampecho 3.0 in low-latency Dolby Vision (quant 1, YCbCr 4:2:2) and in
+        // YCbCr 4:4:4 SDR is not; its standard Dolby Vision (quant 2, RGB) is not either.
+        if (!LimitedRangeNoteDue(ReportsLimitedRgb(ReportedRgbRange("1", "Limited"), "0"), false))
+            Fail("T53 (j) Limited on an RGB output gave no limited-range note");
+        if (LimitedRangeNoteDue(ReportsLimitedRgb(ReportedRgbRange("1", ""), "2"), false))
+            Fail("T53 (j) Limited on a YCbCr 4:2:2 output gave a limited-range note");
+        if (LimitedRangeNoteDue(ReportsLimitedRgb(ReportedRgbRange("1", ""), "1"), false))
+            Fail("T53 (j) Limited on a YCbCr 4:4:4 output gave a limited-range note");
+        if (LimitedRangeNoteDue(ReportsLimitedRgb(ReportedRgbRange("2", ""), "0"), false))
+            Fail("T53 (j) Full on an RGB output gave a limited-range note");
+    }
+
+    // (k) The readout's Dynamic range row in Dolby Vision names the transport a device
+    // reports ("lldv" or "standard", any case); no value, an error reply or anything else
+    // leaves it at "Dolby Vision".
+    {
+        static const struct { const char* tr; const char* want; } dt[] = {
+            { "lldv", "Dolby Vision, low latency" }, { "LLDV", "Dolby Vision, low latency" },
+            { "standard", "Dolby Vision, standard" }, { "Standard", "Dolby Vision, standard" },
+            { "", "Dolby Vision" }, { NULL, "Dolby Vision" }, { "ERR", "Dolby Vision" },
+            { "ERR:Unknown command", "Dolby Vision" }, { "ERR:lldv not supported", "Dolby Vision" },
+            { "1", "Dolby Vision" }, { "auto", "Dolby Vision" } };
+        for (size_t i = 0; i < sizeof(dt) / sizeof(dt[0]); i++)
+        {
+            const char* got = DoviStatusText(dt[i].tr);
+            if (got == NULL || strcmp(got, dt[i].want) != 0)
+                Fail("T53 (k) transport \"%s\": row \"%s\", expected \"%s\"",
+                     dt[i].tr ? dt[i].tr : "(none)", got ? got : "(null)", dt[i].want);
+        }
+    }
+
+    // (l) A reply's value through the parse step every status read takes
+    // (ParseReplyValue; Generator.cpp PgenParseVal wraps it), with the real query
+    // names. An error reply is kept whole, so IsErrorValue still sees it and its reason
+    // is never read as a value: "ERR:limited not supported" is no Limited range,
+    // "ERR:lldv not supported" no low-latency transport, "ERR:Unknown command" no host
+    // name. Every other reply parses as before: "<name>:" first, then a leading "OK:",
+    // then the last ':', then the whole text, each without blanks, the reply cut at its
+    // first control character. "<name>:ERR" and "OK:ERR" give "ERR", an error value.
+    {
+        static const struct { const char* resp; const char* name; const char* want; } pv[] = {
+            // error replies, kept whole
+            { "ERR:limited not supported", "GET_OUTPUT_RANGE", "ERR:limited not supported" },
+            { "ERR:lldv not supported", "GET_PGENERATOR_CONF_DV_TRANSPORT", "ERR:lldv not supported" },
+            { "ERR:Unknown command", "GET_HOSTNAME", "ERR:Unknown command" },
+            { " ERR:Refused\r\n", "GET_PGENERATOR_CONF_RGB_QUANT_RANGE", "ERR:Refused" },
+            { "ERR", "GET_HOSTNAME", "ERR" },
+            { "ERR\r\n", "GET_PGENERATOR_VERSION", "ERR" },
+            // an error after the name or after OK: the error value itself
+            { "GET_HOSTNAME:ERR", "GET_HOSTNAME", "ERR" },
+            { "OK:ERR", "GET_OUTPUT_RANGE", "ERR" },
+            { "OK:ERR:Refused", "GET_PGENERATOR_CONF_COLOR_FORMAT", "ERR:Refused" },
+            // normal replies, as before
+            { "OK:value", "GET_HOSTNAME", "value" },
+            { "GET_HOSTNAME:pgenerator", "GET_HOSTNAME", "pgenerator" },
+            { "OK:GET_PGENERATOR_VERSION:1.6", "GET_PGENERATOR_VERSION", "1.6" },
+            { "a:b:value", "GET_MODE", "value" },
+            { "OK:2\r\n", "GET_PGENERATOR_CONF_RGB_QUANT_RANGE", "2" },
+            { "GET_MODE:1920x1080 60Hz\rtrailing", "GET_MODE", "1920x1080 60Hz" },
+            { "   OK:  Full  ", "GET_OUTPUT_RANGE", "Full" },
+            { "  GET_RESOLUTION:  1920x1080 \n", "GET_RESOLUTION", "1920x1080" },
+            { "plain text", "GET_HOSTNAME", "plain text" },
+            { "ERRATIC:x", "GET_HOSTNAME", "x" },
+            { "OK:", "GET_HOSTNAME", "" },
+            { "GET_HOSTNAME:", "GET_HOSTNAME", "" },
+            { "", "GET_HOSTNAME", "" },
+            { "   \r\n", "GET_HOSTNAME", "" },
+            { "\r\nOK:1", "GET_HOSTNAME", "" },
+            { NULL, "GET_HOSTNAME", "" },
+            { "x:y:z", NULL, "y:z" } };
+        for (size_t i = 0; i < sizeof(pv) / sizeof(pv[0]); i++)
+        {
+            const std::string got = ParseReplyValue(pv[i].resp, pv[i].name);
+            if (got != pv[i].want)
+                Fail("T53 (l) reply %d to %s: value \"%s\", expected \"%s\"", (int)i,
+                     pv[i].name ? pv[i].name : "(no name)", got.c_str(), pv[i].want);
+        }
+        // What the callers then decide from the parsed value.
+        if (!IsErrorValue(ParseReplyValue("GET_HOSTNAME:ERR", "GET_HOSTNAME").c_str())
+            || !IsErrorValue(ParseReplyValue("OK:ERR", "GET_OUTPUT_RANGE").c_str())
+            || !IsErrorValue(ParseReplyValue("ERR:Unknown command", "GET_HOSTNAME").c_str()))
+            Fail("T53 (l) an error reply parsed into a value IsErrorValue does not recognize");
+        if (ReportedRgbRange("", ParseReplyValue("ERR:limited not supported", "GET_OUTPUT_RANGE").c_str()) != RGB_RANGE_UNKNOWN)
+            Fail("T53 (l) \"ERR:limited not supported\" to GET_OUTPUT_RANGE read as a range");
+        if (ReportedRgbRange(ParseReplyValue("ERR:1", "GET_PGENERATOR_CONF_RGB_QUANT_RANGE").c_str(), "") != RGB_RANGE_UNKNOWN)
+            Fail("T53 (l) \"ERR:1\" to GET_PGENERATOR_CONF_RGB_QUANT_RANGE read as a range");
+        if (strcmp(DoviStatusText(ParseReplyValue("ERR:lldv not supported", "GET_PGENERATOR_CONF_DV_TRANSPORT").c_str()), "Dolby Vision") != 0)
+            Fail("T53 (l) \"ERR:lldv not supported\" to GET_PGENERATOR_CONF_DV_TRANSPORT named a transport");
+        if (YCbCrColorFormat(ParseReplyValue("ERR:2", "GET_PGENERATOR_CONF_COLOR_FORMAT").c_str()))
+            Fail("T53 (l) \"ERR:2\" to GET_PGENERATOR_CONF_COLOR_FORMAT read as YCbCr");
+        if (ReportedRgbRange("", ParseReplyValue("OK:Limited\r\n", "GET_OUTPUT_RANGE").c_str()) != RGB_RANGE_LIMITED)
+            Fail("T53 (l) \"OK:Limited\" to GET_OUTPUT_RANGE not read as Limited");
     }
 }
 

@@ -2322,6 +2322,8 @@
 // 60305 is taken on another branch. PGenerator address setting:
 #define IDS_PGEN_ADDR_LABEL              60306
 #define IDS_PGEN_ADDR_NOANSWER           60307
+#define IDS_PGEN_LIMITED_RANGE           60308
+#define IDS_PGEN_LIMITED_ROW             60309
 #define IDC_PROFILE_PANE                1558
 #define IDC_COMBO_DE_TOLERANCE          1549
 #define IDC_COMBO_UPDATE_RING           1550

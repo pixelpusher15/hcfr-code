@@ -5414,10 +5414,15 @@ BOOL CGDIGenerator::DisplayRGBColor( const ColorRGBDisplay& clr , MeasureType nP
 	if ( nPatternType == MT_PRIMARY || nPatternType == MT_SECONDARY || nPatternType == MT_SAT_RED || nPatternType == MT_SAT_GREEN || nPatternType == MT_SAT_BLUE || nPatternType == MT_SAT_YELLOW || nPatternType == MT_SAT_CYAN || nPatternType == MT_SAT_MAGENTA || nPatternType == MT_ACTUAL)
 		do_Intensity = true;
 	// Intensity is SDR-only (Measure.cpp's note: the dimming cancels only in a
-	// measured-white ratio, and PQ/HLG targets are absolute). The settings page
-	// forces it to 100 only when OK'd in PQ, so a value set in SDR survives a
-	// switch to HDR -- ignore it here, where every sweep goes through.
-	if ( GetConfig()->m_GammaOffsetType == 5 || GetConfig()->m_GammaOffsetType == 7 )
+	// measured-white ratio, and PQ/HLG/Dolby Vision targets are absolute). The
+	// settings page forces it to 100 only when OK'd in PQ, so a value set in SDR
+	// survives a switch to HDR -- ignore it here, where every sweep goes through.
+	// Dolby Vision (8, 9) too: its stimulus is the one requested, and a dimmed
+	// p_clr - one ulp off clr even at Intensity 100 - would leave a codeless
+	// record (madVR, Chromecast, the Murideo DV tunnel) that cannot be re-keyed
+	// below, so the reading would be stamped as not displayed.
+	if ( GetConfig()->m_GammaOffsetType == 5 || GetConfig()->m_GammaOffsetType == 7
+		 || GetConfig()->m_GammaOffsetType == 8 || GetConfig()->m_GammaOffsetType == 9 )
 		do_Intensity = false;
 
 	p_clr[0] = clr[0] * m_displayWindow.m_Intensity / 100;

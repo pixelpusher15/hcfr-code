@@ -37,6 +37,7 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <string>
 
 namespace PGenProtocol
 {
@@ -64,6 +65,23 @@ namespace PGenProtocol
 	inline bool DoviFullRangeNoteDue(bool dolbyVision, bool limitedRange, bool alreadyShown)
 	{
 		return dolbyVision && !limitedRange && !alreadyShown;
+	}
+
+	// A PGenerator whose own RGB range is Limited (ReportedRgbRange) converts what HCFR sends
+	// from full to limited range itself. With HCFR's pattern range at 16 - 235 the levels are
+	// then compressed twice (measured 2026-09-22: black 16 went out as 30, white 235 landed
+	// near 82% of peak); with 0 - 255 the signal is in range, but the codes HCFR records on
+	// each reading's wire stamp are not the codes on the wire. Either way the device belongs
+	// on Full with HCFR choosing the range, so the rule does not take HCFR's range. It informs
+	// only: nothing is refused, and HCFR never changes the device's range. The note at a
+	// measurement's start (IDS_PGEN_LIMITED_RANGE) is due once a session, for a device that
+	// reports Limited on an RGB output (ReportsLimitedRgb); one that reports Full or no range
+	// gets none, and neither does one that sends YCbCr, where limited range is the format's
+	// own and not a setting to change. The generator page's readout marks its Signal range
+	// row (IDS_PGEN_LIMITED_ROW) in the same case.
+	inline bool LimitedRangeNoteDue(bool deviceReportsLimited, bool alreadyShown)
+	{
+		return deviceReportsLimited && !alreadyShown;
 	}
 
 	enum ExecReply { EXEC_EMPTY = 0, EXEC_PID, EXEC_NOT_EXECUTED, EXEC_OTHER };
@@ -297,6 +315,139 @@ namespace PGenProtocol
 	// ADDR_FIXED ("010" is octal 8 to inet_addr) and "" otherwise; an out buffer too small
 	// for the address (16 bytes always suffice) reads as ADDR_INVALID.
 	enum AddressKind { ADDR_AUTO = 0, ADDR_FIXED, ADDR_INVALID };
+
+	// A status query a device does not implement is answered with an error, not a
+	// value: a bare "ERR" (seen 2026-12-05 from a device speaking part of the protocol:
+	// version and resolution answered, host name and the output configuration not) or
+	// "ERR:<reason>". Such a parsed value is no value; the readout shows it as missing
+	// instead of printing "ERR" as a host name or "ERR-bit" as a bit depth. Leading
+	// blanks are skipped; "ERR" must be the whole word ("ERRATIC" is a value).
+	inline bool IsErrorValue(const char* v)
+	{
+		if (!v) return false;
+		while (*v == ' ' || *v == '\t') v++;
+		if (strncmp(v, "ERR", 3) != 0) return false;
+		const char c = v[3];
+		return c == 0 || c == ':' || c == ' ' || c == '\t' || c == '\r' || c == '\n';
+	}
+
+	// The value of one port-85 reply, as every status and conf read takes it
+	// (Generator.cpp PgenParseVal). The reply is cut at its first control character (the
+	// frame's CR / LF) and stripped of leading and trailing blanks; then the value is the
+	// text after "<name>:" (name is the query, e.g. "GET_OUTPUT_RANGE"), else after a
+	// leading "OK:", else after the last ':', else the whole text, each stripped of blanks.
+	// An error reply (IsErrorValue: "ERR", "ERR:<reason>") is returned whole, before any
+	// of those colon rules: cut at its colon, "ERR:limited not supported" read as a Limited
+	// range and "ERR:Unknown command" as a host name. "<name>:ERR" and "OK:ERR" still
+	// give "ERR", which IsErrorValue recognizes. No reply (NULL) is "".
+	inline void TrimReplyBlanks(std::string& s)
+	{
+		const size_t b = s.find_first_not_of(' ');
+		if (b == std::string::npos) { s.clear(); return; }
+		s.erase(s.find_last_not_of(' ') + 1);
+		s.erase(0, b);
+	}
+	inline std::string ParseReplyValue(const char* resp, const char* name)
+	{
+		if (!resp) return std::string();
+		size_t len = 0;
+		while (resp[len] != 0 && (unsigned char)resp[len] >= 0x20) len++;
+		std::string r(resp, len);
+		TrimReplyBlanks(r);
+		if (IsErrorValue(r.c_str())) return r;
+		std::string v;
+		const std::string key = std::string(name ? name : "") + ":";
+		const size_t idx = r.find(key);
+		if (idx != std::string::npos) v = r.substr(idx + key.size());
+		else if (r.compare(0, 3, "OK:") == 0) v = r.substr(3);
+		else
+		{
+			const size_t c = r.rfind(':');
+			if (c == std::string::npos) return r;
+			v = r.substr(c + 1);
+		}
+		TrimReplyBlanks(v);
+		return v;
+	}
+
+	// s contains lowerWord (lower case), compared without regard to ASCII case.
+	inline bool ContainsNoCase(const char* s, const char* lowerWord)
+	{
+		if (!s || !lowerWord || !*lowerWord) return false;
+		const size_t n = strlen(lowerWord);
+		for (; *s; s++)
+		{
+			size_t i = 0;
+			for (; i < n && s[i]; i++)
+			{
+				char c = s[i];
+				if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+				if (c != lowerWord[i]) break;
+			}
+			if (i == n) return true;
+		}
+		return false;
+	}
+
+	// The RGB quantization range a PGenerator reports for its own HDMI output, as the status
+	// readout's Signal range row decides it: the GET_PGENERATOR_CONF_RGB_QUANT_RANGE value
+	// where it is one (2 = Full: the device passes HCFR's codes through; 1 = Limited: the
+	// device converts from full to limited range itself), else the GET_OUTPUT_RANGE text
+	// ("full", then "limit", in any case). A missing value, an error reply (IsErrorValue) or
+	// anything else is RGB_RANGE_UNKNOWN.
+	enum RgbRange { RGB_RANGE_UNKNOWN = 0, RGB_RANGE_FULL, RGB_RANGE_LIMITED };
+	inline RgbRange ReportedRgbRange(const char* quantRange, const char* outputRange)
+	{
+		if (quantRange && !IsErrorValue(quantRange))
+		{
+			if (strcmp(quantRange, "1") == 0) return RGB_RANGE_LIMITED;
+			if (strcmp(quantRange, "2") == 0) return RGB_RANGE_FULL;
+		}
+		if (outputRange && !IsErrorValue(outputRange))
+		{
+			if (ContainsNoCase(outputRange, "full")) return RGB_RANGE_FULL;
+			if (ContainsNoCase(outputRange, "limit")) return RGB_RANGE_LIMITED;
+		}
+		return RGB_RANGE_UNKNOWN;
+	}
+	// The device's output is YCbCr: a GET_PGENERATOR_CONF_COLOR_FORMAT value other than 0
+	// (0 = RGB, 1 = YCbCr 4:4:4, 2 = YCbCr 4:2:2). A YCbCr signal is limited range by its
+	// format - there is no Full to choose - so Limited there is not the user's RGB range
+	// choice (a Rampecho 3.0 reports quant range 1 in every YCbCr state, low-latency Dolby
+	// Vision included). A missing value, an error reply or anything that is not a number is
+	// not YCbCr: a device that reports no color format is taken to send RGB.
+	inline bool YCbCrColorFormat(const char* colorFormat)
+	{
+		if (!colorFormat || !colorFormat[0] || IsErrorValue(colorFormat)) return false;
+		bool nonZero = false;
+		for (const char* p = colorFormat; *p; p++)
+		{
+			if (*p < '0' || *p > '9') return false;
+			if (*p != '0') nonZero = true;
+		}
+		return nonZero;
+	}
+	// The case the limited-range note and the readout's row mark are for: the device reports
+	// Limited and sends RGB.
+	inline bool ReportsLimitedRgb(RgbRange range, const char* colorFormat)
+	{
+		return range == RGB_RANGE_LIMITED && !YCbCrColorFormat(colorFormat);
+	}
+	// The readout's Dynamic range row of a generator in Dolby Vision. It names the transport
+	// where the device reports one (GET_PGENERATOR_CONF_DV_TRANSPORT of a Rampecho 3.0:
+	// "lldv" or "standard", any case), because the two put different signals on the wire
+	// (low latency: 12-bit YCbCr 4:2:2 limited; standard: 8-bit RGB full) and HCFR does not
+	// choose between them: the device keeps the transport set on its own page. A device that
+	// reports none (PGenerator 1.6: an error reply), or anything else, is "Dolby Vision".
+	inline const char* DoviStatusText(const char* dvTransport)
+	{
+		if (dvTransport && !IsErrorValue(dvTransport))
+		{
+			if (ContainsNoCase(dvTransport, "lldv")) return "Dolby Vision, low latency";
+			if (ContainsNoCase(dvTransport, "standard")) return "Dolby Vision, standard";
+		}
+		return "Dolby Vision";
+	}
 	inline AddressKind AddressFromText(const char* text, char* out, size_t cbOut)
 	{
 		if (out && cbOut) out[0] = 0;

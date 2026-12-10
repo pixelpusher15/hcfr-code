@@ -4391,6 +4391,8 @@ BEGIN
     IDS_GEN_END_BLACK_NOT_SENT      "HCFR could not reach the %s to show black at the end of the run, so the last pattern may still be on the screen.\nReconnect the generator and show a black pattern, or turn the display off."
     IDS_PGEN_ADDR_LABEL             "PGenerator address (blank = automatic):"
     IDS_PGEN_ADDR_NOANSWER          "No PGenerator answered at %s.\nCheck the address in PGenerator settings, or leave it blank to find the PGenerator automatically."
+    IDS_PGEN_LIMITED_RANGE          "The PGenerator's signal range is set to Limited: it converts what HCFR sends from full to limited range itself, while HCFR already chooses the pattern range (16 - 235 or 0 - 255). With HCFR's 16 - 235 the levels are compressed twice: black 16 goes out as 30 and white 235 as 218. With 0 - 255 the signal is in range, but the codes HCFR records for each reading are not the codes actually sent. Set Signal range to Full in PGenerator settings."
+    IDS_PGEN_LIMITED_ROW            "Limited - use Full"
     IDS_GEN_MURI_DV_STATE_ON        "Engaged, %s"
     IDS_GEN_MURI_DV_STATE_OFF       "Not engaged"
     IDS_DEVICE_UNVERIFIED           " (unverified)"

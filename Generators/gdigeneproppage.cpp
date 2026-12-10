@@ -885,7 +885,10 @@ void CGDIGenePropPage::Relayout()
 	// --- enable/state rules (preserve the original behavior) ---
 	CheckRadioButton(IDC_RGBLEVEL_RADIO1, IDC_RGBLEVEL_RADIO2, IDC_RGBLEVEL_RADIO1 + (m_b16_235 ? 1 : 0));
 
-	BOOL intensityOn = !(GetConfig()->m_GammaOffsetType == 5 || GetConfig()->m_GammaOffsetType == 7);
+	// Window Intensity is not applied under PQ, HLG or Dolby Vision (8, 9):
+	// CGDIGenerator::DisplayRGBColor sends the requested stimulus there.
+	const int eotfForIntensity = GetConfig()->m_GammaOffsetType;
+	BOOL intensityOn = !(eotfForIntensity == 5 || eotfForIntensity == 7 || eotfForIntensity == 8 || eotfForIntensity == 9);
 	CWnd* pInt = GetDlgItem(IDC_INTENSITY_EDIT);
 	if (pInt) pInt->EnableWindow(intensityOn);
 
@@ -1020,7 +1023,15 @@ LRESULT CGDIGenePropPage::OnPgenQueryDone(WPARAM, LPARAM lp)
 	{
 		CString lbl; lbl.LoadString(lblIds[i]); out += lbl;
 		out += _T("\t");
-		out += r->vals[i];
+		// The Signal range row (lblIds[8]) of a device that reports its own range as Limited
+		// (vals[10] not empty; Generator.cpp) says what to do about it.
+		if (i == 8 && r->vals.GetSize() > 10 && !r->vals[10].IsEmpty())
+		{
+			CString lim; lim.LoadString(IDS_PGEN_LIMITED_ROW);
+			out += lim;
+		}
+		else
+			out += r->vals[i];
 		if (i < 8) out += _T("\r\n");
 		// The DoVi mode row, directly under Dynamic range (lblIds[3]), only while
 		// the generator is in Dolby Vision (vals[9] not empty; Generator.cpp).
@@ -2543,7 +2554,7 @@ void CGDIGenePropPage::OnOK()
 		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriPatternBer"), CGDIGenerator_MuriPatBer(pg, pi));	// bank, so restore/Show pick the right one (ids collide across banks)
 	}
 
-	if (GetConfig()->m_GammaOffsetType == 5)
+	if (GetConfig()->m_GammaOffsetType == 5 || GetConfig()->m_GammaOffsetType == 8 || GetConfig()->m_GammaOffsetType == 9)
 		m_Intensity = 100;
 
 	GetConfig()->m_isModified = true;
