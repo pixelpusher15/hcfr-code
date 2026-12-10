@@ -109,6 +109,8 @@ public:
 	CEdit		m_muriReadout;
 	CButton		m_muriShowBtn, m_muriOffBtn, m_muriRefreshBtn, m_muriSettingsBtn, m_muriEdidBtn;
 	CStatic		m_muriStatus;
+	int			m_muriPickerModel;	// which Murideo model's catalog the pattern picker holds (-1 = not built)
+	CButton		m_sixgSurveyBtn;		// SIX-G only: opens the pattern survey
 	BOOL m_pgenQuerying;
 	BOOL m_dvdoQuerying;
 	BOOL m_muriQuerying;
@@ -154,6 +156,7 @@ protected:
 	afx_msg void OnMuriRefresh();
 	afx_msg void OnMuriSettings();
 	afx_msg void OnMuriEdid();
+	afx_msg void OnSixGSurvey();
 	void RefreshMuriStatus();
 	afx_msg void OnMuriPatGrpChange();
 	void PopulateMuriPatCombo(int grp);
@@ -231,18 +234,22 @@ public:
 	CMuriSettingsDlg(CWnd* pParent = NULL);
 	enum { IDD = IDD_PGEN_SETTINGS };
 protected:
-	CStatic  m_lblIp, m_lblCom, m_lblTgrp, m_lblTiming, m_lblFmt, m_lblRange, m_lblGamut, m_lblHdr, m_lblDepth;
+	CStatic  m_lblIp, m_lblCom, m_lblTgrp, m_lblTiming, m_lblFmt, m_lblRange, m_lblGamut, m_lblHdr, m_lblDepth, m_lblDv;
 	CButton  m_netCheck;
 	CEdit    m_ipEdit;
-	CComboBox m_comCombo, m_tgrpCombo, m_timingCombo, m_fmtCombo, m_rangeCombo, m_gamutCombo, m_hdrCombo, m_depthCombo;
+	CComboBox m_comCombo, m_tgrpCombo, m_timingCombo, m_fmtCombo, m_rangeCombo, m_gamutCombo, m_hdrCombo, m_depthCombo, m_dvCombo;
 	CButton  m_testBtn, m_applyBtn, m_closeBtn;
 	CStatic  m_status;
+	CStatic  m_dvRangeNote;		// Dolby Vision: generator range Full, HCFR's patch range 16-235
+	CStatic  m_dvContainer;		// Dolby Vision: the container the packet declares (from References)
 public:
 	BOOL m_applied;		// TRUE once Apply pushed something the device took (gates the caller's refresh)
 protected:
-	// What each control held when the dialog opened. Apply sends only what differs, the way
-	// CPGenSettingsDlg does, so an unreachable device costs one timeout instead of five.
-	int  m_initTiming, m_initCs, m_initGamut, m_initHdr, m_initDepth;
+	// The Dolby Vision choice (DolbyVisionTunnel.h index) when the dialog opened, or as the
+	// last Apply stored it. What Apply sends is decided against the device, read at the Apply
+	// (CGDIGenerator_MuriApplySettings); this only says whether a failed Apply left a changed
+	// choice unapplied (OnApply's box).
+	int  m_initDv;
 	void PersistTransport();
 	void PersistSetting(int idx);
 	int  ComboCsId();				// derive cat-99 colour-space id from format+range
@@ -256,6 +263,7 @@ protected:
 	afx_msg void OnClose2();
 	afx_msg void OnTgrpChange();
 	afx_msg void OnFmtChange();
+	afx_msg void OnDvChange();
 	afx_msg void OnNetToggle();
 	afx_msg LRESULT OnReadDeviceState(WPARAM, LPARAM);
 	void UpdateTransportEnable();
@@ -305,6 +313,36 @@ protected:
 	virtual void OnOK();		// Enter reads as Apply - see the implementation
 	afx_msg void OnClose2();
 	afx_msg void OnFmtChange();	// YCbCr is limited-range only - see the implementation
+	DECLARE_MESSAGE_MAP()
+};
+
+// SIX-G pattern survey, opened from the generator panel. Steps the built-in patterns by id;
+// for each one the device's acknowledgment and read-back are shown and the tester describes
+// what the display shows. Every row goes to a CSV beside ColorHCFR.log and to the device
+// transcript. Programmatic controls over the shared IDD_PGEN_SETTINGS shell.
+class CSixGSurveyDlg : public CDialog
+{
+public:
+	CSixGSurveyDlg(CWnd* pParent = NULL);
+	enum { IDD = IDD_PGEN_SETTINGS };
+protected:
+	CStatic   m_help, m_status, m_lblName;
+	CEdit     m_name;
+	CButton   m_backBtn, m_recordBtn, m_skipCheck, m_closeBtn;
+	CString   m_com, m_csvPath;
+	int       m_id, m_ack, m_readBack;
+	bool      m_busy, m_stop;	// stepping over rejected ids; Close or Esc asked it to stop
+	bool      m_blackSent;		// the closing black was sent (EndOnBlack), once
+	void ShowId(int id, bool skipRejectedForward);
+	void EndOnBlack(int result);
+	CString CatalogName(int id);
+	void AppendRow(const CString& observed);
+	virtual BOOL OnInitDialog();
+	virtual void OnOK();		// Enter records, like the Record button
+	virtual void OnCancel();	// Esc or the title bar's X: stops a running skip first
+	afx_msg void OnBack();
+	afx_msg void OnRecord();
+	afx_msg void OnClose2();
 	DECLARE_MESSAGE_MAP()
 };
 

@@ -137,8 +137,8 @@ static CString BkgndGeneratorName ( CGenerator * pGenerator )
 		int nMode = ( (CGDIGenerator *) pGenerator ) -> m_nDisplayMode;
 		if ( nMode == DISPLAY_DVDO )
 			return _T("DVDO AVLab TPG");
-		if ( nMode == DISPLAY_MURIDEO )
-			return _T("Murideo SEVEN-G");
+		if ( nMode == DISPLAY_MURIDEO || nMode == DISPLAY_SIXG )
+			return CString ( CGDIGenerator_MuriModelNameOf ( nMode == DISPLAY_SIXG ? 1 : 0 ) );
 	}
 	return pGenerator -> GetName ();
 }
@@ -390,7 +390,8 @@ BOOL StartBackgroundMeasures ( CDataSetDoc * pDoc )
 
 					Msg.LoadString ( IDS_ERRINITGENERATOR );
 					Title.LoadString ( IDS_ERROR );
-					GetColorApp()->InMeasureMessageBox(Msg,Title,MB_ICONERROR | MB_OK);
+					if ( ! pDoc->GetGenerator()->m_initShowedError )	// Init already said why
+						GetColorApp()->InMeasureMessageBox(Msg,Title,MB_ICONERROR | MB_OK);
 					return FALSE;
 				}
 
@@ -2308,8 +2309,10 @@ BOOL GetLocalPatternRect ( CGenerator * pGenerator, const MONITORINFO & mi, CRec
 		return FALSE;	// a hardware or DVD generator: the patch is on the display under test
 
 	CGDIGenerator * pGDI = (CGDIGenerator *) pGenerator;
-	if ( pGDI -> m_nDisplayMode == DISPLAY_rPI || pGDI -> m_nDisplayMode == DISPLAY_ccast )
-		return FALSE;	// PGenerator, Chromecast: another device's screen
+	if ( pGDI -> m_nDisplayMode == DISPLAY_rPI || pGDI -> m_nDisplayMode == DISPLAY_ccast
+		|| pGDI -> m_nDisplayMode == DISPLAY_DVDO || pGDI -> m_nDisplayMode == DISPLAY_MURIDEO
+		|| pGDI -> m_nDisplayMode == DISPLAY_SIXG )
+		return FALSE;	// PGenerator, Chromecast, DVDO, Murideo: another device's screen
 
 	// GDI's "test color window" mode: the patch is that floating window.
 	if ( pGDI -> m_nDisplayMode == DISPLAY_GDI_Hide )
@@ -2546,6 +2549,7 @@ void CDataSetDoc::OnCalibrationManual()
 		if(m_pGenerator->Init(5) != TRUE)
 		{
 			Title.LoadString ( IDS_ERROR );
+			if ( m_pGenerator->m_initShowedError ) return;	// Init already said why
 			strMsg.LoadString ( IDS_ERRINITGENERATOR );
 			GetColorApp()->InMeasureMessageBox(strMsg,Title,MB_ICONERROR | MB_OK);
 			return;
@@ -2914,6 +2918,7 @@ void CDataSetDoc::OnCalibrationSpectralSample()
 		if(m_pGenerator->Init(5) != TRUE)
 		{
 			Title.LoadString ( IDS_ERROR );
+			if ( m_pGenerator->m_initShowedError ) return;	// Init already said why
 			strMsg.LoadString ( IDS_ERRINITGENERATOR );
 			GetColorApp()->InMeasureMessageBox(strMsg,Title,MB_ICONERROR | MB_OK);
 			return;

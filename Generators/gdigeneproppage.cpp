@@ -25,6 +25,7 @@
 #include "ColorHCFR.h"
 #include "GDIGenerator.h"
 #include "PGenProtocol.h"
+#include "../libHCFR/DolbyVisionTunnel.h"	// Murideo settings: which Dolby Vision choices engage
 #include <uxtheme.h>
 #include <vsstyle.h>
 #pragma comment(lib, "uxtheme.lib")
@@ -81,6 +82,14 @@ static char THIS_FILE[] = __FILE__;
 #define IDC_MURI_EDID_REFRESH_BTN 1743
 #define IDC_MURI_EDID_COPY_BTN    1744
 #define IDC_MURI_EDID_CLOSE_BTN   1745
+#define IDC_SIXG_SURVEY_BTN       1746		// main-panel "Pattern survey" button (SIX-G only)
+#define IDC_MURI_DV_COMBO         1747		// settings dialog: Dolby Vision off / map mode
+#define IDC_SIXG_SURVEY_STATUS    1760
+#define IDC_SIXG_SURVEY_NAME      1761
+#define IDC_SIXG_SURVEY_SKIP      1762
+#define IDC_SIXG_SURVEY_BACK      1763
+#define IDC_SIXG_SURVEY_RECORD    1764
+#define IDC_SIXG_SURVEY_CLOSE     1765
 #define IDC_MURI_OFF_BTN      1748		// main-panel "Patterns off" (1746/1747 are taken on seveng-dv/field-test)
 
 // Implemented in GDIGenerator.cpp: open the port, run output setup, then close.
@@ -120,12 +129,27 @@ extern const char* CGDIGenerator_MuriCsName(int i);
 extern int         CGDIGenerator_MuriCsId(int i);
 extern int         CGDIGenerator_MuriCsIndexForId(int id);
 extern bool        CGDIGenerator_MuriTestConnection(bool useNet, const CString& ip, const CString& comPort, CString& msgOut);
-extern bool        CGDIGenerator_MuriApplyOutput(bool useNet, const CString& ip, const CString& comPort, int timingId, int csId, int bt2020, int hdrMode, int bitDepth, CString& msgOut, DWORD* appliedOut = NULL);
+extern bool        CGDIGenerator_MuriApplySettings(bool useNet, const CString& ip, const CString& comPort, int timingId, int csId, int bt2020, int hdrMode, int bitDepth, int dvSetting, CString& msgOut, DWORD* landedOut, DWORD* storeOut, int* dvResultOut, CString* dvNoteOut);
 extern bool        CGDIGenerator_MuriReadSinkInfo(bool useNet, const CString& ip, const CString& comPort, int tcpPort, CString& summaryOut);
 extern bool        CGDIGenerator_MuriShowPattern(bool useNet, const CString& ip, const CString& comPort, int patternId, int patternBer, CString& msgOut);
 extern bool        CGDIGenerator_MuriPatternsOff(bool useNet, const CString& ip, const CString& comPort, CString& msgOut);
+extern void        CGDIGenerator_MuriTraceNote(const CString& text);
 extern bool        CGDIGenerator_MuriQueryReadout(const CString& ip, CString& readoutOut);
 extern bool        CGDIGenerator_MuriQueryReadoutSerial(const CString& comPort, CString& readoutOut);
+// The SIX-G shares the Seven-G's panel and dialogs; the selected model picks the tables,
+// the transport and the config keys (GDIGenerator.cpp).
+extern int         CGDIGenerator_MuriModel();
+extern void        CGDIGenerator_MuriSetModel(int model);
+extern const char* CGDIGenerator_MuriModelName();
+extern const char* CGDIGenerator_MuriModelNameOf(int model);
+extern CString     CGDIGenerator_MuriKey(LPCSTR muriKey);
+#define MURIKEY(key) ((LPCSTR)CGDIGenerator_MuriKey(key))
+extern bool        CGDIGenerator_SixGHdrSlots(const CString& comPort, int eotfOut[8]);
+extern bool        CGDIGenerator_SixGSurveyStep(const CString& comPort, int id, int& ack, int& readBack, CString* dvMsgOut = NULL);
+extern bool        CGDIGenerator_MuriDvFullRangeNote(int dvSetting, BOOL b16_235, CString& msgOut, bool onlyIfNotShown);
+extern bool        CGDIGenerator_MuriDvRefusesReference(int dvSetting, CString& msgOut);
+extern CString     CGDIGenerator_MuriDvContainerLine();
+extern bool        CGDIGenerator_MuriDvTransportCommitted(bool useNet, const CString& ip, const CString& comPort, CString& msgOut);
 extern bool        CGDIGenerator_MuriQueryState(bool useNet, const CString& ip, const CString& comPort, int& timingId, int& csId, int& bt2020, int& hdrMode, int& bitDepth);
 
 IMPLEMENT_DYNCREATE(CGDIGenePropPage, CPropertyPageWithHelp)
@@ -136,6 +160,7 @@ CGDIGenePropPage::CGDIGenePropPage() : CPropertyPageWithHelp(CGDIGenePropPage::I
 	m_rectSizePercent = 0;
 	m_offsetx = 0;
 	m_pgenQuerying = FALSE;
+	m_muriPickerModel = -1;
 	m_dvdoQuerying = FALSE;
 	m_muriQuerying = FALSE;
 	m_pgenQuerySettle = FALSE;
@@ -235,6 +260,7 @@ BEGIN_MESSAGE_MAP(CGDIGenePropPage, CPropertyPageWithHelp)
 	ON_BN_CLICKED(IDC_MURI_REFRESH_BTN, OnMuriRefresh)
 	ON_BN_CLICKED(IDC_MURI_SETTINGS_BTN, OnMuriSettings)
 	ON_BN_CLICKED(IDC_MURI_EDID_BTN, OnMuriEdid)
+	ON_BN_CLICKED(IDC_SIXG_SURVEY_BTN, OnSixGSurvey)
 	ON_CBN_SELCHANGE(IDC_MURI_PGRP_COMBO, OnMuriPatGrpChange)
 	ON_MESSAGE(WM_PGEN_QUERY_DONE, OnPgenQueryDone)
 	ON_MESSAGE(WM_DVDO_QUERY_DONE, OnDvdoQueryDone)
@@ -401,19 +427,19 @@ static void PlaceGroup(CButton* g, DlgMap& M, int top, int h, int rightPx)
 }
 
 // Pattern-output dropdown order <-> stored DISPLAY_* mode.
-static const int kComboToMode[8] = { DISPLAY_GDI, DISPLAY_GDI_nBG, DISPLAY_GDI_Hide, DISPLAY_madVR, DISPLAY_ccast, DISPLAY_rPI, DISPLAY_DVDO, DISPLAY_MURIDEO };
+static const int kComboToMode[9] = { DISPLAY_GDI, DISPLAY_GDI_nBG, DISPLAY_GDI_Hide, DISPLAY_madVR, DISPLAY_ccast, DISPLAY_rPI, DISPLAY_DVDO, DISPLAY_MURIDEO, DISPLAY_SIXG };
 
 } // namespace
 
 int CGDIGenePropPage::ComboToMode(int sel)
 {
-    if (sel < 0 || sel > 7) return DISPLAY_GDI;
+    if (sel < 0 || sel > 8) return DISPLAY_GDI;
     return kComboToMode[sel];
 }
 
 int CGDIGenePropPage::ModeToCombo(int mode)
 {
-    for (int i = 0; i < 8; i++) if (kComboToMode[i] == mode) return i;
+    for (int i = 0; i < 9; i++) if (kComboToMode[i] == mode) return i;
     return 0;
 }
 
@@ -484,7 +510,8 @@ void CGDIGenePropPage::BuildRuntimeLayout()
 		m_outputCombo.AddString(LS(IDS_GEN_OUT_CAST));
 		m_outputCombo.AddString(LS(IDS_GEN_OUT_PGEN));
 		m_outputCombo.AddString(_T("DVDO AVLab TPG"));
-		m_outputCombo.AddString(_T("Murideo SEVEN-G"));
+		m_outputCombo.AddString(CString(CGDIGenerator_MuriModelNameOf(0)));
+		m_outputCombo.AddString(CString(CGDIGenerator_MuriModelNameOf(1)) + LS(IDS_DEVICE_UNVERIFIED));	// never run on hardware
 	}
 	m_outputCombo.SetCurSel(ModeToCombo(m_nDisplayMode));
 
@@ -574,6 +601,7 @@ void CGDIGenePropPage::BuildRuntimeLayout()
 	if (!m_muriRefreshBtn.GetSafeHwnd())   { m_muriRefreshBtn.Create(LS(IDS_GEN_REFRESH), WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, CRect(0,0,M.w(44),M.ht(14)), this, IDC_MURI_REFRESH_BTN); m_muriRefreshBtn.SetFont(font); }
 	if (!m_muriSettingsBtn.GetSafeHwnd())  { m_muriSettingsBtn.Create(LS(IDS_GEN_MURI_SETTINGS_BTN), WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, CRect(0,0,M.w(100),M.ht(14)), this, IDC_MURI_SETTINGS_BTN); m_muriSettingsBtn.SetFont(font); }
 	if (!m_muriEdidBtn.GetSafeHwnd())       { m_muriEdidBtn.Create(LS(IDS_GEN_MURI_EDID_BTN), WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, CRect(0,0,M.w(70),M.ht(14)), this, IDC_MURI_EDID_BTN); m_muriEdidBtn.SetFont(font); }
+	if (!m_sixgSurveyBtn.GetSafeHwnd()) { m_sixgSurveyBtn.Create(LS(IDS_GEN_SIXG_SURVEY_BTN), WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, CRect(0,0,M.w(90),M.ht(14)), this, IDC_SIXG_SURVEY_BTN); m_sixgSurveyBtn.SetFont(font); }
 	if (!m_muriPatGrpCombo.GetSafeHwnd())  { m_muriPatGrpCombo.Create(WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(0,0,M.w(90),M.ht(120)), this, IDC_MURI_PGRP_COMBO); m_muriPatGrpCombo.SetFont(font);
 		for (int i = 0; i < CGDIGenerator_MuriPatGroups(); ++i) m_muriPatGrpCombo.AddString(CString(CGDIGenerator_MuriPatGroupName(i))); }
 	if (!m_muriPatCombo.GetSafeHwnd())     { m_muriPatCombo.Create(WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(0,0,M.w(120),M.ht(200)), this, IDC_MURI_PAT_COMBO); m_muriPatCombo.SetFont(font); }
@@ -582,9 +610,10 @@ void CGDIGenePropPage::BuildRuntimeLayout()
 	if (!m_muriStatus.GetSafeHwnd())       { m_muriStatus.Create(_T(""), WS_CHILD | SS_LEFT | SS_NOPREFIX, CRect(0,0,M.w(150),M.ht(18)), this, IDC_MURI_STATUS); m_muriStatus.SetFont(font); }
 	{
 		int gi = 0, ii = 0;
-		if (CGDIGenerator_MuriFindPat(GetConfig()->GetProfileInt("GDIGenerator","MuriPatternId",-1), GetConfig()->GetProfileInt("GDIGenerator","MuriPatternBer",0), gi, ii)) { m_muriPatGrpCombo.SetCurSel(gi); PopulateMuriPatCombo(gi); m_muriPatCombo.SetCurSel(ii); }
+		if (CGDIGenerator_MuriFindPat(GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriPatternId"),-1), GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriPatternBer"),0), gi, ii)) { m_muriPatGrpCombo.SetCurSel(gi); PopulateMuriPatCombo(gi); m_muriPatCombo.SetCurSel(ii); }
 		else { m_muriPatGrpCombo.SetCurSel(0); PopulateMuriPatCombo(0); }
 	}
+	m_muriPickerModel = CGDIGenerator_MuriModel();
 
 	m_lblScreen    = AddText(this, m_dynAll, font, M, LS(IDS_GEN_TARGET_SCREEN), LBL_X, 0, 62, 9);
 	m_lblSize      = AddText(this, m_dynAll, font, M, LS(IDS_GEN_PATTERN_SIZE),  LBL_X, 0, 84, 9);
@@ -610,7 +639,7 @@ void CGDIGenePropPage::Relayout()
 	BOOL isCast    = (mode == DISPLAY_ccast);
 	BOOL isPgen    = (mode == DISPLAY_rPI);
 	BOOL isDvdo    = (mode == DISPLAY_DVDO);
-	BOOL isMuri    = (mode == DISPLAY_MURIDEO);
+	BOOL isMuri    = (mode == DISPLAY_MURIDEO || mode == DISPLAY_SIXG);	// one panel serves both models
 	// The 0-255 / 16-235 radios are HCFR's ENCODING choice - which triplet values it computes -
 	// and every generator uses it (PiPercentToCode / ConvertPercentToBYTE / GetColorRef). It is
 	// independent of the range the DEVICE is set to, which each generator's own settings dialog
@@ -643,7 +672,7 @@ void CGDIGenePropPage::Relayout()
 	{ CWnd* dv[] = { &m_dvdoStatus, &m_dvdoPatCatCombo, &m_dvdoPatCombo, &m_dvdoShowBtn, &m_dvdoOffBtn, &m_dvdoReadout, &m_dvdoRefreshBtn, &m_dvdoSettingsBtn };
 	  for (int i = 0; i < (int)(sizeof(dv)/sizeof(dv[0])); i++) if (dv[i]->GetSafeHwnd()) dv[i]->ShowWindow(SW_HIDE); }
 	{ CWnd* mu[] = { &m_muriPatGrpCombo, &m_muriPatCombo, &m_muriShowBtn, &m_muriOffBtn, &m_muriStatus,
-	                 &m_muriReadout, &m_muriRefreshBtn, &m_muriSettingsBtn, &m_muriEdidBtn };
+	                 &m_muriReadout, &m_muriRefreshBtn, &m_muriSettingsBtn, &m_muriEdidBtn, &m_sixgSurveyBtn };
 	  for (int i = 0; i < (int)(sizeof(mu)/sizeof(mu[0])); i++) if (mu[i]->GetSafeHwnd()) mu[i]->ShowWindow(SW_HIDE); }
 	CWnd* labels[] = { m_lblScreen, m_lblSize, m_lblApl, m_lblIntensity, m_lblXoff, m_lblYoff, m_lblCastDev, m_lblRange, m_lblOffset,
 	                   m_lblDvdoPatCat, m_lblDvdoPat,
@@ -746,6 +775,23 @@ void CGDIGenePropPage::Relayout()
 	}
 	if (isMuri)
 	{
+		// Selecting the model switches the tables, the config keys and the transport; the
+		// pattern picker is rebuilt from that model's own catalog when it changes.
+		int model = (mode == DISPLAY_SIXG) ? 1 : 0;
+		CGDIGenerator_MuriSetModel(model);
+		if (m_grpMuri) m_grpMuri->SetWindowText(CString(CGDIGenerator_MuriModelName()));
+		if (model != m_muriPickerModel && m_muriPatGrpCombo.GetSafeHwnd())
+		{
+			m_muriPickerModel = model;
+			m_muriPatGrpCombo.ResetContent();
+			for (int i = 0; i < CGDIGenerator_MuriPatGroups(); ++i) m_muriPatGrpCombo.AddString(CString(CGDIGenerator_MuriPatGroupName(i)));
+			int gi = 0, ii = 0;
+			if (CGDIGenerator_MuriFindPat(GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriPatternId"),-1), GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriPatternBer"),0), gi, ii))
+			{ m_muriPatGrpCombo.SetCurSel(gi); PopulateMuriPatCombo(gi); m_muriPatCombo.SetCurSel(ii); }
+			else { m_muriPatGrpCombo.SetCurSel(0); PopulateMuriPatCombo(0); }
+			if (m_muriReadout.GetSafeHwnd()) m_muriReadout.SetWindowText(_T(""));
+			if (m_muriStatus.GetSafeHwnd()) m_muriStatus.SetWindowText(_T(""));
+		}
 		int top = y, cy = top + TOP_INSET;
 		// Live status readout (PGenerator-style), with Refresh + Settings... beneath.
 		// 70 dlu holds the readout's eight 8-dlu lines (it scrolls past that). It was 86: the 16
@@ -757,6 +803,7 @@ void CGDIGenePropPage::Relayout()
 		{ CPoint p = M.at(LBL_X, cy); m_muriRefreshBtn.MoveWindow(grpRightPx - M.w(4) - M.w(44), p.y, M.w(44), M.ht(14)); m_muriRefreshBtn.ShowWindow(SW_SHOW); }
 		cy += ROW_F;
 		{ CPoint p = M.at(LBL_X, cy); m_muriEdidBtn.MoveWindow(p.x, p.y, M.w(80), M.ht(14)); m_muriEdidBtn.ShowWindow(SW_SHOW); }
+		if (model == 1) { CPoint p = M.at(LBL_X + 86, cy); m_sixgSurveyBtn.MoveWindow(p.x, p.y, M.w(90), M.ht(14)); m_sixgSurveyBtn.ShowWindow(SW_SHOW); }
 		cy += ROW_F;
 		// Pattern picker: group -> pattern -> Show.
 		MoveWnd(m_lblMuriPatGrp, M, LBL_X, cy + 2, 60, 9); m_lblMuriPatGrp->ShowWindow(SW_SHOW);
@@ -1323,7 +1370,7 @@ BOOL CPGenSettingsDlg::PreTranslateMessage(MSG* pMsg)
 
 // ---- Murideo Seven-G settings dialog ----------------------------------------
 CMuriSettingsDlg::CMuriSettingsDlg(CWnd* pParent) : CDialog(CMuriSettingsDlg::IDD, pParent),
-	m_applied(FALSE), m_initTiming(-1), m_initCs(-1), m_initGamut(-1), m_initHdr(-1), m_initDepth(-1) {}
+	m_applied(FALSE), m_initDv(0) {}
 
 BEGIN_MESSAGE_MAP(CMuriSettingsDlg, CDialog)
 	ON_BN_CLICKED(IDC_MURI_TEST_BTN, OnTest)
@@ -1332,6 +1379,7 @@ BEGIN_MESSAGE_MAP(CMuriSettingsDlg, CDialog)
 	ON_BN_CLICKED(IDC_MURI_NET_CHECK, OnNetToggle)
 	ON_CBN_SELCHANGE(IDC_MURI_TGRP_COMBO, OnTgrpChange)
 	ON_CBN_SELCHANGE(IDC_MURI_FMT_COMBO, OnFmtChange)
+	ON_CBN_SELCHANGE(IDC_MURI_DV_COMBO, OnDvChange)
 	ON_MESSAGE(WM_MURI_DLG_READSTATE, OnReadDeviceState)
 END_MESSAGE_MAP()
 
@@ -1371,7 +1419,7 @@ static void PopulateComPortCombo(CComboBox& combo, const char* configKey)
 
 void CMuriSettingsDlg::PopulateComPorts()
 {
-	PopulateComPortCombo(m_comCombo, "MuriComPort");
+	PopulateComPortCombo(m_comCombo, MURIKEY("MuriComPort"));
 }
 
 // "(unchanged)": the first entry of an output-setting combo whose key the configuration
@@ -1439,6 +1487,23 @@ void CMuriSettingsDlg::OnFmtChange()
 	m_rangeCombo.EnableWindow(isRgb);
 }
 
+// While the Dolby Vision choice engages, the Color space (cat 0x70) and Dynamic range (cat
+// 0x6F) combos are grayed out - the pattern OnFmtChange uses for the range - and Apply sends
+// neither (OnApply). Dolby Vision needs cat 0x70 at 0 (BT.709): with it at 1 every color
+// measured wrong (rig 2026-11-19, bench traces/srcrange/hdrpreset-h1.txt), and the engage
+// itself now sets it to 0 and puts the found value back at Off (GDIGenerator.cpp,
+// MuriDvEnsureOutputOff). An HDR10 / HLG / Custom choice under a Dolby Vision signal adds an HDR
+// infoframe to it (rig 2026-11-19, hdrpreset-m1.txt: the receiver reported HDR10 / HLG instead
+// of Dolby Vision), so the engage sets cat 0x6F to 0 the same way and Off puts it back. The
+// stored MuriBt2020 and MuriHdrMode stay as they are, for when Dolby Vision is Off again.
+void CMuriSettingsDlg::OnDvChange()
+{
+	int dv = m_dvCombo.GetCurSel(); if (dv < 0) dv = 0;
+	const BOOL allow = DolbyVisionTunnel::SettingEngages(dv) ? FALSE : TRUE;
+	m_gamutCombo.EnableWindow(allow); m_lblGamut.EnableWindow(allow);
+	m_hdrCombo.EnableWindow(allow);   m_lblHdr.EnableWindow(allow);
+}
+
 void CMuriSettingsDlg::UpdateTransportEnable()
 {
 	bool net = (m_netCheck.GetCheck() == BST_CHECKED);
@@ -1450,7 +1515,7 @@ void CMuriSettingsDlg::OnNetToggle() { UpdateTransportEnable(); }
 BOOL CMuriSettingsDlg::OnInitDialog()
 {
 	CDialog::OnInitDialog();
-	SetWindowText(LS(IDS_GEN_MURI_SETTINGS_TITLE));
+	SetWindowText(LS(CGDIGenerator_MuriModel() == 1 ? IDS_GEN_SIXG_SETTINGS_TITLE : IDS_GEN_MURI_SETTINGS_TITLE));
 	DlgMap M; M.h = GetSafeHwnd();
 	CFont* font = GetParent() ? GetParent()->GetFont() : GetFont();
 
@@ -1493,12 +1558,48 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	// first three keep their existing values (an INI written by an older build still
 	// selects the same mode). The device accepts 0-10; the eight Custom slots were
 	// unreachable from HCFR entirely.
-	m_hdrCombo.AddString(_T("SDR")); m_hdrCombo.AddString(_T("HDR10")); m_hdrCombo.AddString(_T("HLG"));
-	for (int hc = 1; hc <= 8; ++hc) { CString s; s.Format(_T("Custom %d"), hc); m_hdrCombo.AddString(s); }
+	const bool sixG = (CGDIGenerator_MuriModel() == 1);
+	if (sixG)
+	{
+		// SIX-G 0x6F: 0 = off, 1-8 = HDR with the stored DRM InfoFrame 1-8 (Table-32); it has
+		// no HLG value. The index is again the value sent.
+		m_hdrCombo.AddString(LS(IDS_GEN_SIXG_HDR_OFF));
+		for (int hc = 1; hc <= 8; ++hc) { CString s; s.Format(LS(IDS_GEN_SIXG_HDR_SLOT), hc); m_hdrCombo.AddString(s); }
+	}
+	else
+	{
+		m_hdrCombo.AddString(_T("SDR")); m_hdrCombo.AddString(_T("HDR10")); m_hdrCombo.AddString(_T("HLG"));
+		for (int hc = 1; hc <= 8; ++hc) { CString s; s.Format(_T("Custom %d"), hc); m_hdrCombo.AddString(s); }
+	}
 	y += 15;
 	MK_LBL(m_lblDepth, LS(IDS_GEN_BIT_DEPTH)); MK_CB(m_depthCombo, IDC_MURI_DEPTH_COMBO, 60);
 	m_depthCombo.AddString(_T("8 bit")); m_depthCombo.AddString(_T("10 bit"));
-	y += 20;
+	if (sixG) { m_depthCombo.AddString(LS(IDS_GEN_SIXG_DEPTH_12)); m_depthCombo.AddString(LS(IDS_GEN_SIXG_DEPTH_16)); }	// SIX-G output deep color (Table-8)
+	y += 15;
+	// Dolby Vision: Off, or the map mode, worded as the PGenerator dialog words it. The index
+	// is the stored setting (libHCFR/DolbyVisionTunnel.h, RunModeForSetting).
+	MK_LBL(m_lblDv, LS(IDS_GEN_MURI_DV_LABEL)); MK_CB(m_dvCombo, IDC_MURI_DV_COMBO, 80);
+	m_dvCombo.AddString(LS(IDS_GEN_MURI_DV_OFF));
+	m_dvCombo.AddString(LS(IDS_GEN_MURI_DV_VERIFY));
+	m_dvCombo.AddString(LS(IDS_GEN_MURI_DV_CALIBRATE));
+	m_dvCombo.AddString(LS(IDS_GEN_MURI_DV_PERCEPTUAL));
+	y += 16;
+	// The container the Dolby Vision packet declares, read-only: the References standard's
+	// (Kyle, 2026-11-20; CGDIGenerator_MuriDvContainerLine) - "Dolby Vision container: DCI-P3"
+	// or "Rec.2020", with the reference it comes from, or none. It does not depend on the
+	// choice above. Three lines: "none" in French, Spanish and Italian wraps to three on this
+	// 202-dlu width at 144 dpi (measured with DrawText, MS Shell Dlg 8; every other text two).
+	{ CPoint p = M.at(LX, y); m_dvContainer.Create(CGDIGenerator_MuriDvContainerLine(), WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX,
+		CRect(p.x, p.y, p.x + M.w(LW + CW), p.y + M.ht(27)), this); m_dvContainer.SetFont(font); }
+	y += 30;
+	// What the two ranges should be for Dolby Vision (Kyle, rig 2026-11-17: the device at RGB
+	// Full all day, as ColourSpace's "RGB444 0-255" in DoVi mode - "Full means it won't
+	// unpredictably rescale our patches"). HCFR's own patch range is the one the display must
+	// read Dolby Vision in (round 3: both ranges are sent, each with a packet that declares it).
+	// Six lines: the longest translation runs 259 characters on this 202-dlu width.
+	{ CPoint p = M.at(LX, y); m_dvRangeNote.Create(LS(IDS_GEN_MURI_DV_RANGE_NOTE), WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX,
+		CRect(p.x, p.y, p.x + M.w(LW + CW), p.y + M.ht(54)), this); m_dvRangeNote.SetFont(font); }
+	y += 58;
 	{ CPoint p = M.at(CX, y); m_applyBtn.Create(LS(IDS_GEN_APPLY), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, CRect(p.x, p.y, p.x + M.w(58), p.y + M.ht(14)), this, IDC_MURI_APPLY_BTN); m_applyBtn.SetFont(font); }
 	{ CPoint p = M.at(CX + 66, y); m_closeBtn.Create(LS(IDS_GEN_CLOSE), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, CRect(p.x, p.y, p.x + M.w(58), p.y + M.ht(14)), this, IDC_MURI_CLOSE_BTN); m_closeBtn.SetFont(font); }
 	int bottomY = y + 20;
@@ -1519,8 +1620,8 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	}
 
 	// Load current values from config.
-	m_netCheck.SetCheck(GetConfig()->GetProfileInt("GDIGenerator","MuriUseNetwork",1) ? BST_CHECKED : BST_UNCHECKED);
-	m_ipEdit.SetWindowText(GetConfig()->GetProfileString("GDIGenerator","MuriIp",""));
+	m_netCheck.SetCheck(GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriUseNetwork"),1) ? BST_CHECKED : BST_UNCHECKED);
+	m_ipEdit.SetWindowText(GetConfig()->GetProfileString("GDIGenerator",MURIKEY("MuriIp"),""));
 	PopulateComPorts();
 	// Read with a -1 default so an ABSENT key is distinguishable from a stored 0. What the
 	// configuration holds is the last thing this dialog told the device; where it holds
@@ -1528,12 +1629,12 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	// AddUnchangedEntry), which Apply neither sends nor records. Seeding it with the first
 	// real entry instead made the first Apply - Enter, even - on a fresh configuration push
 	// 720p60 / RGB Full / BT.709 / SDR / 8-bit that nobody chose. A value the user does pick
-	// is compared against the unknown (-1) baseline below, so it is always sent.
-	int iFmt   = GetConfig()->GetProfileInt("GDIGenerator","MuriColorFormat",-1);
-	int iRange = GetConfig()->GetProfileInt("GDIGenerator","MuriRange",-1);
-	int iGamut = GetConfig()->GetProfileInt("GDIGenerator","MuriBt2020",-1);
-	int iHdr   = GetConfig()->GetProfileInt("GDIGenerator","MuriHdrMode",-1);
-	int iDepth = GetConfig()->GetProfileInt("GDIGenerator","MuriBitDepth",-1);
+	// is sent when the device, read at the Apply, does not already hold it.
+	int iFmt   = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriColorFormat"),-1);
+	int iRange = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriRange"),-1);
+	int iGamut = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriBt2020"),-1);
+	int iHdr   = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriHdrMode"),-1);
+	int iDepth = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriBitDepth"),-1);
 	// Format and range are one setting on the wire (cat 99, recorded together by
 	// PersistSetting), so a missing half leaves both unknown.
 	bool haveCs = (iFmt >= 0 && iRange >= 0);
@@ -1542,27 +1643,54 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 	SelValue(m_gamutCombo, iGamut);
 	SelValue(m_hdrCombo,   iHdr);
 	SelValue(m_depthCombo, iDepth);
-	bool haveTiming = false;
+	// Off when absent: Off is the default, and with it nothing about the device changes.
+	int iDv = GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriDolbyVision"),0);
+	if (iDv < 0 || iDv >= m_dvCombo.GetCount()) iDv = 0;
+	m_dvCombo.SetCurSel(iDv);
 	{
 		int gi = 0, ii = 0;
-		if (CGDIGenerator_MuriFindTiming(GetConfig()->GetProfileInt("GDIGenerator","MuriTimingId",-1), gi, ii))
-		{ m_tgrpCombo.SetCurSel(gi); PopulateTimingCombo(gi); m_timingCombo.SetCurSel(ii); haveTiming = true; }
+		if (CGDIGenerator_MuriFindTiming(GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriTimingId"),-1), gi, ii))
+		{ m_tgrpCombo.SetCurSel(gi); PopulateTimingCombo(gi); m_timingCombo.SetCurSel(ii); }
 		else { SelValue(m_tgrpCombo, -1); PopulateTimingCombo(-1); }
 	}
 	OnFmtChange();
+	OnDvChange();
 	UpdateTransportEnable();
-	// Baselines, taken after the controls are loaded: Apply sends only what the user
-	// actually changed. Five commands to an unreachable device cost five timeouts.
-	// -1 = unknown, which never compares equal, so an explicit choice is always sent.
-	// "(unchanged)" is -1 as well and is skipped as unchanged, never sent.
-	m_initTiming = haveTiming
-		? CGDIGenerator_MuriTimingId(m_tgrpCombo.GetCurSel(), m_timingCombo.GetCurSel())
-		: -1;
-	// Both halves feed cat 99, so either one missing leaves the combined value unknown.
-	m_initCs    = haveCs ? ComboCsId() : -1;
-	m_initGamut = iGamut;
-	m_initHdr   = iHdr;
-	m_initDepth = iDepth;
+	if (sixG)
+	{
+		// The SIX-G is a USB virtual COM port only.
+		m_netCheck.SetCheck(BST_UNCHECKED);
+		m_netCheck.ShowWindow(SW_HIDE); m_lblIp.ShowWindow(SW_HIDE); m_ipEdit.ShowWindow(SW_HIDE);
+		UpdateTransportEnable();
+		// The SIX-G's HDR modes are stored InfoFrame slots; label each with the EOTF it holds,
+		// so the HDR10 and HLG slots can be told apart. Read-only: nothing is written to a slot.
+		CString com; m_comCombo.GetWindowText(com); com.Trim();
+		int eotf[8];
+		if (!com.IsEmpty())
+		{
+			CWaitCursor wait;
+			if (CGDIGenerator_SixGHdrSlots(com, eotf))
+			{
+				int sel = m_hdrCombo.GetCurSel();
+				const int first = HasUnchangedEntry(m_hdrCombo) ? 2 : 1;	// "(unchanged)", "SDR (HDR off)", slot 1...
+				for (int s = 0; s < 8; ++s)
+				{
+					if (eotf[s] < 0) continue;
+					CString label;
+					label.Format(LS(IDS_GEN_SIXG_HDR_SLOT_EOTF), s + 1, (LPCTSTR)LS(
+						eotf[s] == 2 ? IDS_GEN_SIXG_EOTF_PQ : eotf[s] == 3 ? IDS_GEN_SIXG_EOTF_HLG :
+						eotf[s] == 0 ? IDS_GEN_SIXG_EOTF_SDR : eotf[s] == 1 ? IDS_GEN_SIXG_EOTF_HDRGAMMA : IDS_GEN_SIXG_EOTF_OTHER));
+					m_hdrCombo.DeleteString(first + s);
+					m_hdrCombo.InsertString(first + s, label);
+				}
+				m_hdrCombo.SetCurSel(sel);
+			}
+		}
+	}
+	// The Dolby Vision choice the dialog opened with: a failed Apply that did not reach its
+	// Dolby Vision step says so in a box when the choice was changed (OnApply). It decides
+	// nothing that is sent - Apply compares every item with the device, read at the Apply.
+	m_initDv    = iDv;
 	// The configuration is only what HCFR last told the device; the device may since have been
 	// set from its front panel or web page. Ask it, once the dialog is on screen.
 	PostMessage(WM_MURI_DLG_READSTATE);
@@ -1570,18 +1698,21 @@ BOOL CMuriSettingsDlg::OnInitDialog()
 }
 
 // Start from the device's ACTUAL state. Filled from the configuration alone, the dialog showed
-// e.g. 720p60 for a device at 2160p23.98 - and since Apply skips a value equal to its open-time
-// baseline, applying the value shown sent nothing at all (rig, 2026-11-17). Every field the
-// readout reports now sets both the control and its baseline, so the baseline is what the device
-// holds: Apply then skips exactly what would not change the device and sends everything else.
-// A field the readout does not report, or a device that does not answer, keeps the configuration
-// values loaded above. A value the dialog cannot show (an id outside its tables, 12-bit depth)
-// shows as "(unchanged)": the device is known NOT to be in any listed state, so preselecting the
-// configured one would be the same wrong display this fixes.
+// e.g. 720p60 for a device at 2160p23.98 (rig, 2026-11-17). Every field the readout reports sets
+// its control; a field the readout does not report, or a device that does not answer, keeps the
+// configuration values loaded above. A value the dialog cannot show (an id outside its tables,
+// 12-bit depth) shows as "(unchanged)": the device is known NOT to be in any listed state, so
+// preselecting the configured one would be the same wrong display this fixes. What Apply sends
+// does not depend on this read: Apply reads the device again and sends what differs from it
+// (CGDIGenerator_MuriApplySettings) - the device can be changed while the dialog is open.
+// While the Dolby Vision choice engages, Color space and Dynamic range keep the stored values:
+// an engaged device holds cat 0x70 and 0x6F at 0 by HCFR's own doing, and the grayed combos show
+// what applies when Dolby Vision is Off again (round 3) - an Off then compares them with what
+// its restore put back on the device.
 //
 // Synchronous, on the same readout and timeouts as the panel's status query (WinINet's 3 s caps
 // on the network; on serial MuriReadDevState stops after two silent reads). Apply and Detect are
-// disabled meanwhile so neither can act on the configuration's baseline.
+// disabled meanwhile.
 LRESULT CMuriSettingsDlg::OnReadDeviceState(WPARAM, LPARAM)
 {
 	bool net; CString ip, com; MuriXport(net, ip, com);
@@ -1603,23 +1734,25 @@ LRESULT CMuriSettingsDlg::OnReadDeviceState(WPARAM, LPARAM)
 	{
 		int gi = 0, ii = 0;
 		if (CGDIGenerator_MuriFindTiming(timing, gi, ii))
-		{ SelValue(m_tgrpCombo, gi); PopulateTimingCombo(gi); m_timingCombo.SetCurSel(ii); m_initTiming = timing; }
+		{ SelValue(m_tgrpCombo, gi); PopulateTimingCombo(gi); m_timingCombo.SetCurSel(ii); }
 		else
-		{ SelValue(m_tgrpCombo, -1); PopulateTimingCombo(-1); m_initTiming = -1; }
+		{ SelValue(m_tgrpCombo, -1); PopulateTimingCombo(-1); }
 	}
 	if (cs >= 0)	// cat-99 id 0..4 -> format + range, the inverse of ComboCsId
 	{
 		SelValue(m_fmtCombo,   (cs <= 1) ? 0 : cs - 1);
 		SelValue(m_rangeCombo, (cs == 0) ? 0 : 1);
 		OnFmtChange();
-		m_initCs = ComboCsId();
 	}
-	if (gamut >= 0) { SelValue(m_gamutCombo, gamut); m_initGamut = gamut; }
-	if (hdr >= 0)   { SelValue(m_hdrCombo,   hdr);   m_initHdr   = hdr; }
+	int dvSel = m_dvCombo.GetCurSel(); if (dvSel < 0) dvSel = 0;
+	const bool dvOn = DolbyVisionTunnel::SettingEngages(dvSel);
+	if (gamut >= 0 && !dvOn) SelValue(m_gamutCombo, gamut);
+	if (hdr >= 0 && !dvOn)   SelValue(m_hdrCombo,   hdr);
 	if (depth >= 0)
 	{
-		int d = (depth <= 1) ? depth : -1;	// the combo offers 8 and 10 bit only
-		SelValue(m_depthCombo, d); m_initDepth = d;
+		// The combo offers 8 and 10 bit on the SEVEN-G, 8/10/12/16 on the SIX-G.
+		int d = (depth <= ((CGDIGenerator_MuriModel() == 1) ? 3 : 1)) ? depth : -1;
+		SelValue(m_depthCombo, d);
 	}
 	return 0;
 }
@@ -1645,43 +1778,76 @@ void CMuriSettingsDlg::OnApply()
 	bool net; CString ip, com; MuriXport(net, ip, com);
 	if (net && ip.IsEmpty()) { m_status.SetWindowText(LS(IDS_GEN_ENTER_MURI_IP_FIRST)); return; }
 	if (!net && com.IsEmpty()) { m_status.SetWindowText(LS(IDS_GEN_SELECT_COM_FIRST)); return; }
-	// Sel() is -1 for "(unchanged)", which MuriApplyOutput skips like any unchanged value.
+	// Dolby Vision with a 0 - 255 patch range is not refused any more (round 3): the engage sends
+	// full-range codes and the full-range packet; the note on the range follows a successful
+	// Apply (below).
+	// A choice that engages with a References standard that has no Dolby Vision container (not
+	// DCI-P3/D65 or Rec2020) is refused here, before anything is sent, whether or not the choice
+	// changed - as at the start of a measurement (Kyle, 2026-11-20;
+	// CGDIGenerator_MuriDvRefusesReference). The reference is the active one, as the container
+	// line shows it: a References change not yet committed with OK is not seen.
+	{
+		int dvSel = m_dvCombo.GetCurSel(); if (dvSel < 0) dvSel = 0;
+		CString refuse;
+		if (CGDIGenerator_MuriDvRefusesReference(dvSel, refuse))
+		{
+			m_status.SetWindowText(refuse);
+			MessageBox(refuse, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
+			return;
+		}
+	}
+	// What the dialog shows. The driver reads the device and sends each item that differs from
+	// what it holds now, and makes its Dolby Vision state match the choice (Kyle, 2026-11-20;
+	// CGDIGenerator_MuriApplySettings). Sel() is -1 for "(unchanged)": neither sent nor stored.
 	int tg = Sel(m_tgrpCombo), ti = Sel(m_timingCombo);
 	int timingId = (tg < 0 || ti < 0) ? -1 : CGDIGenerator_MuriTimingId(tg, ti);
 	int csId  = ComboCsId();
 	int gamut = Sel(m_gamutCombo);	// 0=BT.709,1=BT.2020 -> cat112
 	int hdr   = Sel(m_hdrCombo);
 	int depth = Sel(m_depthCombo);	// 0=8bit,1=10bit -> cat100
-	// -1 means "unchanged since this dialog opened" and is skipped by MuriApplyOutput.
-	if (timingId == m_initTiming) timingId = -1;
-	if (csId     == m_initCs)     csId     = -1;
-	if (gamut    == m_initGamut)  gamut    = -1;
-	if (hdr      == m_initHdr)    hdr      = -1;
-	if (depth    == m_initDepth)  depth    = -1;
+	int dv = m_dvCombo.GetCurSel(); if (dv < 0) dv = 0;
+	// Grayed out under an engaging Dolby Vision choice (OnDvChange): neither is sent nor recorded.
+	if (DolbyVisionTunnel::SettingEngages(dv)) { gamut = -1; hdr = -1; }
 	m_status.SetWindowText(LS(IDS_GEN_CONNECTING));
 	m_status.UpdateWindow();
-	CString msg; DWORD landed = 0; bool ok;
-	{ CWaitCursor wait; ok = CGDIGenerator_MuriApplyOutput(net, ip, com, timingId, csId, gamut, hdr, depth, msg, &landed); }
-	// Record exactly what the device took. A partial apply is still a real device state,
-	// and pretending otherwise would leave the configuration describing a machine that
-	// no longer matches it.
-	if (ok || landed) PersistTransport();
-	// A landed value also becomes its baseline. A partial Apply keeps the dialog open, and a
-	// later revert of a landed value must be sent, not compared equal to the open-time
-	// baseline and skipped while the device still holds what just landed.
-	// Same order as the cmds[] array - see PersistSetting.
-	const int sent[5] = { timingId, csId, gamut, hdr, depth };
-	int* const base[5] = { &m_initTiming, &m_initCs, &m_initGamut, &m_initHdr, &m_initDepth };
-	for (int i = 0; i < 5; ++i)	// 5 = the cmds[] count
-		if (landed & (1u << i)) { PersistSetting(i); *base[i] = sent[i]; }
+	CString msg, dvNote; DWORD landed = 0, store = 0; int dvResult = 0; bool ok;
+	{ CWaitCursor wait; ok = CGDIGenerator_MuriApplySettings(net, ip, com, timingId, csId, gamut, hdr, depth, dv, msg, &landed, &store, &dvResult, &dvNote); }
+	// The device answered on this transport: it is the configured one.
+	if (ok || landed || store || dvResult > 0) PersistTransport();
+	// Record what the device holds: after a successful Apply every item the dialog shows - sent,
+	// or read equal to what is shown; after a failed one exactly those, and an item whose send
+	// failed or was not reached keeps its stored value. A partial apply is still a real device
+	// state. Same order as kMuriApplyCat - see PersistSetting.
+	for (int i = 0; i < 5; ++i)	// 5 = the item count
+		if (store & (1u << i)) PersistSetting(i);
+	// The Dolby Vision choice, once it holds on the device: engaged and read back, confirmed, put
+	// back to Off, or nothing of HCFR's on the device at Off.
+	if (dvResult > 0)
+	{
+		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriDolbyVision"), dv);
+		m_initDv = dv;
+	}
+	if (ok || landed || dvResult > 0) m_applied = TRUE;
 	if (!ok)
 	{
-		// Stay open: the status line is the only place this failure is reported.
-		if (landed) m_applied = TRUE;
+		// Stay open: the status line is the only place a settings failure is reported. A Dolby
+		// Vision step that failed, or a changed choice the Apply did not reach, is said in a box
+		// too: the device stays as it was in that respect (an Off did not happen), and the stored
+		// choice with it.
 		m_status.SetWindowText(msg);
+		if (dvResult < 0 || dv != m_initDv) MessageBox(msg, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
 		return;
 	}
-	m_applied = TRUE;
+	if (!dvNote.IsEmpty())		// done, with a note (the closing black did not show)
+		MessageBox(dvNote, CString(CGDIGenerator_MuriModelName()), MB_ICONWARNING);
+	// This Apply engaged Dolby Vision, or kept it engaged, with HCFR's patch range at 0 - 255
+	// (the configuration's - the range the engage used): the one note on the range
+	// (CGDIGenerator_MuriDvFullRangeNote), information only.
+	{
+		CString note;
+		if (CGDIGenerator_MuriDvFullRangeNote(dv, GetConfig()->GetProfileInt("GDIGenerator", "RGB_16_235", 1) ? TRUE : FALSE, note, false))
+			MessageBox(note, CString(CGDIGenerator_MuriModelName()), MB_ICONINFORMATION);
+	}
 	EndDialog(IDOK);
 }
 
@@ -1697,45 +1863,55 @@ void CMuriSettingsDlg::PersistTransport()
 	if (useNet)
 	{
 		CString ip; m_ipEdit.GetWindowText(ip); ip.Trim();
-		GetConfig()->WriteProfileString("GDIGenerator","MuriIp",ip);
+		GetConfig()->WriteProfileString("GDIGenerator",MURIKEY("MuriIp"),ip);
 	}
 	else
 	{
 		CString com; m_comCombo.GetWindowText(com); com.Trim();
-		GetConfig()->WriteProfileString("GDIGenerator","MuriComPort",com);
+		GetConfig()->WriteProfileString("GDIGenerator",MURIKEY("MuriComPort"),com);
 	}
-	GetConfig()->WriteProfileInt("GDIGenerator","MuriUseNetwork", useNet ? 1 : 0);
+	GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriUseNetwork"), useNet ? 1 : 0);
+	// Committed: a device of this model in Dolby Vision at another address is put back.
+	{
+		CString ip, com;
+		m_ipEdit.GetWindowText(ip); ip.Trim();
+		m_comCombo.GetWindowText(com); com.Trim();
+		CString dvMsg;
+		if (!CGDIGenerator_MuriDvTransportCommitted(useNet, ip, com, dvMsg))
+			MessageBox(dvMsg, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
+	}
 }
 
-// One setting, by its index in the Apply batch. Called only for the ones the device
-// accepted, so the configuration records what the hardware was actually told.
+// One setting, by its index in the Apply batch. Called for the ones the device holds - it took
+// the command, or it was read holding the value shown (CGDIGenerator_MuriApplySettings'
+// storeOut) - so the configuration records what the hardware is actually set to.
 //
-// The index is a bit position in the mask CGDIGenerator_MuriApplyOutput fills in, so this
-// switch MUST stay in step with the cmds[] array there: 0 timing (cat 97), 1 colour space
+// The index is a bit position in the masks CGDIGenerator_MuriApplySettings fills in, so this
+// switch MUST stay in step with its kMuriApplyCat array: 0 timing (cat 97), 1 color space
 // (cat 99), 2 gamut (cat 112), 3 HDR mode (cat 111), 4 bit depth (cat 100). Reordering one
 // without the other would persist the wrong key for every setting, silently.
 void CMuriSettingsDlg::PersistSetting(int idx)
 {
-	// Sel() < 0 is "(unchanged)": never sent, so never recorded. Only a landed bit reaches
-	// here and "(unchanged)" never lands, so these guards only keep it that way.
+	// Sel() < 0 is "(unchanged)": never sent, so never recorded. Its bit is never set
+	// (DolbyVisionTunnel::ApplyItemStores), so these guards only keep it that way.
 	switch (idx)
 	{
 	case 0:
 		if (Sel(m_tgrpCombo) >= 0 && Sel(m_timingCombo) >= 0)
-			GetConfig()->WriteProfileInt("GDIGenerator","MuriTimingId",
+			GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriTimingId"),
 				CGDIGenerator_MuriTimingId(Sel(m_tgrpCombo), Sel(m_timingCombo)));
 		break;
 	case 1:	// cat 99 carries colour format AND the device's range together
 		if (ComboCsId() < 0) break;
-		GetConfig()->WriteProfileInt("GDIGenerator","MuriColorSpaceId", ComboCsId());
-		GetConfig()->WriteProfileInt("GDIGenerator","MuriColorFormat", Sel(m_fmtCombo));
+		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriColorSpaceId"), ComboCsId());
+		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriColorFormat"), Sel(m_fmtCombo));
 		// Range "(unchanged)" with a valid id means YCbCr, which is always Limited. Picking
 		// YCbCr already forces Limited (OnFmtChange), so this fallback is not expected to run.
-		GetConfig()->WriteProfileInt("GDIGenerator","MuriRange",       Sel(m_rangeCombo) < 0 ? 1 : Sel(m_rangeCombo));
+		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriRange"),       Sel(m_rangeCombo) < 0 ? 1 : Sel(m_rangeCombo));
 		break;
-	case 2: if (Sel(m_gamutCombo) >= 0) GetConfig()->WriteProfileInt("GDIGenerator","MuriBt2020",  Sel(m_gamutCombo)); break;
-	case 3: if (Sel(m_hdrCombo)   >= 0) GetConfig()->WriteProfileInt("GDIGenerator","MuriHdrMode", Sel(m_hdrCombo));   break;
-	case 4: if (Sel(m_depthCombo) >= 0) GetConfig()->WriteProfileInt("GDIGenerator","MuriBitDepth",Sel(m_depthCombo)); break;
+	case 2: if (Sel(m_gamutCombo) >= 0) GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriBt2020"),  Sel(m_gamutCombo)); break;
+	case 3: if (Sel(m_hdrCombo)   >= 0) GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriHdrMode"), Sel(m_hdrCombo));   break;
+	case 4: if (Sel(m_depthCombo) >= 0) GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriBitDepth"),Sel(m_depthCombo)); break;
 	}
 }
 
@@ -1761,7 +1937,7 @@ END_MESSAGE_MAP()
 BOOL CMuriEdidDlg::OnInitDialog()
 {
 	CDialog::OnInitDialog();
-	SetWindowText(LS(IDS_GEN_MURI_EDID_TITLE));
+	SetWindowText(LS(CGDIGenerator_MuriModel() == 1 ? IDS_GEN_SIXG_EDID_TITLE : IDS_GEN_MURI_EDID_TITLE));
 	DlgMap M; M.h = GetSafeHwnd();
 	CFont* font = GetParent() ? GetParent()->GetFont() : GetFont();
 	m_mono.CreatePointFont(90, _T("Consolas"));		// fixed pitch so the columns line up
@@ -1788,10 +1964,10 @@ BOOL CMuriEdidDlg::OnInitDialog()
 
 void CMuriEdidDlg::LoadEdid()
 {
-	bool net = GetConfig()->GetProfileInt("GDIGenerator", "MuriUseNetwork", 1) != 0;
-	CString ip = GetConfig()->GetProfileString("GDIGenerator", "MuriIp", "");
-	CString com = GetConfig()->GetProfileString("GDIGenerator", "MuriComPort", "");
-	int port = GetConfig()->GetProfileInt("GDIGenerator", "MuriTcpPort", 23);
+	bool net = CGDIGenerator_MuriModel() == 0 && GetConfig()->GetProfileInt("GDIGenerator", MURIKEY("MuriUseNetwork"), 1) != 0;	// the SIX-G is serial only
+	CString ip = GetConfig()->GetProfileString("GDIGenerator", MURIKEY("MuriIp"), "");
+	CString com = GetConfig()->GetProfileString("GDIGenerator", MURIKEY("MuriComPort"), "");
+	int port = GetConfig()->GetProfileInt("GDIGenerator", MURIKEY("MuriTcpPort"), 23);
 	if (net && ip.IsEmpty()) { m_readout.SetWindowText(LS(IDS_GEN_SET_MURI_IP_SETTINGS)); return; }
 	if (!net && com.IsEmpty()) { m_readout.SetWindowText(LS(IDS_GEN_SET_MURI_COM_SETTINGS)); return; }
 	m_readout.SetWindowText(LS(IDS_GEN_READING_EDID));
@@ -2110,6 +2286,17 @@ void CGDIGenePropPage::OnOK()
 		if (CGenerator::PGenDoviFullRangeNote((m_pgenReadoutDovi || CGenerator::PGenDolbyVision()) ? TRUE : FALSE, FALSE, note))
 			MessageBox(note, _T("PGenerator"), MB_OK | MB_ICONINFORMATION);
 	}
+	// Murideo output with Dolby Vision engaged or set to engage (the stored setting of the model
+	// this page addresses - an engage stores it, a failed Off keeps it): the switch to 0 - 255
+	// brings the combination into being, so the one note on the range is said now
+	// (CGDIGenerator_MuriDvFullRangeNote), information only. The next engage - the next
+	// measurement's Init - sends the full-range packet before any patch.
+	if ((m_nDisplayMode == DISPLAY_MURIDEO || m_nDisplayMode == DISPLAY_SIXG) && oldRange && !m_b16_235)
+	{
+		CString note;
+		if (CGDIGenerator_MuriDvFullRangeNote(GetConfig()->GetProfileInt("GDIGenerator", MURIKEY("MuriDolbyVision"), 0), FALSE, note, false))
+			MessageBox(note, CString(CGDIGenerator_MuriModelName()), MB_ICONINFORMATION);
+	}
 	if (m_nDisplayMode == DISPLAY_ccast && m_castHasDevice)
 	{
 		// Save the selected entry's own address (item data), never a lookup by the
@@ -2130,8 +2317,8 @@ void CGDIGenePropPage::OnOK()
 	if (m_muriPatGrpCombo.GetSafeHwnd() && m_muriPatCombo.GetSafeHwnd() && m_muriPatGrpCombo.GetCurSel() >= 0 && m_muriPatCombo.GetCurSel() >= 0)
 	{
 		int pg = m_muriPatGrpCombo.GetCurSel(), pi = m_muriPatCombo.GetCurSel();
-		GetConfig()->WriteProfileInt("GDIGenerator","MuriPatternId", CGDIGenerator_MuriPatId(pg, pi));
-		GetConfig()->WriteProfileInt("GDIGenerator","MuriPatternBer", CGDIGenerator_MuriPatBer(pg, pi));	// bank, so restore/Show pick the right one (ids collide across banks)
+		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriPatternId"), CGDIGenerator_MuriPatId(pg, pi));
+		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriPatternBer"), CGDIGenerator_MuriPatBer(pg, pi));	// bank, so restore/Show pick the right one (ids collide across banks)
 	}
 
 	if (GetConfig()->m_GammaOffsetType == 5)
@@ -2314,9 +2501,9 @@ void CGDIGenePropPage::OnMuriPatGrpChange()
 // Transport now lives in the Settings dialog; read it from config so Show/Refresh use it.
 void CGDIGenePropPage::MuriXport(bool& useNet, CString& ip, CString& com)
 {
-	useNet = GetConfig()->GetProfileInt("GDIGenerator","MuriUseNetwork",1) != 0;
-	ip = GetConfig()->GetProfileString("GDIGenerator","MuriIp","");
-	com = GetConfig()->GetProfileString("GDIGenerator","MuriComPort","");
+	useNet = CGDIGenerator_MuriModel() == 0 && GetConfig()->GetProfileInt("GDIGenerator",MURIKEY("MuriUseNetwork"),1) != 0;	// the SIX-G is serial only
+	ip = GetConfig()->GetProfileString("GDIGenerator",MURIKEY("MuriIp"),"");
+	com = GetConfig()->GetProfileString("GDIGenerator",MURIKEY("MuriComPort"),"");
 }
 
 // Open the Murideo output-settings dialog; on OK reflect the new range + status.
@@ -2338,6 +2525,218 @@ void CGDIGenePropPage::OnMuriEdid()
 {
 	CMuriEdidDlg dlg(this);
 	dlg.DoModal();
+}
+
+void CGDIGenePropPage::OnSixGSurvey()
+{
+	CSixGSurveyDlg dlg(this);
+	dlg.DoModal();
+}
+
+// ---- SIX-G pattern survey dialog ---------------------------------------------
+namespace
+{
+	const int kSurveyLastId = 127;		// the catalog's Unlisted range ends here
+
+	CString SurveyCsvField(CString s)
+	{
+		s.Replace(_T("\""), _T("\"\""));
+		return _T("\"") + s + _T("\"");
+	}
+}
+
+CSixGSurveyDlg::CSixGSurveyDlg(CWnd* pParent) : CDialog(CSixGSurveyDlg::IDD, pParent), m_id(0), m_ack(-1), m_readBack(-1), m_busy(false), m_stop(false), m_blackSent(false) {}
+
+BEGIN_MESSAGE_MAP(CSixGSurveyDlg, CDialog)
+	ON_BN_CLICKED(IDC_SIXG_SURVEY_BACK, OnBack)
+	ON_BN_CLICKED(IDC_SIXG_SURVEY_RECORD, OnRecord)
+	ON_BN_CLICKED(IDC_SIXG_SURVEY_CLOSE, OnClose2)
+END_MESSAGE_MAP()
+
+BOOL CSixGSurveyDlg::OnInitDialog()
+{
+	CDialog::OnInitDialog();
+	SetWindowText(LS(IDS_GEN_SIXG_SURVEY_TITLE));
+	DlgMap M; M.h = GetSafeHwnd();
+	CFont* font = GetParent() ? GetParent()->GetFont() : GetFont();
+
+	// The rows land beside ColorHCFR.log, one file per survey.
+	CString log(GetConfig()->m_logFileName);
+	int slash = log.ReverseFind('\\');
+	m_csvPath = (slash >= 0 ? log.Left(slash + 1) : CString()) + CTime::GetCurrentTime().Format(_T("SixG-pattern-survey-%Y%m%d-%H%M%S.csv"));
+	m_com = GetConfig()->GetProfileString("GDIGenerator", MURIKEY("MuriComPort"), "");
+
+	const int X = 8, W = 236;
+	int y = 8;
+	CString help; help.Format(LS(IDS_GEN_SIXG_SURVEY_HELP), (LPCTSTR)m_csvPath);
+	{ CPoint p = M.at(X, y); m_help.Create(help, WS_CHILD | WS_VISIBLE | SS_LEFT, CRect(p.x, p.y, p.x + M.w(W), p.y + M.ht(40)), this); m_help.SetFont(font); }
+	y += 44;
+	{ CPoint p = M.at(X, y); m_status.Create(_T(""), WS_CHILD | WS_VISIBLE | SS_LEFT, CRect(p.x, p.y, p.x + M.w(W), p.y + M.ht(18)), this, IDC_SIXG_SURVEY_STATUS); m_status.SetFont(font); }
+	y += 22;
+	{ CPoint p = M.at(X, y + 2); m_lblName.Create(LS(IDS_GEN_SIXG_SURVEY_ONSCREEN), WS_CHILD | WS_VISIBLE, CRect(p.x, p.y, p.x + M.w(56), p.y + M.ht(9)), this); m_lblName.SetFont(font); }
+	{ CPoint p = M.at(X + 60, y); m_name.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, CRect(p.x, p.y, p.x + M.w(W - 60), p.y + M.ht(12)), this, IDC_SIXG_SURVEY_NAME); m_name.SetFont(font); }
+	y += 18;
+	{ CPoint p = M.at(X, y); m_skipCheck.Create(LS(IDS_GEN_SIXG_SURVEY_SKIP), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, CRect(p.x, p.y, p.x + M.w(W), p.y + M.ht(10)), this, IDC_SIXG_SURVEY_SKIP); m_skipCheck.SetFont(font); m_skipCheck.SetCheck(BST_CHECKED); }
+	y += 18;
+	{ CPoint p = M.at(X, y); m_backBtn.Create(LS(IDS_GEN_SIXG_SURVEY_BACK), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, CRect(p.x, p.y, p.x + M.w(54), p.y + M.ht(14)), this, IDC_SIXG_SURVEY_BACK); m_backBtn.SetFont(font); }
+	{ CPoint p = M.at(X + 60, y); m_recordBtn.Create(LS(IDS_GEN_SIXG_SURVEY_RECORD), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, CRect(p.x, p.y, p.x + M.w(90), p.y + M.ht(14)), this, IDC_SIXG_SURVEY_RECORD); m_recordBtn.SetFont(font); }
+	{ CPoint p = M.at(X + W - 54, y); m_closeBtn.Create(LS(IDS_GEN_CLOSE), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, CRect(p.x, p.y, p.x + M.w(54), p.y + M.ht(14)), this, IDC_SIXG_SURVEY_CLOSE); m_closeBtn.SetFont(font); }
+	int bottomY = y + 22;
+
+	// Hide the reused IDD_PGEN_SETTINGS shell buttons (this dialog has its own).
+	if (GetDlgItem(IDOK))     GetDlgItem(IDOK)->ShowWindow(SW_HIDE);
+	if (GetDlgItem(IDCANCEL)) GetDlgItem(IDCANCEL)->ShowWindow(SW_HIDE);
+	if (GetDlgItem(IDHELP))   GetDlgItem(IDHELP)->ShowWindow(SW_HIDE);
+	{
+		CRect wr, cr; GetWindowRect(&wr); GetClientRect(&cr);
+		int bW = wr.Width() - cr.Width(), bH = wr.Height() - cr.Height();
+		SetWindowPos(NULL, 0, 0, M.w(X + W + 8) + bW, M.ht(bottomY) + bH, SWP_NOMOVE | SWP_NOZORDER);
+		CenterWindow();
+	}
+
+	if (m_com.IsEmpty())
+	{
+		m_status.SetWindowText(LS(IDS_GEN_SELECT_COM_FIRST));
+		m_backBtn.EnableWindow(FALSE); m_recordBtn.EnableWindow(FALSE);
+		return TRUE;
+	}
+	ShowId(0, false);
+	m_name.SetFocus();
+	return FALSE;		// focus set explicitly
+}
+
+// The catalog's name for an id, empty for the by-number Unlisted rows.
+CString CSixGSurveyDlg::CatalogName(int id)
+{
+	int gi = 0, ii = 0;
+	if (!CGDIGenerator_MuriFindPat(id, 0, gi, ii)) return CString();
+	if (CString(CGDIGenerator_MuriPatGroupName(gi)) == _T("Unlisted")) return CString();
+	return CString(CGDIGenerator_MuriPatName(gi, ii));
+}
+
+void CSixGSurveyDlg::AppendRow(const CString& observed)
+{
+	bool fresh = (GetFileAttributes(m_csvPath) == INVALID_FILE_ATTRIBUTES);
+	FILE* f = NULL;
+	if (fopen_s(&f, (LPCSTR)m_csvPath, "ab") != 0 || !f) return;
+	if (fresh) fputs("id,hex,ack,readback,catalog_name,observed\r\n", f);
+	CString line;
+	line.Format(_T("%d,0x%02X,%d,%d,%s,%s\r\n"), m_id, m_id, m_ack, m_readBack,
+		(LPCTSTR)SurveyCsvField(CatalogName(m_id)), (LPCTSTR)SurveyCsvField(observed));
+	fputs((LPCSTR)line, f);
+	fclose(f);
+}
+
+// Shows id; walking forward with the skip box ticked, ids the device refuses are recorded
+// as rejected and passed over, so the tester is only asked about patterns that exist.
+void CSixGSurveyDlg::ShowId(int id, bool skipRejectedForward)
+{
+	CWaitCursor wait;
+	// Each step takes about a second, and a device that rejects every id is walked to the
+	// last one: the window stays alive meanwhile (messages are pumped), the status line
+	// names the id being passed over, Record and Back are off, and Close or Esc stops the
+	// walk at the id it has reached.
+	m_busy = true; m_stop = false;
+	m_recordBtn.EnableWindow(FALSE); m_backBtn.EnableWindow(FALSE);
+	for (;;)
+	{
+		m_id = id;
+		CString dvMsg;
+		if (!CGDIGenerator_SixGSurveyStep(m_com, id, m_ack, m_readBack, &dvMsg))
+		{
+			if (!dvMsg.IsEmpty())		// the generator would not leave Dolby Vision: say so, once
+			{
+				m_status.SetWindowText(dvMsg);
+				m_busy = false; m_recordBtn.EnableWindow(TRUE); m_backBtn.EnableWindow(m_id > 0);
+				MessageBox(dvMsg, CString(CGDIGenerator_MuriModelName()), MB_ICONERROR);
+				return;
+			}
+			CString s; s.Format(LS(IDS_GEN_MURI_NO_RESPOND), (LPCTSTR)m_com);
+			m_status.SetWindowText(s);
+			m_busy = false; m_recordBtn.EnableWindow(TRUE); m_backBtn.EnableWindow(m_id > 0);
+			return;
+		}
+		if (skipRejectedForward && m_ack > 0 && m_skipCheck.GetCheck() == BST_CHECKED && id < kSurveyLastId)
+		{
+			AppendRow(_T("(rejected)"));
+			{
+				CString ackText, rb, s;
+				ackText.Format(LS(IDS_GEN_SIXG_SURVEY_REJECTED), m_ack);
+				if (m_readBack >= 0) rb.Format(_T("%d"), m_readBack); else rb = _T("?");
+				s.Format(LS(IDS_GEN_SIXG_SURVEY_STATUS), m_id, m_id, (LPCTSTR)ackText, (LPCTSTR)rb);
+				m_status.SetWindowText(s);
+			}
+			MSG msg;
+			while (::PeekMessage(&msg, NULL, 0, 0, PM_REMOVE))
+				if (!IsDialogMessage(&msg)) { ::TranslateMessage(&msg); ::DispatchMessage(&msg); }
+			if (m_stop)
+			{
+				m_busy = false;
+				EndOnBlack(IDOK);
+				return;
+			}
+			id++;
+			continue;
+		}
+		break;
+	}
+	m_busy = false;
+	m_recordBtn.EnableWindow(TRUE);
+	CString ackText;
+	if (m_ack == 0) ackText = LS(IDS_GEN_SIXG_SURVEY_ACCEPTED);
+	else if (m_ack > 0) ackText.Format(LS(IDS_GEN_SIXG_SURVEY_REJECTED), m_ack);
+	else ackText = LS(IDS_GEN_SIXG_SURVEY_NOACK);
+	CString rb; if (m_readBack >= 0) rb.Format(_T("%d"), m_readBack); else rb = _T("?");
+	CString s; s.Format(LS(IDS_GEN_SIXG_SURVEY_STATUS), m_id, m_id, (LPCTSTR)ackText, (LPCTSTR)rb);
+	m_status.SetWindowText(s);
+	m_name.SetWindowText(CatalogName(m_id));		// confirm or correct the documented name
+	m_name.SetSel(0, -1);
+	m_backBtn.EnableWindow(m_id > 0);
+}
+
+void CSixGSurveyDlg::OnRecord()
+{
+	CString observed; m_name.GetWindowText(observed); observed.Trim();
+	AppendRow(observed);
+	if (m_id >= kSurveyLastId)
+	{
+		CString s; s.Format(LS(IDS_GEN_SIXG_SURVEY_DONE), (LPCTSTR)m_csvPath);
+		m_status.SetWindowText(s);
+		m_recordBtn.EnableWindow(FALSE);
+		return;
+	}
+	ShowId(m_id + 1, true);
+	m_name.SetFocus();
+}
+
+void CSixGSurveyDlg::OnBack()
+{
+	if (m_id > 0) ShowId(m_id - 1, false);
+	m_name.SetFocus();
+}
+
+void CSixGSurveyDlg::OnOK() { if (!m_busy) OnRecord(); }
+// While ids are being passed over, Close and Esc only ask the walk to stop: it ends the
+// dialog itself, after the step in hand, so nothing is torn down under the loop.
+void CSixGSurveyDlg::OnClose2() { if (m_busy) m_stop = true; else EndOnBlack(IDOK); }
+void CSixGSurveyDlg::OnCancel() { if (m_busy) m_stop = true; else EndOnBlack(IDCANCEL); }
+
+// Every way out of the survey ends on black (unattended-OLED rule): the black the panel's
+// "Patterns off" sends (CGDIGenerator_MuriPatternsOff, which takes the generator lock and sends
+// the Dolby Vision black instead while the device is engaged), once. A black that cannot be sent
+// does not keep the dialog open; the device transcript says so.
+void CSixGSurveyDlg::EndOnBlack(int result)
+{
+	if (!m_blackSent && !m_com.IsEmpty())
+	{
+		m_blackSent = true;
+		CString msg;
+		bool ok;
+		{ CWaitCursor wait; ok = CGDIGenerator_MuriPatternsOff(false, CString(), m_com, msg); }
+		if (!ok)
+			CGDIGenerator_MuriTraceNote(_T("survey: the closing black could not be sent (") + msg + _T(")"));
+	}
+	EndDialog(result);
 }
 
 

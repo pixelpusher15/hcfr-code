@@ -171,4 +171,7 @@ protected:
 	std::string GetMonitorName(const MONITORINFOEX *m) const;
 };
 
+// The Murideo product name the user sees: model 0 = SEVEN-G, 1 = SIX-G (GDIGenerator.cpp).
+const char* CGDIGenerator_MuriModelNameOf(int model);
+
 #endif // !defined(AFX_GDIGENERATOR_H__B88C4ECA_B358_4964_B549_69B51A691C42__INCLUDED_)

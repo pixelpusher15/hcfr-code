@@ -384,6 +384,11 @@ void ArgyllExcludeActiveGeneratorComPorts()
         CString muriCom = GetConfig()->GetProfileString("GDIGenerator", "MuriComPort", "");
         if (!muriCom.IsEmpty()) genPorts.push_back((LPCSTR)muriCom);
     }
+    else if (genMode == DISPLAY_SIXG)		// serial only, under its own key
+    {
+        CString sixCom = GetConfig()->GetProfileString("GDIGenerator", "SixGComPort", "");
+        if (!sixCom.IsEmpty()) genPorts.push_back((LPCSTR)sixCom);
+    }
     // A Colorimetry Research meter is a COM port HCFR's own driver speaks to (CRISensor):
     // Argyll's serial scan must not write its probe strings to it. Its port is the INI one,
     // or the one Windows gave its USB vendor id - the same lookup CCRISensor::Init makes.
