@@ -36,6 +36,7 @@
 #include "FailedReadingRule.h"
 #include "SweepConfirmRule.h"
 #include "SummarySources.h"
+#include "CCStampProvenance.h"
 
 #include <math.h>
 #include <sstream>
@@ -2137,8 +2138,11 @@ ShownWhiteSource CMeasure::GetShownPrimaryWhiteSource(CColor * pWhite) const
 
 ShownWhiteSource CMeasure::GetListPointWhiteSource(CColor * pWhite) const
 {
-	// A measured prime white is the dedicated run's: every view keeps it.
-	if ( m_bPrimeWhiteMeasured )
+	// A measured prime white is the dedicated run's: every view keeps it -
+	// except under HDTVa / HDTVb, whose list points are judged against a 100%
+	// white, which their 75% prime white is not (ChooseListPointWhite).
+	const ColorStandard standard = GetColorReference().m_standard;
+	if ( m_bPrimeWhiteMeasured && standard != HDTVa && standard != HDTVb )
 		return SHOWN_WHITE_CALLER;
 	return ResolveShownWhite ( true, false, pWhite );
 }
@@ -2180,7 +2184,11 @@ ShownWhiteSource CMeasure::ResolveShownWhite(bool bListPoints, bool anyGroupFrom
 		const CColor * live = NULL;
 		int nLive = 0;
 		const bool runLive = UserListRunReadings ( & live, & nLive );
-		listHasWhite = BuildListPointWhite ( rows, nRows, live, nLive, readings, nReadings, runLive, PrimeWhiteIRELevel ( NULL ), & w ) != LIST_WHITE_BAND_NONE;
+		// The white level: the prime white's - except for the list's own points
+		// under HDTVa / HDTVb, judged against a 100% white (ChooseListPointWhite).
+		const ColorStandard whiteStandard = GetColorReference().m_standard;
+		const double whiteLevel = ( bListPoints && ( whiteStandard == HDTVa || whiteStandard == HDTVb ) ) ? 100.0 : PrimeWhiteIRELevel ( NULL );
+		listHasWhite = BuildListPointWhite ( rows, nRows, live, nLive, readings, nReadings, runLive, whiteLevel, & w ) != LIST_WHITE_BAND_NONE;
 	}
 	// A white the document measured, for a run whose white is its 100% white:
 	// the gray scale's top slot unless it is the constructor's placeholder, and
@@ -4863,15 +4871,18 @@ const CColor & CMeasure::CC24MasterSlotReading ( int slot ) const
 // sweep, all-saturations sweep, background validate, single-slot re-measure).
 // Rides alongside the stimulus/raw-XYZ the sensor already captured; label
 // provenance only exists for file-backed sets, so inline modes no-op here.
+// A user list's row comes from THIS document's active set, not the target
+// cache: the cache follows the document in front, and continuous measures
+// commit readings for their own document while another is active (#260).
 void CMeasure::StampCCProvenance ( CColor & c, int slotIndex )
 {
 	BOOL isExtPat =( GetConfig()->m_CCMode == USER || GetConfig()->m_CCMode == CM10SAT || GetConfig()->m_CCMode == CM10SAT75 || GetConfig()->m_CCMode == CM5SAT || GetConfig()->m_CCMode == CM5SAT75 || GetConfig()->m_CCMode == CM4SAT || GetConfig()->m_CCMode == CM4SAT75 || GetConfig()->m_CCMode == CM4LUM || GetConfig()->m_CCMode == CM5LUM || GetConfig()->m_CCMode == CM10LUM || GetConfig()->m_CCMode == RANDOM250 || GetConfig()->m_CCMode == RANDOM500 || GetConfig()->m_CCMode == CM6NB || GetConfig()->m_CCMode == CMDNR || GetConfig()->m_CCMode == MASCIOR50);
 	isExtPat = (isExtPat || GetConfig()->m_CCMode > 19);
 	if ( !isExtPat )
 		return;
-	CColorProvenance prov = GetConfig()->GetCColorsProvenance(slotIndex);
-	prov.sequenceIndex = slotIndex;
-	c.SetProvenance(prov);
+	const bool bUser = ( GetConfig()->m_CCMode == USER );
+	c.SetProvenance ( CCStampProvenance::ForSlot ( bUser, bUser ? GetActiveUserPatchSet () : NULL, slotIndex,
+		bUser ? CColorProvenance () : GetConfig()->GetCColorsProvenance(slotIndex) ) );
 }
 
 BOOL CMeasure::MeasureCC24SatScale(CSensor *pSensor, CGenerator *pGenerator, CDataSetDoc *pDoc)

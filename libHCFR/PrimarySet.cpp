@@ -268,8 +268,20 @@ bool PrimaryPageCellShown ( PrimaryPageColumnRead read, int component, bool hasD
 
 ShownWhiteSource ChooseListPointWhite ( bool userList, bool specialStandard, bool primeWhiteMeasured, bool listHasWhite, bool whiteLevelIsFull, bool grayScaleWhiteMeasured, bool onOffWhiteMeasured )
 {
-	if ( ! userList || specialStandard )
+	if ( ! userList )
 		return SHOWN_WHITE_CALLER;
+	// HDTVa / HDTVb judge a color checker point against the on/off white, a
+	// 100% white (CMeasure::GetColorDEWhiteY), never the prime white's 75%
+	// level. A list's own points there: the list's own 100% white (the caller
+	// builds listHasWhite at 100% for these standards), else a measured on/off
+	// white, else none - never a white nobody measured. A measured prime white,
+	// the gray scale and the white level do not enter.
+	if ( specialStandard )
+	{
+		if ( listHasWhite )
+			return SHOWN_WHITE_LIST;
+		return onOffWhiteMeasured ? SHOWN_WHITE_ON_OFF : SHOWN_WHITE_NONE;
+	}
 	// The list's points are shown from the list: the shown primaries' rule
 	// with a group from the list.
 	return ChooseShownPrimaryWhite ( primeWhiteMeasured, true, listHasWhite, whiteLevelIsFull, grayScaleWhiteMeasured, onOffWhiteMeasured );

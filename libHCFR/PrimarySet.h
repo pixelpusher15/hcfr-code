@@ -304,9 +304,13 @@ bool PrimaryPageCellShown ( PrimaryPageColumnRead read, int component, bool hasD
 // else, only when that level is 100% (whiteLevelIsFull), the gray scale's
 // measured 100% and then a measured on/off white; else SHOWN_WHITE_NONE (no dE
 // and no white-relative figures). Not a user list (userList false: a built-in
-// color checker or saturation set) or a special 75% standard (HDTVa, HDTVb,
-// whose color checker points are judged against the on/off white, not the
-// prime white's 75% level): SHOWN_WHITE_CALLER, unchanged.
+// color checker or saturation set): SHOWN_WHITE_CALLER, unchanged. A user list
+// under a special 75% standard (specialStandard: HDTVa, HDTVb, whose color
+// checker points are judged against the on/off white, a 100% white, not the
+// prime white's 75% level): the list's own 100% white (listHasWhite, which the
+// caller builds at 100% for these standards), else a measured on/off white,
+// else SHOWN_WHITE_NONE; a measured prime white, the gray scale and the white
+// level do not enter.
 ShownWhiteSource ChooseListPointWhite ( bool userList, bool specialStandard, bool primeWhiteMeasured, bool listHasWhite, bool whiteLevelIsFull, bool grayScaleWhiteMeasured, bool onOffWhiteMeasured );
 
 // Whether a row of the patch-list page (GetItemText's component, laid out as

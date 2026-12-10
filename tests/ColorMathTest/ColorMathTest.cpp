@@ -11755,12 +11755,15 @@ namespace T62Prim
     }
 
     // 19. The white a user list's own points are judged against
-    // (ChooseListPointWhite): not a user list, or a special 75% standard, keeps
-    // the caller's white; else exactly the shown primaries' rule with a group
-    // from the list - a measured prime white keeps the caller's, then the
-    // list's own white, then (white level 100% only) the gray scale's measured
-    // 100%, then a measured on/off white, else none. All 128 cases, the
-    // expectation spelled out independently of ChooseShownPrimaryWhite.
+    // (ChooseListPointWhite): not a user list keeps the caller's white; a user
+    // list under a special 75% standard takes its own 100% white, else a
+    // measured on/off white, else none (a measured prime white, the gray scale
+    // and the white level do not enter); else exactly the shown primaries'
+    // rule with a group from the list - a measured prime white keeps the
+    // caller's, then the list's own white, then (white level 100% only) the
+    // gray scale's measured 100%, then a measured on/off white, else none. All
+    // 128 cases, the expectation spelled out independently of
+    // ChooseShownPrimaryWhite.
     static void CheckListPointWhite()
     {
         for (int k = 0; k < 128; k++)
@@ -11768,7 +11771,11 @@ namespace T62Prim
             const bool user = (k & 1) != 0, special = (k & 2) != 0, pm = (k & 4) != 0, has = (k & 8) != 0;
             const bool full = (k & 16) != 0, gray = (k & 32) != 0, onoff = (k & 64) != 0;
             ShownWhiteSource expected;
-            if (!user || special || pm)
+            if (!user)
+                expected = SHOWN_WHITE_CALLER;
+            else if (special)
+                expected = has ? SHOWN_WHITE_LIST : (onoff ? SHOWN_WHITE_ON_OFF : SHOWN_WHITE_NONE);
+            else if (pm)
                 expected = SHOWN_WHITE_CALLER;
             else if (has)
                 expected = SHOWN_WHITE_LIST;
@@ -11799,6 +11806,37 @@ namespace T62Prim
         // A built-in color checker set keeps the caller's white even with a list white.
         if (ChooseListPointWhite(false, false, false, true, true, true, true) != SHOWN_WHITE_CALLER)
             Fail("T62 list point white: a built-in set does not keep the caller's white");
+
+        // A user list under HDTVa / HDTVb, literally: list 100% white x
+        // measured on/off white x measured (75%) prime white, with the gray
+        // scale measured and the white level 75% (HDTVa) - neither enters.
+        struct { bool has, onoff, pm; ShownWhiteSource expect; const char* what; } sp[] = {
+            { false, false, false, SHOWN_WHITE_NONE,   "no list white, no on/off, no prime white" },
+            { false, false, true,  SHOWN_WHITE_NONE,   "no list white, no on/off, a measured 75% prime white" },
+            { false, true,  false, SHOWN_WHITE_ON_OFF, "no list white, a measured on/off white" },
+            { false, true,  true,  SHOWN_WHITE_ON_OFF, "no list white, a measured on/off white and prime white" },
+            { true,  false, false, SHOWN_WHITE_LIST,   "the list's 100% white, nothing else" },
+            { true,  false, true,  SHOWN_WHITE_LIST,   "the list's 100% white and a measured prime white" },
+            { true,  true,  false, SHOWN_WHITE_LIST,   "the list's 100% white and a measured on/off white" },
+            { true,  true,  true,  SHOWN_WHITE_LIST,   "the list's 100% white, on/off and prime white" },
+        };
+        for (auto& r : sp)
+            for (int full = 0; full < 2; full++)
+            {
+                const ShownWhiteSource got = ChooseListPointWhite(true, true, r.pm, r.has, full != 0, true, r.onoff);
+                if (got != r.expect)
+                    Fail("T62 list point white, special standard (white level 100%% %d): %s gives %d, expected %d",
+                         full, r.what, (int)got, (int)r.expect);
+            }
+        // The field case: list I (black and six colors, no white or gray) under
+        // Rec.709 (75%) in a new SDR document: no white at all, so no dE.
+        if (ChooseListPointWhite(true, true, false, false, false, false, false) != SHOWN_WHITE_NONE)
+            Fail("T62 list point white: a 75%% list with no white of its own and nothing measured gets a white");
+        // A built-in color checker set under HDTVa / HDTVb keeps the caller's
+        // white (the on/off chain), whatever else holds.
+        if (ChooseListPointWhite(false, true, true, true, false, true, true) != SHOWN_WHITE_CALLER
+            || ChooseListPointWhite(false, true, false, false, false, false, false) != SHOWN_WHITE_CALLER)
+            Fail("T62 list point white: a built-in set under a special standard does not keep the caller's white");
     }
 
     // 20. The rows of the patch-list page the list point's white makes
@@ -12082,18 +12120,35 @@ namespace T62Prim
             if (ListPointDEWhiteY(SHOWN_WHITE_NONE, listWhite, callers[c], &y) || y != kUntouched)
                 Fail("T62 list point dE white: no white (caller %.17g) gives a white %.17g", callers[c], y);
         }
-        // Built-in sets and HDTVa/HDTVb (not a user list, or special), and a
-        // measured prime white: the caller's white, for every other fact.
+        // Built-in sets (under any standard, HDTVa/HDTVb included) and a
+        // measured prime white under a plain standard: the caller's white, for
+        // every other fact.
         for (int f = 0; f < 64; f++)
         {
             const bool has = (f & 1) != 0, full = (f & 2) != 0, gray = (f & 4) != 0, onoff = (f & 8) != 0;
-            const bool fixedCases[3][3] = { { false, false, (f & 16) != 0 }, { true, true, (f & 16) != 0 }, { true, (f & 32) != 0, true } };
+            const bool fixedCases[3][3] = { { false, false, (f & 16) != 0 }, { false, true, (f & 16) != 0 }, { true, false, true } };
             for (int k = 0; k < 3; k++)
             {
                 const ShownWhiteSource ws = ChooseListPointWhite(fixedCases[k][0], fixedCases[k][1], fixedCases[k][2], has, full, gray, onoff);
                 double y = kUntouched;
                 if (!ListPointDEWhiteY(ws, listWhite, 101.3, &y) || y != 101.3)
                     Fail("T62 list point dE white: case %d facts %d gives %.17g, expected the caller's 101.3", k, f, y);
+            }
+            // A user list under HDTVa/HDTVb, a measured prime white or not: never
+            // the caller's white. The chosen white's Y (the list's 100% white or
+            // the on/off white) when there is one, else no white at all.
+            for (int pm = 0; pm < 2; pm++)
+            {
+                const ShownWhiteSource ws = ChooseListPointWhite(true, true, pm != 0, has, full, gray, onoff);
+                double y = kUntouched;
+                const bool ok = ListPointDEWhiteY(ws, listWhite, 101.3, &y);
+                if (has || onoff)
+                {
+                    if (!ok || y != 87.5)
+                        Fail("T62 list point dE white: special standard, prime %d, facts %d gives %.17g, expected the chosen 87.5", pm, f, y);
+                }
+                else if (ok || y != kUntouched)
+                    Fail("T62 list point dE white: special standard, prime %d, facts %d gives a white %.17g, expected none", pm, f, y);
             }
         }
     }
@@ -13915,7 +13970,262 @@ static void RunT64()
     T64Itp::CheckFormulaLabels();
 }
 
-//////////////////////////////////////////////////////////////////////////
+// ===========================================================================
+// T66: data-reference pairing on the patch-list page (PatchSetPairing.h,
+// issue #260 item 2). Which reading of the reference document each reading of
+// this document is compared with: by index on the same built-in set, by the
+// patch a row drives between two user lists, never when the sets cannot be
+// matched. Every expectation is a literal index vector (-1 = no comparison).
+// ===========================================================================
+#include "../../libHCFR/PatchSetPairing.h"
+
+namespace T66Pair
+{
+    static CsvPatchRow Row(int r, int g, int b)
+    {
+        CsvPatchRow row;
+        row.patch = 0;
+        row.r = r; row.g = g; row.b = b;
+        return row;
+    }
+
+    static void Expect(const char * what, const std::vector<int> & got, const std::vector<int> & expect)
+    {
+        bool same = ( got.size() == expect.size() );
+        for (size_t i = 0; same && i < got.size(); i++)
+            same = ( got[i] == expect[i] );
+        if (same)
+            return;
+        std::string g, e;
+        char buf[16];
+        for (size_t i = 0; i < got.size(); i++)    { sprintf(buf, "%s%d", i ? "," : "", got[i]);    g += buf; }
+        for (size_t i = 0; i < expect.size(); i++) { sprintf(buf, "%s%d", i ? "," : "", expect[i]); e += buf; }
+        Fail("T66 %s: pairs {%s}, expected {%s}", what, g.c_str(), e.c_str());
+    }
+
+    static std::vector<int> Ints(std::initializer_list<int> v) { return std::vector<int>(v); }
+
+    static void CheckUserLists()
+    {
+        using namespace PatchSetPairing;
+        // Three 8-bit legal patches: white, mid red, blue.
+        const std::vector<CsvPatchRow> abc = { Row(235,235,235), Row(126,16,16), Row(16,16,235) };
+        const std::vector<CsvPatchRow> abc2 = abc;
+        const std::vector<CsvPatchRow> cab = { Row(16,16,235), Row(235,235,235), Row(126,16,16) };
+        const std::vector<CsvPatchRow> axb = { Row(235,235,235), Row(200,100,50), Row(16,16,235) };
+        const std::vector<CsvPatchRow> ab  = { Row(235,235,235), Row(16,16,235) };
+        const std::vector<CsvPatchRow> wawW = { Row(235,235,235), Row(126,16,16), Row(235,235,235), Row(235,235,235) };
+        const std::vector<CsvPatchRow> wwa  = { Row(235,235,235), Row(235,235,235), Row(126,16,16) };
+
+        Expect("(a) identical lists",
+               Pair(UserList(&abc, 8, CSV_RANGE_LEGAL), UserList(&abc2, 8, CSV_RANGE_LEGAL)), Ints({0, 1, 2}));
+        Expect("(b) reordered list",
+               Pair(UserList(&abc, 8, CSV_RANGE_LEGAL), UserList(&cab, 8, CSV_RANGE_LEGAL)), Ints({1, 2, 0}));
+        Expect("(c) a patch the reference list lacks",
+               Pair(UserList(&axb, 8, CSV_RANGE_LEGAL), UserList(&ab, 8, CSV_RANGE_LEGAL)), Ints({0, -1, 1}));
+        Expect("(c') the reference list has a patch this list lacks",
+               Pair(UserList(&ab, 8, CSV_RANGE_LEGAL), UserList(&axb, 8, CSV_RANGE_LEGAL)), Ints({0, 2}));
+        // White three times here, twice there: the first two pair in order,
+        // the third has no counterpart.
+        Expect("(d) duplicates of one code",
+               Pair(UserList(&wawW, 8, CSV_RANGE_LEGAL), UserList(&wwa, 8, CSV_RANGE_LEGAL)), Ints({0, 2, 1, -1}));
+    }
+
+    static void CheckGrids()
+    {
+        using namespace PatchSetPairing;
+        // The same three patches on a 10-bit legal grid and on an 8-bit full grid.
+        const std::vector<CsvPatchRow> legal8  = { Row(235,235,235), Row(16,16,16), Row(126,16,235) };
+        const std::vector<CsvPatchRow> legal10 = { Row(940,940,940), Row(64,64,64), Row(504,64,940) };
+        const std::vector<CsvPatchRow> full8   = { Row(255,255,255), Row(0,0,0) };
+        const std::vector<CsvPatchRow> raw128  = { Row(128,128,128) };
+        Expect("(e) 8-bit legal against 10-bit legal",
+               Pair(UserList(&legal8, 8, CSV_RANGE_LEGAL), UserList(&legal10, 10, CSV_RANGE_LEGAL)), Ints({0, 1, 2}));
+        Expect("(e') 8-bit legal against 8-bit full",
+               Pair(UserList(&legal8, 8, CSV_RANGE_LEGAL), UserList(&full8, 8, CSV_RANGE_FULL)), Ints({0, 1, -1}));
+        // The same code number on two bit depths is two different patches.
+        Expect("(e'') code 128 at 8 bits against code 128 at 10 bits",
+               Pair(UserList(&raw128, 8, CSV_RANGE_LEGAL), UserList(&raw128, 10, CSV_RANGE_LEGAL)), Ints({-1}));
+
+        // Below black: a legal or headerless list drives black, an extended one does not.
+        const std::vector<CsvPatchRow> sub  = { Row(8,8,8) };
+        const std::vector<CsvPatchRow> blk  = { Row(16,16,16) };
+        Expect("(f) legal code under black is black",
+               Pair(UserList(&sub, 8, CSV_RANGE_LEGAL), UserList(&blk, 8, CSV_RANGE_LEGAL)), Ints({0}));
+        Expect("(f') headerless code under black is black",
+               Pair(UserList(&sub, 8, CSV_RANGE_NONE), UserList(&blk, 8, CSV_RANGE_LEGAL)), Ints({0}));
+        Expect("(f'') extended code under black is not black",
+               Pair(UserList(&sub, 8, CSV_RANGE_EXTENDED), UserList(&blk, 8, CSV_RANGE_EXTENDED)), Ints({-1}));
+        // A bit depth no list declares pairs nothing, even with itself.
+        Expect("(g) 12-bit list",
+               Pair(UserList(&blk, 12, CSV_RANGE_LEGAL), UserList(&blk, 12, CSV_RANGE_LEGAL)), Ints({-1}));
+    }
+
+    static void CheckBuiltIn()
+    {
+        using namespace PatchSetPairing;
+        const std::vector<CsvPatchRow> abc = { Row(235,235,235), Row(126,16,16), Row(16,16,235) };
+        // Same built-in set: by index, as before (mode numbers are CC modes; 0 and 1 are two sets).
+        Expect("(h) same built-in set",
+               Pair(BuiltIn(1, 3), BuiltIn(1, 3)), Ints({0, 1, 2}));
+        Expect("(h') same built-in set, reference has fewer readings",
+               Pair(BuiltIn(1, 3), BuiltIn(1, 2)), Ints({0, 1, -1}));
+        Expect("(i) different built-in sets",
+               Pair(BuiltIn(0, 3), BuiltIn(1, 3)), Ints({-1, -1, -1}));
+        Expect("(j) user list against built-in set",
+               Pair(UserList(&abc, 8, CSV_RANGE_LEGAL), BuiltIn(1, 3)), Ints({-1, -1, -1}));
+        Expect("(j') built-in set against user list",
+               Pair(BuiltIn(1, 3), UserList(&abc, 8, CSV_RANGE_LEGAL)), Ints({-1, -1, -1}));
+        Expect("(k) reference in user mode with no set active",
+               Pair(UserList(&abc, 8, CSV_RANGE_LEGAL), UserList(NULL, 0, CSV_RANGE_NONE)), Ints({-1, -1, -1}));
+        Expect("(k') this document in user mode with no set active",
+               Pair(UserList(NULL, 0, CSV_RANGE_NONE), UserList(&abc, 8, CSV_RANGE_LEGAL)), Ints({}));
+        if (RefIndex(Ints({4}), 0) != 4 || RefIndex(Ints({4}), 1) != -1 || RefIndex(Ints({4}), -1) != -1)
+            Fail("T66 (l) RefIndex: {4}[0]=%d [1]=%d [-1]=%d, expected 4, -1, -1",
+                 RefIndex(Ints({4}), 0), RefIndex(Ints({4}), 1), RefIndex(Ints({4}), -1));
+    }
+
+    static void CheckOfDocument()
+    {
+        using namespace PatchSetPairing;
+        CUserPatchSet set;
+        set.bits = 10;
+        set.range = CSV_RANGE_FULL;
+        set.rows = { Row(1023,1023,1023), Row(0,0,0) };
+        SetIdentity u = OfDocument(true, 36, 24, &set);
+        if (u.builtInMode != -1 || u.rows != &set.rows || u.count != 2 || u.bits != 10 || u.range != CSV_RANGE_FULL)
+            Fail("T66 (m) OfDocument(user, set): mode %d rows %s count %d bits %d range %d, expected -1, the set's, 2, 10, %d",
+                 u.builtInMode, u.rows == &set.rows ? "the set's" : "other", u.count, u.bits, u.range, CSV_RANGE_FULL);
+        SetIdentity n = OfDocument(true, 36, 24, NULL);
+        if (n.builtInMode != -1 || n.rows != NULL || n.count != 0)
+            Fail("T66 (m') OfDocument(user, none): mode %d rows %s count %d, expected -1, NULL, 0",
+                 n.builtInMode, n.rows ? "set" : "NULL", n.count);
+        SetIdentity b = OfDocument(false, 5, 24, &set);
+        if (b.builtInMode != 5 || b.count != 24 || b.rows != NULL)
+            Fail("T66 (m'') OfDocument(built-in 5, 24): mode %d count %d rows %s, expected 5, 24, NULL",
+                 b.builtInMode, b.count, b.rows ? "set" : "NULL");
+    }
+}
+
+static void RunT66()
+{
+    printf("T66 data-reference patch pairing...\n");
+    T66Pair::CheckUserLists();
+    T66Pair::CheckGrids();
+    T66Pair::CheckBuiltIn();
+    T66Pair::CheckOfDocument();
+}
+
+// ===========================================================================
+// T67: the comparator's code grid (ComparatorCodeGrid.h, issue #260 item 3).
+// The Measure and the Reference triplets are printed on the grid this decides:
+// the reading's own list bit depth and range, the generator's settings only
+// without provenance. Literal expectations; generator settings are given per
+// case (gen10 = 10-bit levels on, gen16 = 16-235 on).
+// ===========================================================================
+#include "../../libHCFR/ComparatorCodeGrid.h"
+
+namespace T67Grid
+{
+    static void CheckForReading()
+    {
+        struct { const char * what; bool prov; int bits, range; bool gen10, gen16; int expBits; bool expVideo; } rows[] = {
+            { "8-bit legal list on a 10-bit video output",   true,  8, 1, true,  true,  8,  true  },
+            { "8-bit legal list on a 10-bit PC output",      true,  8, 1, true,  false, 8,  true  },
+            { "10-bit legal list on an 8-bit video output",  true, 10, 1, false, true,  10, true  },
+            { "10-bit full list on an 8-bit video output",   true, 10, 0, false, true,  10, false },
+            { "8-bit extended list on a 10-bit PC output",   true,  8, 2, true,  false, 8,  true  },
+            { "headerless 8-bit list on a 10-bit PC output", true,  8, -1, true, false, 8,  false },
+            { "provenance with no bit depth, legal range",   true,  0, 1, true,  false, 10, true  },
+            { "built-in set (no provenance), 10-bit video",  false, 0, -1, true, true,  10, true  },
+            { "built-in set (no provenance), 8-bit PC",      false, 0, -1, false, false, 8, false },
+            { "no provenance ignores stray fields",          false, 8, 0, true,  true,  10, true  },
+        };
+        for (auto & r : rows)
+        {
+            ComparatorCodeGrid::Grid g = ComparatorCodeGrid::ForReading(r.prov, r.bits, r.range, r.gen10, r.gen16);
+            if (g.bits != r.expBits || g.video != r.expVideo)
+                Fail("T67 %s: ForReading(%d, %d, %d, %d, %d) = %d-bit %s, expected %d-bit %s",
+                     r.what, (int)r.prov, r.bits, r.range, (int)r.gen10, (int)r.gen16,
+                     g.bits, g.video ? "video" : "PC", r.expBits, r.expVideo ? "video" : "PC");
+        }
+    }
+}
+
+static void RunT67()
+{
+    printf("T67 comparator code grid...\n");
+    T67Grid::CheckForReading();
+}
+
+// ===========================================================================
+// T69: the row identity a committed color checker / patch-list reading
+// receives (CCStampProvenance.h, issue #260 item 4). On a user list it comes
+// from the committing document's own active set, never from the target cache,
+// which may hold another document's list. Literal expectations.
+// ===========================================================================
+#include "../../libHCFR/CCStampProvenance.h"
+
+namespace T69Stamp
+{
+    static CsvPatchRow Row(int patch, int r, int g, int b, const char * name)
+    {
+        CsvPatchRow row;
+        row.patch = patch;
+        row.r = r; row.g = g; row.b = b;
+        row.name = name;
+        return row;
+    }
+
+    static void Expect(const char * what, const CColorProvenance & p, int patch, int seq, int bits, int range,
+                       const char * name, int kind, int color)
+    {
+        if (p.patchNumber != patch || p.sequenceIndex != seq || p.srcBits != bits || p.srcRange != range
+            || p.name != name || p.label.kind != kind || p.label.color != color)
+            Fail("T69 %s: patch %d seq %d bits %d range %d name \"%s\" kind %d color %d, "
+                 "expected patch %d seq %d bits %d range %d name \"%s\" kind %d color %d",
+                 what, p.patchNumber, p.sequenceIndex, p.srcBits, p.srcRange, p.name.c_str(), p.label.kind, p.label.color,
+                 patch, seq, bits, range, name, kind, color);
+    }
+
+    static void CheckForSlot()
+    {
+        using namespace CCStampProvenance;
+        // Document A: a 10-bit legal list. Document B (in front, so in the cache): another list.
+        CUserPatchSet a;
+        a.bits = 10;
+        a.range = CSV_RANGE_LEGAL;
+        a.rows = { Row(1, 940,940,940, "A white"), Row(7, 940,64,64, "A red"), Row(9, 64,64,940, "A blue") };
+
+        CColorProvenance cacheB;        // what the cache gives for slot 1 while B is in front
+        cacheB.patchNumber = 42;
+        cacheB.srcBits = 8;
+        cacheB.srcRange = CSV_RANGE_FULL;
+        cacheB.name = "B cyan";
+        cacheB.label = ClassifyPatch(0, 255, 255, 8, CSV_RANGE_FULL);
+
+        Expect("(a) user list: A's own row 1, not the cache's (B's)",
+               ForSlot(true, &a, 1, cacheB), 7, 1, 10, CSV_RANGE_LEGAL, "A red", PATCH_KIND_PRIMARY, PATCH_COLOR_RED);
+        Expect("(a') user list: A's own row 2",
+               ForSlot(true, &a, 2, cacheB), 9, 2, 10, CSV_RANGE_LEGAL, "A blue", PATCH_KIND_PRIMARY, PATCH_COLOR_BLUE);
+        Expect("(b) user mode, A has no set active: unknown, not the cache's",
+               ForSlot(true, NULL, 1, cacheB), -1, 1, 0, -1, "", PATCH_KIND_UNLABELED, PATCH_COLOR_NONE);
+        Expect("(c) user list, slot past A's last row: unknown",
+               ForSlot(true, &a, 3, cacheB), -1, 3, 0, -1, "", PATCH_KIND_UNLABELED, PATCH_COLOR_NONE);
+        Expect("(c') user list, negative slot: unknown",
+               ForSlot(true, &a, -1, cacheB), -1, -1, 0, -1, "", PATCH_KIND_UNLABELED, PATCH_COLOR_NONE);
+        // A built-in CSV set is one file for every document: the cache's row.
+        Expect("(d) built-in set: the cache's row",
+               ForSlot(false, &a, 1, cacheB), 42, 1, 8, CSV_RANGE_FULL, "B cyan", PATCH_KIND_SECONDARY, PATCH_COLOR_CYAN);
+    }
+}
+
+static void RunT69()
+{
+    printf("T69 color checker stamp provenance...\n");
+    T69Stamp::CheckForSlot();
+}
+
 // T68 - which graded patches enter a dE average (libHCFR/DEAverageRule.h).
 //   (a) IsBlackTarget: no light in the target luminance, NaN included.
 //   (b) IsGraySeriesBlackSlot: the 0% slot of the gray scale and near black
@@ -14446,6 +14756,9 @@ int main(int argc, char* argv[])
     RunT62();
     RunT63();
     RunT64();
+    RunT66();
+    RunT67();
+    RunT69();
     RunT68();
     RunT65();
     RunT71();
