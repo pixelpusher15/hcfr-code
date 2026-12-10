@@ -145,6 +145,24 @@ public:
 	// DoviFullRangeNoteDue): TRUE with msg set when it is due now, and it is then marked shown.
 	static BOOL PGenDoviFullRangeNote(BOOL dolbyVision, BOOL limitedRange, CString& msg);
 	void PGenDoviRangeNoteAtInit();   // Init: says that note (information only) if it is still due
+	// The PGenerator address set in the PGenerator settings dialog ("rPiAddress"), "" = automatic
+	// (discovery). A measurement connects to it (Init).
+	static CString PGenFixedAddress();
+	// The address the status readout, the settings dialog and its commands go to: the one the
+	// settings dialog is trying (PGenTryAddress) while it is open, else PGenFixedAddress.
+	static CString PGenTargetAddress();
+	// The settings dialog reads the device at an address typed but not applied ("" = discovery);
+	// PGenEndTry returns to the stored address. A change of target drops what was learned from the
+	// previous one (PGenTargetChanged).
+	static void PGenTryAddress(const CString& addr);
+	static void PGenEndTry();
+	// The text for a PGenerator that could not be connected to: names the address when one is set.
+	static CString PGenNoAnswerText();
+	// The address setting changed: forget the discovered address and the shared connection.
+	static void PGenTargetChanged();
+	// Closing black on this generator's PGenerator, then the connection and the DLL are released.
+	void PGenDisconnect();
+	CString m_pgenSockAddr;   // the address setting sock was opened under ("" = discovery)
 	BOOL m_initShowedError;
 	BOOL SendPGeneratorCommand(LPCSTR cmd);
 	virtual BOOL DisplayGray(double aLevel,MeasureType nPatternType, BOOL bChangePattern = TRUE);

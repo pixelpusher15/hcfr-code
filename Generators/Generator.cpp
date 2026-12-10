@@ -213,8 +213,14 @@ static HINSTANCE g_pgenLib = NULL;
 static HINSTANCE PgenLib() { if (!g_pgenLib) g_pgenLib = LoadLibrary("RB8PGenerator.dll"); return g_pgenLib; }
 
 static char g_pgenIp[64] = {0};
+static char g_pgenFixedIp[16] = {0};
+// The address the PGenerator is reached at: the one set or being tried in the PGenerator settings
+// dialog (PGenTargetAddress), as it is and without discovery; else the discovered one, kept for
+// the session.
 static char* PgDiscoverIP(RB8PG_discovery disc)
 {
+	CString fixed = CGenerator::PGenTargetAddress();
+	if (!fixed.IsEmpty()) { strncpy_s(g_pgenFixedIp, sizeof(g_pgenFixedIp), (LPCSTR)fixed, _TRUNCATE); return g_pgenFixedIp; }
 	if (g_pgenIp[0]) return g_pgenIp;
 	char* ip = NULL;
 	for (int i = 0; i < 3; i++) { ip = PgSafeDisc(disc); if (ip && strlen(ip) > 5) break; Sleep(150); }
@@ -223,8 +229,28 @@ static char* PgDiscoverIP(RB8PG_discovery disc)
 }
 
 static SOCKET g_pgenSock = (SOCKET)0;
-static SOCKET PgGetConn(RB8PG_connect conn, char* ip) { if (!g_pgenSock) g_pgenSock = PgSafeConn(conn, ip); return g_pgenSock; }
-static void PgDropConn(RB8PG_close clsf) { if (g_pgenSock) { PgSafeClose(clsf, g_pgenSock); g_pgenSock = (SOCKET)0; } }
+static char g_pgenSockIp[64] = {0};   // the address g_pgenSock was opened to
+static BOOL PgPortOpen(const char* ip, DWORD timeoutMs);
+// How long an address that was set or typed (not discovered) is probed on port 85 before the
+// vendor DLL's connect, which blocks about 20 s on an address nothing answers at. 3 s, as the
+// Murideo's timed connect (GDIGenerator.cpp, MuriTcpSendRaw).
+static const DWORD kPgAddrProbeMs = 3000;
+static void PgDropConn(RB8PG_close clsf) { if (g_pgenSock) { PgSafeClose(clsf, g_pgenSock); g_pgenSock = (SOCKET)0; } g_pgenSockIp[0] = 0; }
+// A kept connection to another address than the one asked for (the address setting changed)
+// is closed first, so the next command goes to the address now in force.
+static SOCKET PgGetConn(RB8PG_connect conn, RB8PG_close clsf, char* ip)
+{
+	if (g_pgenSock && strcmp(g_pgenSockIp, ip) != 0) PgDropConn(clsf);
+	if (!g_pgenSock)
+	{
+		// A set or typed address: no answer on port 85 within kPgAddrProbeMs is no answer, and
+		// the vendor connect is not tried. A discovered address connects as it always has.
+		if (!CGenerator::PGenTargetAddress().IsEmpty() && !PgPortOpen(ip, kPgAddrProbeMs)) return (SOCKET)0;
+		g_pgenSock = PgSafeConn(conn, ip);
+		if (g_pgenSock) strncpy_s(g_pgenSockIp, sizeof(g_pgenSockIp), ip, _TRUNCATE);
+	}
+	return g_pgenSock;
+}
 // Dolby Vision state of the generator. Under DV the renderer treats code 0 as below black
 // and shows a full red field for it (PGenerator 1.6, measured 2026-11-05), so every "black"
 // HCFR itself sends to the PGenerator is formatted with PGenBlackCode(bits): legal black in
@@ -362,7 +388,7 @@ static SOCKET PgLiveConn(RB8PG_connect conn, RB8PG_close clsf, RB8PG_get getf, c
 {
 	for (int attempt = 0; attempt < 2; attempt++)
 	{
-		SOCKET s = PgGetConn(conn, ip);
+		SOCKET s = PgGetConn(conn, clsf, ip);
 		if (!s) return (SOCKET)0;
 		CStringA v = PgSend(s, "CMD:GET_PGENERATOR_VERSION");
 		if (v.Find("OK") >= 0) return s;
@@ -391,7 +417,7 @@ BOOL CGenerator::QueryPGeneratorInfo(CStringArray& vals, CString& err)
 	CString ipStr(ip);
 
 	SOCKET s = PgLiveConn(conn, clsf, getf, ip);
-	if (!s) { g_pgenIp[0] = 0; err.LoadString(IDS_PGEN_ST_NOCONNECT); return FALSE; }
+	if (!s) { g_pgenIp[0] = 0; err = PGenNoAnswerText(); return FALSE; }
 
 	CString ver   = PgenParseVal(PgSend(s, "CMD:GET_PGENERATOR_VERSION"), "GET_PGENERATOR_VERSION");
 	CString mode  = PgenParseVal(PgSend(s, "CMD:GET_MODE"), "GET_MODE");
@@ -633,6 +659,64 @@ static int g_cacheCurMode = -1;
 static PGenSettings g_cacheSt;
 void CGenerator::InvalidatePGenCache() { g_pgenModeCacheValid = FALSE; }
 
+// The PGenerator address set in the PGenerator settings dialog, without leading zeros, or ""
+// for automatic (discovery). A stored text that is not an address reads as automatic: the
+// dialog never stores one (PGenProtocol::AddressFromText).
+CString CGenerator::PGenFixedAddress()
+{
+	char a[16];
+	CString t = GetConfig()->GetProfileString("GDIGenerator", "rPiAddress", "");
+	if (PGenProtocol::AddressFromText((LPCSTR)t, a, sizeof(a)) != PGenProtocol::ADDR_FIXED) return CString();
+	return CString(a);
+}
+
+// The address the PGenerator settings dialog is trying: typed there and read with its Refresh
+// (or its Apply), not stored. Only while that dialog is open (it ends the try on every way out),
+// so a measurement never runs on it; Init connects to PGenFixedAddress alone.
+static BOOL g_pgenTrying = FALSE;
+static CString g_pgenTryAddr;
+CString CGenerator::PGenTargetAddress() { return g_pgenTrying ? g_pgenTryAddr : PGenFixedAddress(); }
+void CGenerator::PGenTryAddress(const CString& addr)
+{
+	CString before = PGenTargetAddress();
+	g_pgenTrying = TRUE;
+	g_pgenTryAddr = addr;
+	if (PGenTargetAddress() != before) PGenTargetChanged();
+}
+void CGenerator::PGenEndTry()
+{
+	CString before = PGenTargetAddress();
+	g_pgenTrying = FALSE;
+	g_pgenTryAddr.Empty();
+	if (PGenTargetAddress() != before) PGenTargetChanged();
+}
+
+// With an address set or tried, the failure names it; with discovery it is the text the
+// status readout and the settings dialog have always shown.
+CString CGenerator::PGenNoAnswerText()
+{
+	CString fixed = PGenTargetAddress(), s;
+	if (fixed.IsEmpty()) s.LoadString(IDS_PGEN_ST_NOCONNECT);
+	else s.Format(IDS_PGEN_ADDR_NOANSWER, (LPCTSTR)fixed);
+	return s;
+}
+
+// The address in force changed (set, or tried in the settings dialog). The discovered address
+// is forgotten, the shared connection the status readout and the settings dialog use is
+// closed (it carries settings and status
+// commands, never a patch, so there is no black to show on it), and what was learned from the
+// old generator goes with it: its modes and whether its firmware reports a renderer PID. A
+// generator's own measurement connection is closed by PGenDisconnect, black first.
+void CGenerator::PGenTargetChanged()
+{
+	g_pgenIp[0] = 0;
+	RB8PG_close clsf = g_pgenLib ? (RB8PG_close)GetProcAddress(g_pgenLib, "RB8PG_close@4") : NULL;
+	if (clsf) PgDropConn(clsf);
+	else { g_pgenSock = (SOCKET)0; g_pgenSockIp[0] = 0; }
+	g_pgenModeCacheValid = FALSE;
+	g_pgenReportsPid = FALSE;
+}
+
 int CGenerator::QueryPGeneratorModes(CStringArray& labels, CArray<int,int>& ids, PGenSettings& st)
 {
 	labels.RemoveAll();
@@ -753,12 +837,18 @@ BOOL CGenerator::Init(UINT nbMeasure, bool isSpecial)
 	str.LoadString(IDS_MANUALDVDGENERATOR_NAME);
 	BOOL madVR_Found;
 	const char *	m_piIP = "";
+	CString pgenFixed;   // the PGenerator address set in the PGenerator settings dialog; "" = discovery
 	if (m_name != str)
 	{
 		if (Cgen.m_nDisplayMode == DISPLAY_rPI)
 		{
 			int x2 = Cgen.m_offsetx;
 			int y2 = Cgen.m_offsety;
+			pgenFixed = PGenFixedAddress();
+			// The address setting changed since this connection was made: black on the old
+			// generator and disconnect (the generator-change teardown), then connect below.
+			if (sock && m_pgenSockAddr != pgenFixed)
+				PGenDisconnect();
 			if (sock)
 			{
 				CStringA _vp = PgSend(sock, "CMD:GET_PGENERATOR_VERSION");
@@ -786,7 +876,9 @@ BOOL CGenerator::Init(UINT nbMeasure, bool isSpecial)
 					_RB8PG_send = (RB8PG_send)GetProcAddress(hInstLibrary, "RB8PG_send@8");
 					_RB8PG_close = (RB8PG_close)GetProcAddress(hInstLibrary, "RB8PG_close@4");
 
-					if (_RB8PG_discovery)
+					if (!pgenFixed.IsEmpty())
+						m_piIP = (LPCSTR)pgenFixed;   // the address set in the settings dialog: no discovery
+					else if (_RB8PG_discovery)
 					{
 						for (int i = 0; i < 2; i++)
 						{
@@ -800,7 +892,15 @@ BOOL CGenerator::Init(UINT nbMeasure, bool isSpecial)
 					{
 						CString cs = m_piIP;
 						if (_RB8PG_connect)
-							sock = _RB8PG_connect(m_piIP);
+						{
+							// A set address is probed on port 85 first (PgPortOpen): one that does
+							// not answer within kPgAddrProbeMs fails here at once, not after the
+							// vendor connect's ~20 s. Discovery connects as it always has.
+							if (!pgenFixed.IsEmpty() && !PgPortOpen(m_piIP, kPgAddrProbeMs))
+								sock = (SOCKET)0;
+							else
+								sock = _RB8PG_connect(m_piIP);
+						}
 						else
 						{
 							m_initShowedError = TRUE, GetColorApp()->InMeasureMessageBox( "Error connecting with PGenerator: "+cs, "Error", MB_ICONINFORMATION);
@@ -809,9 +909,13 @@ BOOL CGenerator::Init(UINT nbMeasure, bool isSpecial)
 
 						if (!sock)
 						{
-							m_initShowedError = TRUE, GetColorApp()->InMeasureMessageBox( "    ** PGenerator not found on the network **", "Error", MB_ICONERROR);
+							if (!pgenFixed.IsEmpty())
+								m_initShowedError = TRUE, GetColorApp()->InMeasureMessageBox( PGenNoAnswerText(), "Error", MB_ICONERROR);
+							else
+								m_initShowedError = TRUE, GetColorApp()->InMeasureMessageBox( "    ** PGenerator not found on the network **", "Error", MB_ICONERROR);
 							return false;
 						}
+						m_pgenSockAddr = pgenFixed;
 						{
 							if (_RB8PG_send)
 							{
@@ -1448,7 +1552,22 @@ BOOL CGenerator::Release(INT nbNext)
 	}
 
 	if (sock && Cgen.m_nDisplayMode != DISPLAY_rPI && hInstLibrary) //disconnect only after generator change
-	{
+		PGenDisconnect();
+
+	if(m_doScreenBlanking)
+		m_blankingWindow.Hide();
+
+	return TRUE;
+}
+
+// The teardown of this generator's PGenerator connection, as a change of generator has always
+// done it: a note on the screen, then the closing black (PgClosingBlackCmd), so no patch stays
+// on a display HCFR no longer drives; then the connection and the vendor DLL are released.
+// Release runs it after a change of generator; Init and CGDIGenerator::CommitPGenAddress (the
+// settings dialog's Apply) run it when the PGenerator address changed.
+void CGenerator::PGenDisconnect()
+{
+	if (!sock || !hInstLibrary) return;
 
 			if (_RB8PG_send)
 			{
@@ -1469,14 +1588,9 @@ BOOL CGenerator::Release(INT nbNext)
 				m_initShowedError = TRUE, GetColorApp()->InMeasureMessageBox( "Error communicating with PGenerator", "Error", MB_ICONINFORMATION);
 
 			sock = NULL;
+			m_pgenSockAddr.Empty();
 			GetConfig()->WriteProfileInt("GDIGenerator", "rPiGPU", 0);
 			FreeLibrary(hInstLibrary);
-	}
-
-	if(m_doScreenBlanking)
-		m_blankingWindow.Hide();
-
-	return TRUE;
 }
 
 BOOL CGenerator::ChangePatternSeries()

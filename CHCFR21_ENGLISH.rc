@@ -4389,6 +4389,8 @@ BEGIN
     IDS_GEN_NETWORK_LINK_LOST       "The generator stopped responding on the network.\nCheck the connection and choose Retry, or Cancel to stop the sequence."
     IDS_GEN_PATCH_LOST_RUN_STOPPED  "The pattern did not reach the %s, so the continuous measures were stopped.\nCheck the connection to the generator, then start the measures again."
     IDS_GEN_END_BLACK_NOT_SENT      "HCFR could not reach the %s to show black at the end of the run, so the last pattern may still be on the screen.\nReconnect the generator and show a black pattern, or turn the display off."
+    IDS_PGEN_ADDR_LABEL             "PGenerator address (blank = automatic):"
+    IDS_PGEN_ADDR_NOANSWER          "No PGenerator answered at %s.\nCheck the address in PGenerator settings, or leave it blank to find the PGenerator automatically."
     IDS_GEN_MURI_DV_STATE_ON        "Engaged, %s"
     IDS_GEN_MURI_DV_STATE_OFF       "Not engaged"
     IDS_DEVICE_UNVERIFIED           " (unverified)"

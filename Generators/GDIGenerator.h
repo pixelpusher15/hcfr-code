@@ -167,6 +167,8 @@ public:
 
 public:
 	void GetMonitorList();
+	// The PGenerator settings dialog's Apply makes addr ("" = discovery) the PGenerator address.
+	void CommitPGenAddress(const CString& addr);
 protected:
 	std::string GetMonitorName(const MONITORINFOEX *m) const;
 };

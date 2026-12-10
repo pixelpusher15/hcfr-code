@@ -288,6 +288,48 @@ namespace PGenProtocol
 		memcpy(out, buf, (size_t)n + 1);
 		return true;
 	}
+
+	// The PGenerator address typed in the PGenerator settings dialog (setting "rPiAddress"). Blank,
+	// after trimming spaces and tabs, is ADDR_AUTO: HCFR finds the generator by discovery,
+	// as it always has. Anything else must be a dotted IPv4 address: four decimal fields of
+	// one to three digits, each 0 - 255 (ADDR_FIXED); every other text, a hostname included,
+	// is ADDR_INVALID. out receives the address rewritten without leading zeros for
+	// ADDR_FIXED ("010" is octal 8 to inet_addr) and "" otherwise; an out buffer too small
+	// for the address (16 bytes always suffice) reads as ADDR_INVALID.
+	enum AddressKind { ADDR_AUTO = 0, ADDR_FIXED, ADDR_INVALID };
+	inline AddressKind AddressFromText(const char* text, char* out, size_t cbOut)
+	{
+		if (out && cbOut) out[0] = 0;
+		if (!text) return ADDR_AUTO;
+		const char* b = text;
+		while (*b == ' ' || *b == '\t') b++;
+		const char* e = b + strlen(b);
+		while (e > b && (e[-1] == ' ' || e[-1] == '\t')) e--;
+		if (e == b) return ADDR_AUTO;
+		int f[4], nf = 0;
+		const char* p = b;
+		for (;;)
+		{
+			int digits = 0, v = 0;
+			while (p < e && *p >= '0' && *p <= '9')
+			{
+				if (++digits > 3) return ADDR_INVALID;
+				v = v * 10 + (*p - '0');
+				p++;
+			}
+			if (digits == 0 || v > 255) return ADDR_INVALID;
+			f[nf++] = v;
+			if (p == e) break;
+			if (*p != '.' || nf == 4) return ADDR_INVALID;
+			p++;
+		}
+		if (nf != 4) return ADDR_INVALID;
+		char buf[16];
+		int n = sprintf_s(buf, sizeof(buf), "%d.%d.%d.%d", f[0], f[1], f[2], f[3]);
+		if (!out || n <= 0 || (size_t)n >= cbOut) return ADDR_INVALID;
+		memcpy(out, buf, (size_t)n + 1);
+		return ADDR_FIXED;
+	}
 }
 
 #endif

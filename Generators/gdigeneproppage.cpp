@@ -91,6 +91,9 @@ static char THIS_FILE[] = __FILE__;
 #define IDC_SIXG_SURVEY_RECORD    1764
 #define IDC_SIXG_SURVEY_CLOSE     1765
 #define IDC_MURI_OFF_BTN      1748		// main-panel "Patterns off" (1746/1747 are taken on seveng-dv/field-test)
+// PGenerator settings dialog: the address field and its Refresh (free on every local branch, 2026-12-05).
+#define IDC_PGEN_ADDR_EDIT        1766
+#define IDC_PGEN_ADDR_REFRESH_BTN 1767
 
 // Implemented in GDIGenerator.cpp: open the port, run output setup, then close.
 extern bool CGDIGenerator_DvdoTestConnection(const CString& comPort, CString& fwOut);
@@ -164,6 +167,7 @@ CGDIGenePropPage::CGDIGenePropPage() : CPropertyPageWithHelp(CGDIGenePropPage::I
 	m_dvdoQuerying = FALSE;
 	m_muriQuerying = FALSE;
 	m_pgenQuerySettle = FALSE;
+	m_pgenLastOk = FALSE;
 	m_pgenReadoutDovi = FALSE;
 	m_offsety =0;
 	m_bgStimPercent = 0;
@@ -988,11 +992,26 @@ LRESULT CGDIGenePropPage::OnPgenQueryDone(WPARAM, LPARAM lp)
 {
 	PgenQueryResult* r = (PgenQueryResult*)lp;
 	m_pgenQuerying = FALSE;
-	if (m_pgenSettingsBtn.GetSafeHwnd()) m_pgenSettingsBtn.EnableWindow(r->ok);
+	m_pgenLastOk = r->ok;
+	// The settings dialog opens without a device too: the PGenerator address is set there, so
+	// an address that does not answer can be corrected (it then opens without reading one).
+	if (m_pgenSettingsBtn.GetSafeHwnd()) m_pgenSettingsBtn.EnableWindow(TRUE);
 	if (GetDlgItem(IDC_XOFFSET_EDIT)) GetDlgItem(IDC_XOFFSET_EDIT)->EnableWindow(r->ok);
 	if (GetDlgItem(IDC_YOFFSET_EDIT)) GetDlgItem(IDC_YOFFSET_EDIT)->EnableWindow(r->ok);
 	if (GetDlgItem(IDC_DISP_TRIP3)) GetDlgItem(IDC_DISP_TRIP3)->EnableWindow(r->ok);
-	if (!r->ok) { ShowPgenDisconnected(); delete r; return 0; }
+	if (!r->ok)
+	{
+		ShowPgenDisconnected();
+		// With an address set, the readout says which address did not answer.
+		if (!CGenerator::PGenFixedAddress().IsEmpty() && !r->err.IsEmpty() && m_pgenReadout.GetSafeHwnd())
+		{
+			CString e = r->err;
+			e.Replace(_T("\n"), _T("\r\n"));
+			m_pgenReadout.SetWindowText(e);
+		}
+		delete r;
+		return 0;
+	}
 	static const UINT lblIds[9] = {
 		IDS_PGEN_RO_NAME, IDS_PGEN_RO_IP, IDS_PGEN_RO_VERSION, IDS_PGEN_RO_DYNRANGE,
 		IDS_PGEN_RO_RESOLUTION, IDS_PGEN_RO_BITDEPTH, IDS_PGEN_RO_COLORSPACE, IDS_PGEN_RO_COLORFORMAT, IDS_PGEN_RO_SIGRANGE };
@@ -1018,6 +1037,8 @@ LRESULT CGDIGenePropPage::OnPgenQueryDone(WPARAM, LPARAM lp)
 }
 
 BEGIN_MESSAGE_MAP(CPGenSettingsDlg, CDialog)
+	ON_BN_CLICKED(IDC_PGEN_ADDR_REFRESH_BTN, OnAddrRefresh)
+	ON_EN_CHANGE(IDC_PGEN_ADDR_EDIT, OnAddrChange)
 	ON_CBN_SELCHANGE(IDC_PGEN_FORMAT_COMBO, OnFormatChanged)
 	ON_CBN_SELCHANGE(IDC_PGEN_DYNRANGE_COMBO, OnDynRangeChanged)
 	ON_BN_CLICKED(IDC_PGEN_REBOOT_BTN, OnReboot)
@@ -1032,6 +1053,9 @@ CPGenSettingsDlg::CPGenSettingsDlg(CWnd* pParent) : CDialog(CPGenSettingsDlg::ID
 	m_action = 0;
 	m_applied = FALSE;
 	m_busy = FALSE;
+	m_startConnected = FALSE;
+	m_addrCommitted = FALSE;
+	m_devOk = FALSE;
 }
 
 static const TCHAR* const kPgCF[] = { _T("RGB"), _T("YCbCr 4:4:4"), _T("YCbCr 4:2:2") };
@@ -1051,6 +1075,19 @@ static const TCHAR* const* const kAviItems[5] = { 0, kPgCF, kPgQR, kPgBD, kPgCM 
 static const int* const kAviVals[5] = { 0, kPgCFv, kPgQRv, kPgBDv, kPgCMv };
 static const int kAviCnt[5] = { 0, 3, 2, 2, 3 };
 static const UINT kAviLblId[5] = { IDS_PGEN_RO_RESOLUTION, IDS_PGEN_RO_COLORFORMAT, IDS_PGEN_RO_SIGRANGE, IDS_PGEN_RO_BITDEPTH, IDS_PGEN_RO_COLORSPACE };
+// The address block heads the dialog (dlu): the label across the dialog, the field with its
+// Refresh, and a two-line status line. The generator's settings start below it.
+static const int kPgAddrTop = 47;
+// What the dialog shows for a generator it has not read.
+static void PgDefaultSettings(PGenSettings& st)
+{
+	st.valid = FALSE;
+	st.colorFormat = st.quantRange = st.bitDepth = st.colorimetry = 0;
+	st.isHdr = st.isLLDovi = st.isStdDovi = st.eotf = st.primaries = 0;
+	st.signalDovi = -1;
+	st.doviMode = 1;
+	st.maxLuma = 1000; st.minLuma = 5; st.maxCll = 1000; st.maxFall = 400;
+}
 
 BOOL CPGenSettingsDlg::OnInitDialog()
 {
@@ -1059,26 +1096,21 @@ BOOL CPGenSettingsDlg::OnInitDialog()
 	DlgMap M; M.h = GetSafeHwnd();
 	CFont* font = GetParent() ? GetParent()->GetFont() : GetFont();
 
-	CStringArray modeLabels;
-	int curMode = -1;
-	PGenSettings st; st.valid = FALSE;
-	st.colorFormat = st.quantRange = st.bitDepth = st.colorimetry = 0;
-	st.isHdr = st.isLLDovi = st.isStdDovi = st.eotf = st.primaries = 0;
-	st.signalDovi = -1;
-	st.doviMode = 1;
-	st.maxLuma = 1000; st.minLuma = 5; st.maxCll = 1000; st.maxFall = 400;
-	if (m_pGenerator)
-	{
-		CWaitCursor wait;
-		curMode = m_pGenerator->QueryPGeneratorModes(modeLabels, m_resIds, st);
-	}
-
 	const int LX = 8, LW = 82, CX = 94, CW = 98;
-	const int FULLW = 200, PITCH = 14, Y0 = 20;
+	const int FULLW = 200, PITCH = 14, Y0 = 20 + kPgAddrTop;
 
 	if (!m_glyphFont.GetSafeHandle()) PgMakeGlyphFont(m_glyphFont);
 
-	{ CPoint p = M.at(LX, 5); m_hdrAvi.Create(LS(IDS_PGEN_HDR_AVI), WS_CHILD | WS_VISIBLE, CRect(p.x, p.y, p.x + M.w(FULLW - LX), p.y + M.ht(9)), this); m_hdrAvi.SetFont(font); }
+	// The PGenerator address (blank = automatic, by discovery), created in code as the Murideo
+	// dialog creates its IP field: the label across the dialog (one line in all five languages
+	// at this width), the field in the settings' control column with Refresh beside it, and
+	// the status line Refresh and Apply write to (two lines, as the Murideo dialog's).
+	{ CPoint p = M.at(LX, 5); m_addrLbl.Create(LS(IDS_PGEN_ADDR_LABEL), WS_CHILD | WS_VISIBLE | SS_NOPREFIX, CRect(p.x, p.y, p.x + M.w(FULLW - 8 - LX), p.y + M.ht(9)), this); m_addrLbl.SetFont(font); }
+	{ CPoint p = M.at(CX, 16); m_addrEdit.Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, CRect(p.x, p.y, p.x + M.w(CW - 22), p.y + M.ht(12)), this, IDC_PGEN_ADDR_EDIT); m_addrEdit.SetFont(font); m_addrEdit.SetLimitText(64); }
+	PgMakeGlyphBtn(m_addrRefreshBtn, this, m_glyphFont, IDC_PGEN_ADDR_REFRESH_BTN, L"\xE72C", M.at(CX + CW - 18, 15), M.w(18), M.ht(14));
+	{ CPoint p = M.at(LX, 31); m_addrStatus.Create(_T(""), WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX, CRect(p.x, p.y, p.x + M.w(FULLW - 8 - LX), p.y + M.ht(18)), this); m_addrStatus.SetFont(font); }
+
+	{ CPoint p = M.at(LX, 5 + kPgAddrTop); m_hdrAvi.Create(LS(IDS_PGEN_HDR_AVI), WS_CHILD | WS_VISIBLE, CRect(p.x, p.y, p.x + M.w(FULLW - LX), p.y + M.ht(9)), this); m_hdrAvi.SetFont(font); }
 	PgHeaderRule(this, m_hdrAviLine, m_hdrAvi, font, M.at(FULLW - 8, 0).x, TRUE);
 
 	{
@@ -1086,6 +1118,83 @@ BOOL CPGenSettingsDlg::OnInitDialog()
 		CPoint lp = M.at(LX, y + 2); m_aviL[5].Create(LS(IDS_PGEN_DYNRANGE), WS_CHILD | WS_VISIBLE, CRect(lp.x, lp.y, lp.x + M.w(LW), lp.y + M.ht(9)), this); m_aviL[5].SetFont(font);
 		CPoint cp = M.at(CX, y); m_avi[5].Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(cp.x, cp.y, cp.x + M.w(CW), cp.y + M.ht(80)), this, IDC_PGEN_AVI_BASE + 5); m_avi[5].SetFont(font);
 		for (int j = 0; j < 3; j++) m_avi[5].AddString(kPgDR[j]);
+	}
+	{
+		int y = Y0 + PITCH;
+		CPoint lp = M.at(LX, y + 2); m_aviL[0].Create(LS(IDS_PGEN_RO_RESOLUTION), WS_CHILD | WS_VISIBLE, CRect(lp.x, lp.y, lp.x + M.w(LW), lp.y + M.ht(9)), this); m_aviL[0].SetFont(font);
+		CPoint cp = M.at(CX, y); m_avi[0].Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(cp.x, cp.y, cp.x + M.w(CW), cp.y + M.ht(160)), this, IDC_PGEN_AVI_BASE + 0); m_avi[0].SetFont(font);
+	}
+	for (int i = 1; i <= 4; i++)
+	{
+		int y = Y0 + (i + 1) * PITCH;
+		CPoint lp = M.at(LX, y + 2); m_aviL[i].Create(LS(kAviLblId[i]), WS_CHILD | WS_VISIBLE, CRect(lp.x, lp.y, lp.x + M.w(LW), lp.y + M.ht(9)), this); m_aviL[i].SetFont(font);
+		CPoint cp = M.at(CX, y); m_avi[i].Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(cp.x, cp.y, cp.x + M.w(CW), cp.y + M.ht(120)), this, IDC_PGEN_AVI_BASE + i); m_avi[i].SetFont(font);
+		for (int j = 0; j < kAviCnt[i]; j++) m_avi[i].AddString(kAviItems[i][j]);
+	}
+	{
+		int y = Y0 + 6 * PITCH;
+		CPoint lp = M.at(LX, y + 2); m_doviLbl.Create(LS(IDS_PGEN_DOVI_MODE), WS_CHILD, CRect(lp.x, lp.y, lp.x + M.w(LW), lp.y + M.ht(9)), this); m_doviLbl.SetFont(font);
+		CPoint cp = M.at(CX, y); m_doviCombo.Create(WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(cp.x, cp.y, cp.x + M.w(CW), cp.y + M.ht(80)), this, IDC_PGEN_DOVI_COMBO); m_doviCombo.SetFont(font);
+		m_doviCombo.AddString(_T("Verify / Absolute"));
+		m_doviCombo.AddString(_T("Calibrate / Relative"));
+		m_doviCombo.AddString(_T("Perceptual"));
+	}
+	{ CPoint p = M.at(LX, Y0 + 6 * PITCH + 3); m_hdrDrm.Create(LS(IDS_PGEN_HDR_DRM), WS_CHILD, CRect(p.x, p.y, p.x + M.w(FULLW - LX), p.y + M.ht(9)), this); m_hdrDrm.SetFont(font); }
+	PgHeaderRule(this, m_hdrDrmLine, m_hdrDrm, font, M.at(FULLW - 8, 0).x, FALSE);
+	{
+		int y = Y0 + 7 * PITCH + 2; CPoint lp = M.at(LX, y + 2); m_drmL[0].Create(_T("EOTF"), WS_CHILD, CRect(lp.x, lp.y, lp.x + M.w(LW), lp.y + M.ht(9)), this); m_drmL[0].SetFont(font);
+		CPoint cp = M.at(CX, y); m_drm[0].Create(WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(cp.x, cp.y, cp.x + M.w(CW), cp.y + M.ht(90)), this, IDC_PGEN_DRM_BASE + 0); m_drm[0].SetFont(font);
+		for (int j = 0; j < 4; j++) m_drm[0].AddString(kPgEO[j]);
+	}
+	{
+		int y = Y0 + 8 * PITCH + 2; CPoint lp = M.at(LX, y + 2); m_drmL[1].Create(LS(IDS_PGEN_PRIMARIES), WS_CHILD, CRect(lp.x, lp.y, lp.x + M.w(LW), lp.y + M.ht(9)), this); m_drmL[1].SetFont(font);
+		CPoint cp = M.at(CX, y); m_drm[1].Create(WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(cp.x, cp.y, cp.x + M.w(CW), cp.y + M.ht(90)), this, IDC_PGEN_DRM_BASE + 1); m_drm[1].SetFont(font);
+		for (int j = 0; j < 5; j++) m_drm[1].AddString(kPgPR[j]);
+	}
+	{
+		static const TCHAR* const edLbl[4] = { _T("Max MDL (nits)"), _T("Min MDL (nits)"), _T("MaxCLL (nits)"), _T("MaxFALL (nits)") };
+		for (int i = 0; i < 4; i++)
+		{
+			int y = Y0 + (i + 9) * PITCH + 2;
+			CPoint lp = M.at(LX, y + 2); m_edL[i].Create(edLbl[i], WS_CHILD, CRect(lp.x, lp.y, lp.x + M.w(LW), lp.y + M.ht(9)), this); m_edL[i].SetFont(font);
+			CPoint cp = M.at(CX, y); m_ed[i].Create(WS_CHILD | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, CRect(cp.x, cp.y, cp.x + M.w(CW), cp.y + M.ht(12)), this, IDC_PGEN_EDIT_BASE + i); m_ed[i].SetFont(font);
+		}
+	}
+	if (!m_glyphFontBig.GetSafeHandle()) PgMakeGlyphFont(m_glyphFontBig, 9);
+	PgMakeGlyphBtn(m_rebootBtn, this, m_glyphFontBig, IDC_PGEN_REBOOT_BTN, L"\xE777", M.at(LX, Y0), M.w(18), M.ht(14));
+	PgMakeGlyphBtn(m_restartBtn, this, m_glyphFont, IDC_PGEN_RESTART_BTN, L"\xE895", M.at(LX, Y0), M.w(18), M.ht(14));
+	PgMakeGlyphBtn(m_shutdownBtn, this, m_glyphFont, IDC_PGEN_SHUTDOWN_BTN, L"\xE7E8", M.at(LX, Y0), M.w(18), M.ht(14));
+	if (GetDlgItem(IDOK)) { GetDlgItem(IDOK)->SetFont(font); GetDlgItem(IDOK)->SetWindowText(LS(IDS_PGEN_APPLY)); }
+	if (GetDlgItem(IDCANCEL)) { GetDlgItem(IDCANCEL)->SetFont(font); GetDlgItem(IDCANCEL)->SetWindowText(LS(IDS_PGEN_CLOSE)); }
+	m_tip.Create(this);
+	m_tip.AddTool(&m_rebootBtn, LS(IDS_PGEN_REBOOT));
+	m_tip.AddTool(&m_restartBtn, LS(IDS_PGEN_RESTART_SW));
+	m_tip.AddTool(&m_shutdownBtn, LS(IDS_PGEN_SHUTDOWN));
+	m_tip.AddTool(&m_addrRefreshBtn, LS(IDS_PGEN_REFRESH));
+	m_tip.Activate(TRUE);
+
+	// The stored address, and what a generator not yet read shows. The settings are read from
+	// the device at the stored address when the generator page last reached one; otherwise the
+	// dialog opens at once, with the settings off until Refresh or Apply reaches a device.
+	{
+		PGenSettings st; PgDefaultSettings(st);
+		CStringArray none;
+		LoadDeviceState(none, -1, st);
+	}
+	m_readAddr = CGenerator::PGenFixedAddress();
+	m_addrEdit.SetWindowText(m_readAddr);
+	if (!(m_startConnected && ReadFrom(m_readAddr, false)) && m_addrStatus.GetWindowTextLength() == 0)
+		m_addrStatus.SetWindowText(LS(IDS_PGEN_ST_NOTCONN));
+
+	UpdateDynRangeState();
+	return TRUE;
+}
+
+// The values a read generator shows, and the baselines Apply compares them with (the *Init
+// members: Apply sends what was changed from these).
+void CPGenSettingsDlg::LoadDeviceState(const CStringArray& modeLabels, int curMode, const PGenSettings& st)
+{
+	{
 		// DV needs both flags; a generator left with IS_STD_DOVI alone (what the previous
 		// HCFR build sent) is on SDR/HDR, and showing it so lets the user select DV and have
 		// the batch go out.
@@ -1099,9 +1208,7 @@ BOOL CPGenSettingsDlg::OnInitDialog()
 		m_aviInit[5] = (st.signalDovi < 0 && st.isLLDovi != st.isStdDovi) ? -1 : sel;
 	}
 	{
-		int y = Y0 + PITCH;
-		CPoint lp = M.at(LX, y + 2); m_aviL[0].Create(LS(IDS_PGEN_RO_RESOLUTION), WS_CHILD | WS_VISIBLE, CRect(lp.x, lp.y, lp.x + M.w(LW), lp.y + M.ht(9)), this); m_aviL[0].SetFont(font);
-		CPoint cp = M.at(CX, y); m_avi[0].Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(cp.x, cp.y, cp.x + M.w(CW), cp.y + M.ht(160)), this, IDC_PGEN_AVI_BASE + 0); m_avi[0].SetFont(font);
+		m_avi[0].ResetContent();
 		for (int j = 0; j < modeLabels.GetSize(); j++) m_avi[0].AddString(modeLabels[j]);
 		int sel = 0; for (int j = 0; j < m_resIds.GetSize(); j++) if (m_resIds[j] == curMode) { sel = j; break; }
 		m_avi[0].SetCurSel(sel); m_aviInit[0] = sel;
@@ -1109,74 +1216,169 @@ BOOL CPGenSettingsDlg::OnInitDialog()
 	int aviVal[5] = { 0, st.colorFormat, st.quantRange, st.bitDepth, st.colorimetry };
 	for (int i = 1; i <= 4; i++)
 	{
-		int y = Y0 + (i + 1) * PITCH;
-		CPoint lp = M.at(LX, y + 2); m_aviL[i].Create(LS(kAviLblId[i]), WS_CHILD | WS_VISIBLE, CRect(lp.x, lp.y, lp.x + M.w(LW), lp.y + M.ht(9)), this); m_aviL[i].SetFont(font);
-		CPoint cp = M.at(CX, y); m_avi[i].Create(WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(cp.x, cp.y, cp.x + M.w(CW), cp.y + M.ht(120)), this, IDC_PGEN_AVI_BASE + i); m_avi[i].SetFont(font);
-		for (int j = 0; j < kAviCnt[i]; j++) m_avi[i].AddString(kAviItems[i][j]);
 		int sel = 0; for (int j = 0; j < kAviCnt[i]; j++) if (kAviVals[i][j] == aviVal[i]) { sel = j; break; }
 		m_avi[i].SetCurSel(sel); m_aviInit[i] = sel;
 	}
 	{
-		int y = Y0 + 6 * PITCH;
-		CPoint lp = M.at(LX, y + 2); m_doviLbl.Create(LS(IDS_PGEN_DOVI_MODE), WS_CHILD, CRect(lp.x, lp.y, lp.x + M.w(LW), lp.y + M.ht(9)), this); m_doviLbl.SetFont(font);
-		CPoint cp = M.at(CX, y); m_doviCombo.Create(WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(cp.x, cp.y, cp.x + M.w(CW), cp.y + M.ht(80)), this, IDC_PGEN_DOVI_COMBO); m_doviCombo.SetFont(font);
-		m_doviCombo.AddString(_T("Verify / Absolute"));
-		m_doviCombo.AddString(_T("Calibrate / Relative"));
-		m_doviCombo.AddString(_T("Perceptual"));
 		// doviMode -1 = the generator gave no value: shown as Verify, as before Perceptual
 		int sel = PGenProtocol::DoviModeToComboIndex(st.doviMode);
 		m_doviCombo.SetCurSel(sel); m_doviInit = sel;
 	}
-	{ CPoint p = M.at(LX, Y0 + 6 * PITCH + 3); m_hdrDrm.Create(LS(IDS_PGEN_HDR_DRM), WS_CHILD, CRect(p.x, p.y, p.x + M.w(FULLW - LX), p.y + M.ht(9)), this); m_hdrDrm.SetFont(font); }
-	PgHeaderRule(this, m_hdrDrmLine, m_hdrDrm, font, M.at(FULLW - 8, 0).x, FALSE);
 	{
-		int y = Y0 + 7 * PITCH + 2; CPoint lp = M.at(LX, y + 2); m_drmL[0].Create(_T("EOTF"), WS_CHILD, CRect(lp.x, lp.y, lp.x + M.w(LW), lp.y + M.ht(9)), this); m_drmL[0].SetFont(font);
-		CPoint cp = M.at(CX, y); m_drm[0].Create(WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(cp.x, cp.y, cp.x + M.w(CW), cp.y + M.ht(90)), this, IDC_PGEN_DRM_BASE + 0); m_drm[0].SetFont(font);
-		for (int j = 0; j < 4; j++) m_drm[0].AddString(kPgEO[j]);
 		int sel = 0; for (int j = 0; j < 4; j++) if (kPgEOv[j] == st.eotf) { sel = j; break; }
 		m_drm[0].SetCurSel(sel); m_drmInit[0] = sel;
 	}
 	{
-		int y = Y0 + 8 * PITCH + 2; CPoint lp = M.at(LX, y + 2); m_drmL[1].Create(LS(IDS_PGEN_PRIMARIES), WS_CHILD, CRect(lp.x, lp.y, lp.x + M.w(LW), lp.y + M.ht(9)), this); m_drmL[1].SetFont(font);
-		CPoint cp = M.at(CX, y); m_drm[1].Create(WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, CRect(cp.x, cp.y, cp.x + M.w(CW), cp.y + M.ht(90)), this, IDC_PGEN_DRM_BASE + 1); m_drm[1].SetFont(font);
-		for (int j = 0; j < 5; j++) m_drm[1].AddString(kPgPR[j]);
 		int sel = 0; for (int j = 0; j < 5; j++) if (kPgPRv[j] == st.primaries) { sel = j; break; }
 		m_drm[1].SetCurSel(sel); m_drmInit[1] = sel;
 	}
 	{
-		static const TCHAR* const edLbl[4] = { _T("Max MDL (nits)"), _T("Min MDL (nits)"), _T("MaxCLL (nits)"), _T("MaxFALL (nits)") };
 		CString edTxt[4];
 		edTxt[0].Format(_T("%d"), st.maxLuma);
 		edTxt[1].Format(_T("%.4f"), st.minLuma / 10000.0);
 		edTxt[2].Format(_T("%d"), st.maxCll);
 		edTxt[3].Format(_T("%d"), st.maxFall);
-		for (int i = 0; i < 4; i++)
-		{
-			int y = Y0 + (i + 9) * PITCH + 2;
-			CPoint lp = M.at(LX, y + 2); m_edL[i].Create(edLbl[i], WS_CHILD, CRect(lp.x, lp.y, lp.x + M.w(LW), lp.y + M.ht(9)), this); m_edL[i].SetFont(font);
-			CPoint cp = M.at(CX, y); m_ed[i].Create(WS_CHILD | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, CRect(cp.x, cp.y, cp.x + M.w(CW), cp.y + M.ht(12)), this, IDC_PGEN_EDIT_BASE + i); m_ed[i].SetFont(font);
-			m_ed[i].SetWindowText(edTxt[i]); m_edInit[i] = edTxt[i];
-		}
+		for (int i = 0; i < 4; i++) { m_ed[i].SetWindowText(edTxt[i]); m_edInit[i] = edTxt[i]; }
 	}
-	if (!m_glyphFontBig.GetSafeHandle()) PgMakeGlyphFont(m_glyphFontBig, 9);
-	PgMakeGlyphBtn(m_rebootBtn, this, m_glyphFontBig, IDC_PGEN_REBOOT_BTN, L"\xE777", M.at(LX, Y0), M.w(18), M.ht(14));
-	PgMakeGlyphBtn(m_restartBtn, this, m_glyphFont, IDC_PGEN_RESTART_BTN, L"\xE895", M.at(LX, Y0), M.w(18), M.ht(14));
-	PgMakeGlyphBtn(m_shutdownBtn, this, m_glyphFont, IDC_PGEN_SHUTDOWN_BTN, L"\xE7E8", M.at(LX, Y0), M.w(18), M.ht(14));
-	if (GetDlgItem(IDOK)) { GetDlgItem(IDOK)->SetFont(font); GetDlgItem(IDOK)->SetWindowText(LS(IDS_PGEN_APPLY)); }
-	if (GetDlgItem(IDCANCEL)) { GetDlgItem(IDCANCEL)->SetFont(font); GetDlgItem(IDCANCEL)->SetWindowText(LS(IDS_PGEN_CLOSE)); }
-	m_tip.Create(this);
-	m_tip.AddTool(&m_rebootBtn, LS(IDS_PGEN_REBOOT));
-	m_tip.AddTool(&m_restartBtn, LS(IDS_PGEN_RESTART_SW));
-	m_tip.AddTool(&m_shutdownBtn, LS(IDS_PGEN_SHUTDOWN));
-	m_tip.Activate(TRUE);
+}
 
-	UpdateDynRangeState();
+// Read the generator at addr ("" = discovery): which device answers (name, address, version,
+// on the status line) and its settings. The address is tried while it is read
+// (CGenerator::PGenTryAddress), so the readout, Apply and the reboot/restart/shutdown buttons go
+// to the device shown; it is stored only by Apply. A set address that does not answer on port
+// 85 within 3 s fails at once (Generator.cpp, PgGetConn). Not reached, the address is not kept,
+// as CMuriSettingsDlg's Detect/Test forgets an unreached one (CGDIGenerator_MuriTestConnection):
+// the target goes back to the device the settings shown were read from, else to the stored
+// address, and the settings shown stay as they are.
+BOOL CPGenSettingsDlg::ReadFrom(const CString& addr, bool fresh)
+{
+	if (!m_pGenerator) return FALSE;
+	CGenerator::PGenTryAddress(addr);
+	if (fresh) CGenerator::InvalidatePGenCache();
+	m_addrStatus.SetWindowText(LS(IDS_GEN_CONNECTING));
+	m_addrStatus.UpdateWindow();
+	CStringArray vals, labels;
+	CArray<int,int> ids;
+	CString err;
+	PGenSettings st; PgDefaultSettings(st);
+	int cur = -1;
+	BOOL ok;
+	{
+		CWaitCursor wait;
+		ok = m_pGenerator->QueryPGeneratorInfo(vals, err);
+		if (ok) { cur = m_pGenerator->QueryPGeneratorModes(labels, ids, st); ok = st.valid; }
+	}
+	if (!ok)
+	{
+		if (m_devOk && addr != m_readAddr) CGenerator::PGenTryAddress(m_readAddr);
+		else { m_devOk = FALSE; CGenerator::PGenEndTry(); }
+		if (!addr.IsEmpty()) m_addrStatus.SetWindowText(LSf(IDS_GEN_NO_RESPONSE_FROM, addr));
+		else m_addrStatus.SetWindowText(err.IsEmpty() ? LS(IDS_PGEN_ST_NOTFOUND) : err);
+		UpdateDeviceEnable();
+		return FALSE;
+	}
+	m_resIds.Copy(ids);
+	LoadDeviceState(labels, cur, st);
+	m_readAddr = addr;
+	m_devOk = TRUE;
+	CString s;
+	s.Format(_T("%s: %s\r\n%s: %s    %s: %s"), (LPCTSTR)LS(IDS_PGEN_RO_NAME), (LPCTSTR)vals[0],
+		(LPCTSTR)LS(IDS_PGEN_RO_IP), (LPCTSTR)vals[1], (LPCTSTR)LS(IDS_PGEN_RO_VERSION), (LPCTSTR)vals[2]);
+	m_addrStatus.SetWindowText(s);
+	UpdateDeviceEnable();
 	return TRUE;
+}
+
+// The address typed, without leading zeros ("" = automatic): a PGenProtocol::AddressKind.
+int CPGenSettingsDlg::TypedAddress(CString& addr)
+{
+	CString t; m_addrEdit.GetWindowText(t);
+	char a[16];
+	int k = PGenProtocol::AddressFromText((LPCSTR)t, a, sizeof(a));
+	addr = a;
+	return k;
+}
+
+// The settings shown belong to the address typed: they were read from a device at it.
+BOOL CPGenSettingsDlg::DevLive()
+{
+	if (!m_devOk || !m_addrEdit.GetSafeHwnd()) return FALSE;
+	CString a;
+	return (TypedAddress(a) != PGenProtocol::ADDR_INVALID && a == m_readAddr) ? TRUE : FALSE;
+}
+
+// Not an address: said on the status line, as the Murideo dialog says it, and nothing is tried.
+void CPGenSettingsDlg::ShowBadAddress()
+{
+	CString t; m_addrEdit.GetWindowText(t); t.Trim();
+	m_addrStatus.SetWindowText(LSf(IDS_GEN_MURI_BAD_IP, t));
+	m_addrEdit.SetFocus();
+	m_addrEdit.SetSel(0, -1);
+}
+
+// The generator's settings and the reboot/restart/shutdown buttons act on the device they were
+// read from; while the address typed is another one (or none was read) they are off, and
+// Refresh or Apply reads the device at the address typed.
+void CPGenSettingsDlg::UpdateDeviceEnable()
+{
+	const BOOL live = DevLive();
+	const BOOL isDovi = (m_avi[5].GetSafeHwnd() && m_avi[5].GetCurSel() == 2) ? TRUE : FALSE;
+	if (m_avi[5].GetSafeHwnd()) m_avi[5].EnableWindow(live);
+	if (m_avi[0].GetSafeHwnd()) m_avi[0].EnableWindow(live);
+	for (int i = 1; i <= 4; i++) if (m_avi[i].GetSafeHwnd()) m_avi[i].EnableWindow(live && !isDovi);
+	if (live && !isDovi) UpdateRangeState();
+	if (m_doviCombo.GetSafeHwnd()) m_doviCombo.EnableWindow(live);
+	for (int i = 0; i < 2; i++) if (m_drm[i].GetSafeHwnd()) m_drm[i].EnableWindow(live);
+	for (int i = 0; i < 4; i++) if (m_ed[i].GetSafeHwnd()) m_ed[i].EnableWindow(live);
+	if (m_rebootBtn.GetSafeHwnd()) m_rebootBtn.EnableWindow(live);
+	if (m_restartBtn.GetSafeHwnd()) m_restartBtn.EnableWindow(live);
+	if (m_shutdownBtn.GetSafeHwnd()) m_shutdownBtn.EnableWindow(live);
+}
+
+void CPGenSettingsDlg::OnAddrChange()
+{
+	UpdateDeviceEnable();
+}
+
+// Refresh: read the device at the address typed, without storing it (ReadFrom).
+void CPGenSettingsDlg::OnAddrRefresh()
+{
+	if (m_busy) return;
+	CString addr;
+	if (TypedAddress(addr) == PGenProtocol::ADDR_INVALID) { ShowBadAddress(); return; }
+	ReadFrom(addr, true);
+	UpdateDynRangeState();
+}
+
+// Apply stores the address it acts on, once the device at it has answered in this dialog.
+void CPGenSettingsDlg::CommitAddress(const CString& addr)
+{
+	if (!m_pGenerator || addr == CGenerator::PGenFixedAddress()) return;
+	{ CWaitCursor wait; m_pGenerator->CommitPGenAddress(addr); }
+	m_addrCommitted = TRUE;
 }
 
 void CPGenSettingsDlg::OnOK()
 {
 	if (m_busy) return;
+	// Apply acts on the address typed. Not an address: said on the status line, and nothing is
+	// sent. An address the settings shown were not read from: Apply reads the device at it, as
+	// Refresh does, and once it answers stores it (teardown of the old connection included,
+	// CGDIGenerator::CommitPGenAddress); nothing else is sent, because the settings shown were
+	// chosen for another device, and the dialog stays open on the new device's settings for the
+	// next Apply. Not reached: nothing is stored, and the status line says so.
+	{
+		CString addr;
+		if (TypedAddress(addr) == PGenProtocol::ADDR_INVALID) { ShowBadAddress(); return; }
+		if (!DevLive())
+		{
+			if (ReadFrom(addr, true)) CommitAddress(addr);
+			UpdateDynRangeState();
+			return;
+		}
+		// Read from this address, here or by Refresh: stored now if it is a new one.
+		CommitAddress(addr);
+	}
 	CStringArray cmds;
 	int drSel = (m_avi[5].GetSafeHwnd()) ? m_avi[5].GetCurSel() : -1;
 	{ int sel = m_avi[0].GetCurSel(); if (sel >= 0 && sel != m_aviInit[0] && sel < m_resIds.GetSize()) { CString c; c.Format(_T("CMD:SET_MODE:%d"), m_resIds[sel]); cmds.Add(c); } }
@@ -1227,7 +1429,7 @@ void CPGenSettingsDlg::OnOK()
 		// 20 s ago must not answer the reboot question).
 		{ MSG m; while (PeekMessage(&m, NULL, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE)) {} while (PeekMessage(&m, NULL, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE)) {} }
 		if (res == CGenerator::PGAPPLY_NOT_REACHED)
-			AfxMessageBox(LS(IDS_PGEN_ST_NOCONNECT), MB_OK | MB_ICONWARNING);
+			AfxMessageBox(CGenerator::PGenNoAnswerText(), MB_OK | MB_ICONWARNING);
 		else if (res == CGenerator::PGAPPLY_REFUSED)
 			AfxMessageBox(LS(IDS_PGEN_RESTART_REFUSED), MB_OK | MB_ICONWARNING);
 		else if (res == CGenerator::PGAPPLY_NOT_READY)
@@ -1243,7 +1445,7 @@ void CPGenSettingsDlg::OnOK()
 				{ CWaitCursor wait; rb = m_pGenerator->RebootPGeneratorAndWait(); }
 				if (rb == CGenerator::PGAPPLY_NOT_REACHED)
 				{
-					AfxMessageBox(LS(IDS_PGEN_ST_NOCONNECT), MB_OK | MB_ICONWARNING);
+					AfxMessageBox(CGenerator::PGenNoAnswerText(), MB_OK | MB_ICONWARNING);
 					// the host was just proven down: show it disconnected rather than have the
 					// caller's refresh block in the vendor DLL's connect against it
 					m_action = 1;
@@ -1309,9 +1511,10 @@ void CPGenSettingsDlg::UpdateDynRangeState()
 	for (int i = 0; i < 2; i++) { if (m_drm[i].GetSafeHwnd()) m_drm[i].ShowWindow(dsw); if (m_drmL[i].GetSafeHwnd()) m_drmL[i].ShowWindow(dsw); }
 	for (int i = 0; i < 4; i++) { if (m_ed[i].GetSafeHwnd()) m_ed[i].ShowWindow(dsw); if (m_edL[i].GetSafeHwnd()) m_edL[i].ShowWindow(dsw); }
 	if (!isDovi) UpdateRangeState();
+	UpdateDeviceEnable();
 
 	DlgMap M; M.h = GetSafeHwnd();
-	const int Y0r = 20, PITCHr = 14;
+	const int Y0r = 20 + kPgAddrTop, PITCHr = 14;
 	int cbot;
 	if (isHdr) cbot = Y0r + 13 * PITCHr + 2;
 	else if (isDovi) cbot = Y0r + 7 * PITCHr;
@@ -1365,6 +1568,14 @@ void CPGenSettingsDlg::OnShutdown()
 BOOL CPGenSettingsDlg::PreTranslateMessage(MSG* pMsg)
 {
 	if (m_tip.GetSafeHwnd()) m_tip.RelayEvent(pMsg);
+	// Enter in the address field tries the typed address (Refresh). Apply is the
+	// dialog's default button, and Enter there would store an address not yet tried.
+	if (pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_RETURN
+		&& m_addrEdit.GetSafeHwnd() && pMsg->hwnd == m_addrEdit.GetSafeHwnd())
+	{
+		OnAddrRefresh();
+		return TRUE;
+	}
 	return CDialog::PreTranslateMessage(pMsg);
 }
 
@@ -2167,6 +2378,10 @@ HBRUSH CGDIGenePropPage::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
 
 void CPGenSettingsDlg::OnDestroy()
 {
+	// Close, Escape, reboot/restart/shutdown or Apply: an address typed and read but not
+	// applied is not kept; the target is the stored address again (PGenEndTry).
+	CGenerator::PGenEndTry();
+	if (m_addrRefreshBtn.GetSafeHwnd()) m_addrRefreshBtn.Detach();
 	if (m_rebootBtn.GetSafeHwnd()) m_rebootBtn.Detach();
 	if (m_restartBtn.GetSafeHwnd()) m_restartBtn.Detach();
 	if (m_shutdownBtn.GetSafeHwnd()) m_shutdownBtn.Detach();
@@ -2198,7 +2413,9 @@ void CGDIGenePropPage::OnPgenRefresh()
 
 void CGDIGenePropPage::ShowPgenDisconnected()
 {
-	if (m_pgenSettingsBtn.GetSafeHwnd()) m_pgenSettingsBtn.EnableWindow(FALSE);
+	m_pgenLastOk = FALSE;
+	// enabled: the settings dialog holds the address (OnPgenQueryDone)
+	if (m_pgenSettingsBtn.GetSafeHwnd()) m_pgenSettingsBtn.EnableWindow(TRUE);
 	if (GetDlgItem(IDC_XOFFSET_EDIT)) GetDlgItem(IDC_XOFFSET_EDIT)->EnableWindow(FALSE);
 	if (GetDlgItem(IDC_YOFFSET_EDIT)) GetDlgItem(IDC_YOFFSET_EDIT)->EnableWindow(FALSE);
 	if (GetDlgItem(IDC_DISP_TRIP3)) GetDlgItem(IDC_DISP_TRIP3)->EnableWindow(FALSE);
@@ -2223,6 +2440,7 @@ void CGDIGenePropPage::OnPgenSettings()
 {
 	CPGenSettingsDlg dlg(this);
 	dlg.m_pGenerator = m_pGenerator;
+	dlg.m_startConnected = m_pgenLastOk;
 	dlg.DoModal();
 	// Auto-refresh the status readout after the settings dialog closes (Dominic's request):
 	// - a reboot/restart/shutdown (m_action) takes the device down -> show it disconnected;
@@ -2230,10 +2448,14 @@ void CGDIGenePropPage::OnPgenSettings()
 	//   no change shouldn't blank the readout for nothing. Apply ends with a daemon restart, so
 	//   pass settle=true: the query settles+retries through the restart window instead of
 	//   landing on "Not connected".
+	// - Apply made another address the PGenerator address, or no PGenerator was connected when
+	//   the dialog opened (it may have found one): ask the address now in force.
 	if (dlg.m_action != 0)
 		ShowPgenDisconnected();
 	else if (dlg.m_applied)
 		QueryPGenerator(true);
+	else if (dlg.m_addrCommitted || !m_pgenLastOk)
+		QueryPGenerator();
 }
 
 void CGDIGenePropPage::OnOK()
