@@ -71,6 +71,11 @@ bool StampReferenceModeIsSdr ( int eotfMode )
 	}
 }
 
+bool StampColorModeIsKnown ( int eotfMode )
+{
+	return StampReferenceModeIsSdr ( eotfMode ) || eotfMode == 5;
+}
+
 StampDecision ResolveReadingStamp ( const CColor & aReading, int eotfMode )
 {
 	if ( ! aReading.HasWireSetup () || ! aReading.HasStimulusValue () )
@@ -83,17 +88,22 @@ StampDecision ResolveReadingStamp ( const CColor & aReading, int eotfMode )
 		return d;
 	// PQ, HLG, Dolby Vision: a gray is a gray by its stamp when the stamp
 	// places its level (the level the caller's gray branch decodes with the
-	// mode's own curve); a color, or a gray with no stamped level, is not
-	// stamped here.
+	// mode's own curve). Under PQ a color is stamped when its stamp carries
+	// the codes that went out (DecideStamp decoded every one of them); a
+	// no-codes color (madVR, Chromecast) is not, nor any color under HLG or
+	// Dolby Vision, nor a gray with no stamped level.
 	double level;
 	if ( d.kind == STAMP_GRAY && ReadingWireGrayProp ( aReading, & level ) )
+		return d;
+	if ( d.kind == STAMP_COLOR && eotfMode == 5
+		 && ( setup.wireCode[0] >= 0 || setup.wireCode[1] >= 0 || setup.wireCode[2] >= 0 ) )
 		return d;
 	return StampDecision ();
 }
 
 bool StampedDriveReference ( const double drive[3], const StampReferenceParams & p, CColor * pRef )
 {
-	if ( ! StampReferenceModeIsSdr ( p.eotfMode ) )
+	if ( ! StampColorModeIsKnown ( p.eotfMode ) )
 		return false;
 	double rgb[3];
 	for ( int ch = 0; ch < 3; ch++ )
@@ -101,7 +111,17 @@ bool StampedDriveReference ( const double drive[3], const StampReferenceParams &
 		const double v = drive[ch];
 		if ( ! _finite ( v ) )
 			return false;
-		if ( v <= 0.0 )
+		if ( p.eotfMode == 5 )
+		{
+			// PQ: the HDR pages' forward decode, called at 0 as well (the
+			// tone-mapped black), the drive clamped to 1 (getL_EOTF returns
+			// 10000 cd/m2 unclipped above 1); /100 to 1.0 = 10000 cd/m2.
+			const double q = ( v < 0.0 ) ? 0.0 : ( ( v > 1.0 ) ? 1.0 : v );
+			rgb[ch] = getL_EOTF ( q, p.white, p.black, p.gammaRel, p.split, 5, p.diffuseL, p.masterMinL, p.masterMaxL,
+								  p.targetMinL, p.targetMaxL, p.useToneMap, FALSE, p.targetSysGamma,
+								  p.bt2390BS, p.bt2390WS, p.bt2390WS1 ) / 100.0;
+		}
+		else if ( v <= 0.0 )
 			rgb[ch] = 0.0;
 		else if ( v >= 1.0 )
 			rgb[ch] = 1.0;

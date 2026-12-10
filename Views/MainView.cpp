@@ -1787,7 +1787,14 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 		CColor White = GetDocument()->GetMeasure()->GetGrayScaleWhite();
 		CColor Black = GetDocument()->GetMeasure()->GetGrayScaleBlack();
 		int mode = GetConfig()->m_GammaOffsetType;
-		double tmWhite = TmDiffuseWhiteNits(noDataColor, noDataColor) / 94.37844;
+		const double tmDiffuseNits = TmDiffuseWhiteNits(noDataColor, noDataColor);
+		double tmWhite = tmDiffuseNits / 94.37844;
+		// PQ: the divisor that turns a light into its code, the gray scale page's
+		// and the free measures' (a light L in cd/m2 over it is the ST 2084 signal
+		// of L on the diffuse-white convention of getL_EOTF mode 5). A reference
+		// carried with the tone-mapped diffuse white at Y = 1 (GetHDRRefScale)
+		// takes it times GetHDRRefScale / 10000.
+		const double pqLightDiv = GetConfig()->m_useToneMap?10000.*(GetConfig()->m_DiffuseL/94.37844):tmWhite*10000.;
 		// Manual generator (DVD) keeps the legacy 105.95640/94.37844 conventions
 		// upstream (UpdateGrid/GetItemText), so its comparator math stays legacy.
 		BOOL bManualGen = (GetConfig()->GetGeneratorType() == CColorHCFRConfig::enumManual);
@@ -1795,6 +1802,18 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 		// (UpdateGrid / InitGrid / GetItemText), so the comparator must keep the
 		// legacy tmWhite factor for them too.
 		BOOL bMasciorCC = ( m_displayMode == 11 && GetConfig()->m_CCMode >= MASCIOR50 && GetConfig()->m_CCMode <= CCMAXHDR );
+		// The LG sets among them whose targets are absolute lights: GetRefCC24Sat
+		// divides each by the gray scale white the dE multiplies back in, so
+		// m_RefColor * m_YWhite / m_RefWhite is the target in cd/m2 whatever white
+		// was measured. MASCIOR50 and LG54016 carry targets relative to that
+		// white (x white / 100, x white) and keep the legacy readout.
+		const bool bMasciorAbsLight = bMasciorCC && GetConfig()->m_CCMode != MASCIOR50 && GetConfig()->m_CCMode != LG54016;
+		// The manual generator's primaries page reads the code of the light where
+		// that is the dE's own target: tone mapping off, a standard anchored at
+		// diffuse white (or the white column). Elsewhere its dE holds a target that
+		// is not the tone-mapped light, and the legacy readout stays.
+		const bool bManualPrimLight = bManualGen && m_displayMode == 1 && !GetConfig()->m_useToneMap
+			&& GetDocument()->GetMeasure()->IsPrimaryDiffuseAnchored ( minCol ) && m_YWhite > 0.0;
 
 		double m_meas_rd, m_meas_gd, m_meas_bd, m_ref_rd, m_ref_gd, m_ref_bd;
 
@@ -1815,19 +1834,62 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 			if (mode == 5)
 			{
 				double Yref;
-				if (m_displayMode==0||m_displayMode==3||m_displayMode==4||m_displayMode==12)
+				// A free measure judged as gray (isGS: a stamped gray or a white-balance
+				// reading) carries its reference, m_RefColor, relative to the gray scale's
+				// white with m_RefWhite 1 and m_YWhite that white (GetItemText's gray
+				// branch), exactly as the gray scale page does: it takes that page's
+				// divisor, not the diffuse-white color convention of the last else.
+				if (m_displayMode==0||m_displayMode==3||m_displayMode==4||m_displayMode==12||(m_displayMode==2&&isGS))
 					Yref = GetConfig()->m_useToneMap?((GetConfig()->m_DiffuseL/94.37844) /(GetConfig()->m_TargetMaxL/10000.)):tmWhite/(GetConfig()->m_TargetMaxL/10000.);
+				else if (m_displayMode == 1 && !bManualGen && GetDocument()->GetMeasure()->IsPrimaryDiffuseAnchored ( minCol ))
+					// The primaries page, standards anchored at diffuse white (HDTV,
+					// UHDTV, UHDTV2/3/4) and the white column of any standard: the
+					// reference is carried with the tone-mapped diffuse white at Y = 1
+					// (GetPrimaryDENorm: yWhite / refWhite = TmDiffuseWhiteNits), so this
+					// is the code of the target light, tone mapping on or off, whatever
+					// white was measured, as for a free measure: a red sent at 126,16,16
+					// reads 126,16,16 with tone mapping off and the code of its
+					// tone-mapped light with it on.
+					Yref = pqLightDiv * GetDocument()->GetMeasure()->GetHDRRefScale() / 10000.;
+				else if (m_displayMode == 1 && !bManualGen)
+					// The other standards: their dE holds the reference at 94.37844
+					// cd/m2 per unit (GetPrimaryDENorm: yWhite / refWhite = 94.37844),
+					// not at the tone-mapped diffuse white, so this is the code of that
+					// target. Under tone mapping it is not the code of the tone-mapped
+					// light; that takes a change to the dE, not to this readout.
+					Yref = 10000./94.37844;
+				else if (bManualPrimLight)
+					// manual generator, tone mapping off, anchored (UHDTV2/3/4 included):
+					// GetPrimaryDENorm's yWhite / refWhite (92.254965, the disc's 50.00%
+					// white, or the moved diffuse white) is the light per unit of the
+					// reference, so this is the code of the target light whatever white
+					// was measured.
+					Yref = pqLightDiv * m_RefWhite / m_YWhite;
 				else if (m_displayMode == 1 && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
+					// manual generator, other cases: unchanged
 					Yref = m_RefWhite * 10000./94.37844;
+				else if (m_displayMode == 2 && !isGS && GetDocument()->GetMeasure()->GetFreeMeasureReference ( m_SelectedColor ).hdrColorBasis)
+					// A free measure judged as a color: its reference is carried with
+					// the tone-mapped diffuse white at Y = 1 (GetHDRRefScale, as
+					// CMeasure::GetFreeMeasureReference scales it). Undo that scale onto
+					// the gray scale page's absolute divisor (the measured side's below),
+					// so the triplet is the code of the target light whatever white was
+					// measured: a stamped 126,16,16 reads 126,16,16 with tone mapping off.
+					Yref = (GetConfig()->m_useToneMap?10000.*(GetConfig()->m_DiffuseL/94.37844):tmWhite*10000.) * GetDocument()->GetMeasure()->GetHDRRefScale() / 10000.;
 				else if ((!bManualGen && m_displayMode >= 5 && m_displayMode <= 11 && !bMasciorCC) || m_displayMode == 13)
-					// sat/CC/profile references are GetHDRRefScale-scaled (1.0 =
-					// tone-mapped diffuse white); without the legacy tmWhite factor
-					// this reproduces exactly the code the 105.95640-scaled
-					// references displayed (identical with tone mapping off).
-					// The Mascior HDR CC sets are excluded: their reference still
-					// gets the legacy * 100 upstream (UpdateGrid/InitGrid), so the
-					// tmWhite factor must stay for them.
-					Yref = m_RefWhite * 10000./94.37844;
+					// sat/CC/profile references are carried with the tone-mapped
+					// diffuse white at Y = 1 (GetHDRRefScale): the code of the target
+					// light, as on the primaries page and for a free measure, whatever
+					// white was measured. With tone mapping off and the white on target
+					// this is the m_RefWhite * 10000/94.37844 it was. The Mascior HDR
+					// CC sets are excluded: their reference still gets the legacy * 100
+					// upstream (UpdateGrid/InitGrid), so the tmWhite factor stays.
+					Yref = pqLightDiv * GetDocument()->GetMeasure()->GetHDRRefScale() / 10000.;
+				else if (bMasciorAbsLight && !bManualGen && m_YWhite > 0.0)
+					// Mascior LG sets with absolute targets, automatic generator: the
+					// reference (x 100 upstream) times the gray scale white (m_YWhite;
+					// m_RefWhite 1) is the target light, so this is its code.
+					Yref = pqLightDiv * m_RefWhite / m_YWhite;
 				else
 					Yref = m_RefWhite * 10000./94.37844*tmWhite;
 				m_ref_rd = min(max(ref[0]/Yref,0),1);
@@ -1905,18 +1967,39 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 				if (mode == 5)
 				{
 					double Yref;
-					if (m_displayMode==0||m_displayMode==3||m_displayMode==4||m_displayMode==12)
+					// A free measure, gray, color or with no reference: the gray scale
+					// page's divisor, so the triplet is the code of the measured light,
+					// not that light scaled by a white (the gray scale's for a reading
+					// with no reference, the prime white for a color).
+					if (m_displayMode==0||m_displayMode==3||m_displayMode==4||m_displayMode==12||m_displayMode==2)
 						Yref = GetConfig()->m_useToneMap?10000.*(GetConfig()->m_DiffuseL/94.37844):tmWhite*10000.;
+					else if (m_displayMode == 1 && !bManualGen && GetDocument()->GetMeasure()->IsPrimaryDiffuseAnchored ( minCol ))
+						// The primaries page, anchored standards (as on the reference
+						// side): the code of the measured light, as on the gray scale page.
+						Yref = pqLightDiv;
+					else if (m_displayMode == 1 && !bManualGen)
+						// The other standards: GetPrimaryDENorm's yWhite for the selected
+						// column with the prime white on its target is 94.37844, so this
+						// is 10000, already the code of the measured light.
+						Yref = GetDocument()->GetMeasure()->GetPrimaryDENorm ( tmDiffuseNits, minCol ).yWhite * 10000./94.37844;
+					else if (bManualPrimLight)
+						// manual generator, as on the reference side: the code of the
+						// measured light.
+						Yref = pqLightDiv;
 					else if (m_displayMode == 1 && !(GetConfig()->m_colorStandard==UHDTV2||GetConfig()->m_colorStandard==UHDTV3||GetConfig()->m_colorStandard==UHDTV4))
+						// manual generator, other cases: unchanged
 						Yref = m_YWhite * 10000./94.37844;
 					else if ((!bManualGen && m_displayMode >= 5 && m_displayMode <= 11 && !bMasciorCC) || m_displayMode == 13)
-						// m_YWhite is the unrescaled measured white under the unified
-						// convention. The legacy pair was m_YWhite_old * K * tmWhite
-						// with m_YWhite_old = m_YWhite / tmWhite, so the faithful
-						// replacement simply DROPS the tmWhite factor - dividing by
-						// it instead would over-correct by tmWhite^2. Mascior CC is
-						// excluded for the same reason as the reference side above.
-						Yref = m_YWhite * 10000./94.37844;
+						// The code of the measured light, as on the gray scale and
+						// primaries pages: no measured white enters. With tone mapping
+						// off and the white on target this is the m_YWhite *
+						// 10000/94.37844 it was. Mascior CC is excluded as on the
+						// reference side above.
+						Yref = pqLightDiv;
+					else if (bMasciorAbsLight && !bManualGen && m_YWhite > 0.0)
+						// Mascior LG sets with absolute targets, as on the reference
+						// side: the code of the measured light.
+						Yref = pqLightDiv;
 					else
 						Yref = m_YWhite * 10000./94.37844*tmWhite;
 					m_meas_r = min(max(meas[0]/Yref,0),1);
@@ -3734,6 +3817,16 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 						YWhite = pn.yWhite;
 						RefWhite = pn.refWhite;
 					}
+					else if ( m_displayMode == 2 )
+					{
+						// A free measure judged as a color: under PQ the rule's white
+						// basis (FreeMeasureReference::hdrColorBasis, the saturation
+						// pages'); YWhite is already its yWhite (UpdateGrid case 2,
+						// UpdateMeasurementsAfterBkgndMeasure). Elsewhere RefWhite 1.
+						const FreeMeasureReference freeBasis = GetDocument()->GetMeasure()->GetFreeMeasureReference ( aMeasure );
+						if ( freeBasis.hdrColorBasis )
+							RefWhite = freeBasis.refWhite;
+					}
 					else if ( isHDR )
 					{
 			            CColor White = GetDocument() -> GetMeasure () -> GetGrayScaleWhite();
@@ -4364,6 +4457,7 @@ void CMainView::UpdateGrid()
 		double			YWhiteGrayRefDoc = -1.0;
 		double			YWhite = -1.0;
 		double			YWhiteRefDoc = -1.0;
+		bool			bRefDocNoWhite = false;	// free measures: no reference-document white of this column's kind
 		double			Gamma,Offset = 0.0;
 		bool			bGammaFit = false;	// ComputeGammaAndOffset made a fit
 		COLORREF		clrSpecial1=RGB(128,128,128), clrSpecial2=RGB(128,128,128);
@@ -4800,7 +4894,6 @@ void CMainView::UpdateGrid()
 		{
             int i = GetDocument() -> GetMeasure () -> GetGrayScaleSize ();
             ColorxyY tmpColor(GetColorReference().GetWhite());
-			double x;	// case 2 (free measures): the level a reading without a stamped drive is given
 			int mode = GetConfig()->m_GammaOffsetType;
 			CColor White = GetDocument() -> GetMeasure () -> GetGrayScaleWhite();
 			CColor Black = GetDocument() -> GetMeasure () -> GetGrayScaleBlack();
@@ -4914,88 +5007,50 @@ void CMainView::UpdateGrid()
 					 // Each free measure is judged on its own: no white match, the
 					 // page's white (the gray scale's) and no tint carried over from
 					 // the columns before it, whatever order they were taken in.
-					 isGS = FALSE;
-					 YWhite = YWhiteGray;
+					 // The reading, its reference and its white are
+					 // CMeasure::GetFreeMeasurePageSetup's - the one free-measures
+					 // rule (GetFreeMeasureReference), the RGB levels and target
+					 // panes' and the 3D viewer's too, applied as this page applies
+					 // it - which the CIE chart's dE for the same reading
+					 // (GetFreeMeasurePageDE) reads as well: a stamped gray or an
+					 // unstamped white match takes the gray branch wherever it
+					 // measured, a reading not displayed near the white is a
+					 // white-balance reading (chromaticity only), a stamped color
+					 // the reference of its own stimulus, an unstamped reading the
+					 // 100% primary or secondary it matches, anything else no
+					 // reference (noDataColor: no dE, never the reference the
+					 // previous column left in refColor).
+					 {
 					 clrSpecial1 = RGB(128,128,128);
 					 clrSpecial2 = RGB(128,128,128);
-					 x = ArrayIndexToGrayLevel ( j, nCount, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235() );
-					 aColor = GetDocument()->GetMeasure()->GetMeasurement(j);					 
-					 bSpecialRef = TRUE;
-					 // The one free-measures rule (CMeasure::GetFreeMeasureReference),
-					 // the RGB levels and target panes' and the 3D viewer's too: a
-					 // stamped gray or an unstamped white match takes the gray branch
-					 // wherever it measured, a stamped color the reference of its own
-					 // stimulus, an unstamped reading the 100% primary or secondary it
-					 // matches, anything else no reference.
-					 freeRef = GetDocument()->GetMeasure()->GetFreeMeasureReference ( aColor );
+					 const FreeMeasurePageSetup freeSetup = GetDocument()->GetMeasure()->GetFreeMeasurePageSetup ( j, Offset );
+					 aColor = freeSetup.reading;
+					 freeRef = freeSetup.ref;
+					 refColor = freeSetup.reference;
+					 YWhite = freeSetup.yWhite;
+					 isGS = freeSetup.isGS;
+					 bSpecialRef = freeSetup.specialRef;
+					 // The reference document's reading of this column is normalized by
+					 // the same kind of white as this one: a color judged on the PQ
+					 // primaries pages' white (hdrColorBasis) pairs with the reference
+					 // document's own white of that kind, built as GetFreeMeasureReference
+					 // builds yWhite (GetColorDENorm(5)); everything else with its gray
+					 // scale's white. A reference document with no such white gets no
+					 // figure in that row, not one on two different whites.
+					 YWhiteRefDoc = YWhiteGrayRefDoc;
+					 bRefDocNoWhite = false;
+					 if ( freeRef.hdrColorBasis && pDataRef )
+					 {
+						YWhiteRefDoc = pDataRef->GetMeasure()->GetColorDENorm ( 5 ).whiteY;
+						bRefDocNoWhite = ( YWhiteRefDoc <= 0.0 && GetConfig()->m_dE_form != DE_FORM_ITP );
+					 }
 					 if ( freeRef.kind == FREE_REF_GRAY )
- 					 {
-						bSpecialRef = FALSE;
-						refColor = GetColorReference().GetWhite();
-						double valy;
-						ColorxyY tmpColor(GetColorReference().GetWhite());
-						isGS = TRUE;
-
-						if (GetConfig()->m_colorStandard == sRGB) mode = 99;
-						if (  (mode >= 4) )
-			            {
-                            double valx = ReadingGrayProp(aColor, x, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235());
-                            valy = getL_EOTF(valx, White, Black, GetConfig()->m_GammaRel, GetConfig()->m_Split, mode, GetConfig()->m_DiffuseL, GetConfig()->m_MasterMinL, GetConfig()->m_MasterMaxL, GetConfig()->m_TargetMinL, GetConfig()->m_TargetMaxL,GetConfig()->m_useToneMap, FALSE, GetConfig()->m_TargetSysGamma, GetConfig()->m_BT2390_BS, GetConfig()->m_BT2390_WS, GetConfig()->m_BT2390_WS1);
-			            }
-			            else
-			            {
-				            double valx=(ReadingGrayProp(aColor, x, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235())+Offset)/(1.0+Offset);
-				            valy=pow(valx, GetConfig()->m_useMeasuredGamma?(GetConfig()->m_GammaAvg):(GetConfig()->m_GammaRef));
-							if (mode == 1) //black compensation target
-								valy = (Black.GetY() + ( valy * ( YWhite - Black.GetY() ) )) / YWhite;
-			            }
-
-						if (mode  == 5)
-							tmpColor[2] = valy * 100. / YWhite;
-						else
-							tmpColor[2] = valy;
-
-						refColor_for_color_comp.SetxyYValue(tmpColor);
-
-						if ( GetConfig ()->m_dE_gray > 0 || GetConfig ()->m_dE_form == 5 )
-						{
-						// Compute reference Luminance regarding actual offset and reference gamma 
-                        // fixed to use correct gamma predicts
-                        // and added option to assume perfect gamma
-                        if (GetConfig ()->m_dE_gray == 2 || GetConfig ()->m_dE_form == 5 )
-								tmpColor[2] = aColor [ 1 ] / YWhite; //perfect gamma
-
-						refColor.SetxyYValue(tmpColor);
-					 }
-					 else
-					 {
-	                    YWhite = aColor [ 1 ];
-					 }
-					 }
+						refColor_for_color_comp.SetxyYValue ( freeSetup.grayTarget );	// the w/gamma target
 					 else if ( freeRef.kind == FREE_REF_WHITE_BALANCE )
-					 {
-						// Not displayed, near the white: a white-balance reading.
-						// A gray with no level - never its column's (x), never a
-						// gamma/EOTF target - judged against the white at its own
-						// luminance (the perfect-gamma form), so its dE is the
-						// chromaticity error alone whatever m_dE_gray says.
-						bSpecialRef = FALSE;
-						isGS = TRUE;
-						refColor = WhiteBalanceReference ( GetColorReference().GetWhite(), aColor [ 1 ], YWhite );
 						refColor_for_color_comp = refColor;
-					 }
 					 else if ( freeRef.kind == FREE_REF_COLOR )
-					 {
-						refColor = freeRef.reference;
 						FreeMeasureFamilyTints ( freeRef.family, &clrSpecial1, &clrSpecial2 );
 					 }
-					 else
-						refColor = noDataColor;	// no recognisable target: no dE. Without this
-												// the measure falls through to whatever refColor
-												// held -- reference white at Y=1.0 on the first
-												// column (a meaningless dE ~= 100 - L*), or the
-												// PREVIOUS column's primary after that, since
-												// refColor is declared outside the column loop.
 
 					 if ( pDataRef )
 						refDocColor = pDataRef->GetMeasure()->GetMeasurement(j);
@@ -5335,6 +5390,8 @@ void CMainView::UpdateGrid()
 						m_YWhite = keepYWhite;
 						m_dE = keepDE;
 					}
+					if ( bRefDocNoWhite && i == 5 )
+						Item.strText.Empty ();
 				}
 				
 				m_pGrayScaleGrid->SetItem(&Item);
@@ -8567,6 +8624,10 @@ void CMainView::UpdateMeasurementsAfterBkgndMeasure ()
 		{
 			refColor = freeRef.reference;
 			FreeMeasureFamilyTints ( freeRef.family, &clrSpecial1, &clrSpecial2 );
+			// PQ: the rule's white basis (CMeasure::GetFreeMeasurePageSetup);
+			// GetItemText pairs it with its refWhite.
+			if ( freeRef.hdrColorBasis )
+				YWhite = freeRef.yWhite;
 		}
 		else
 			refColor = noDataColor;	// no recognisable target: no dE (same as UpdateGrid case 2)
@@ -8575,6 +8636,17 @@ void CMainView::UpdateMeasurementsAfterBkgndMeasure ()
 
 		if ( pDataRef )
 			refDocColor = pDataRef->GetMeasure()->GetMeasurement(n-1);
+
+		// The reference document's reading on the same kind of white as this one
+		// (UpdateGrid case 2): a PQ color-basis free measure pairs with the
+		// reference document's own white of that kind (GetColorDENorm(5), as
+		// GetFreeMeasureReference builds yWhite); with none the row stays empty.
+		bool bRefDocNoWhite = false;
+		if ( freeRef.hdrColorBasis && pDataRef )
+		{
+			YWhiteRefDoc = pDataRef->GetMeasure()->GetColorDENorm ( 5 ).whiteY;
+			bRefDocNoWhite = ( YWhiteRefDoc <= 0.0 && GetConfig()->m_dE_form != DE_FORM_ITP );
+		}
 
 		// dE ITP (formula 7): no dE against a reference not established in cd/m2,
 		// as UpdateGrid (CMeasure::IsDEFigureShown; always shown for 0-6).
@@ -8586,6 +8658,8 @@ void CMainView::UpdateMeasurementsAfterBkgndMeasure ()
 			Item.row = i+1;
 			Item.col = n;
 			Item.strText = GetItemText ( MeasuredColor, YWhite, ( i == 3 && bItpNoDE ) ? itpNoRef : refColor, refDocColor, YWhiteRefDoc, i, n, 0.0, isGS );
+			if ( bRefDocNoWhite && i == 5 )
+				Item.strText.Empty ();
 			
 			m_pGrayScaleGrid->SetItem(&Item);
 			UpdateGrid();

@@ -9964,6 +9964,110 @@ GridDEFigure CMeasure::GetColorCheckerPageDE(int i, const GridColorPageContext &
 	return GridColorPageDE ( c, raw, ctx.norm, ctx.whiteFree, ctx.hdrRefScale );
 }
 
+// UpdateGrid case 2: each free measure on its own - no white match, the gray
+// scale's white, no tint or reference carried over from the columns before
+// it. The one free-measures rule (GetFreeMeasureReference) picks the
+// reference: a gray takes the gray branch at the level its stamp, else its
+// column, gives it; a reading not displayed near the white is a white-balance
+// reading, the white at its own luminance (chromaticity only, whatever
+// m_dE_gray says); a color the reference of its stimulus or of the 100%
+// primary or secondary it matches; anything else none. A color under PQ is
+// judged on the rule's white basis (FreeMeasureReference::hdrColorBasis: the
+// primaries and saturation pages' whites) instead of the gray scale's white.
+FreeMeasurePageSetup CMeasure::GetFreeMeasurePageSetup(int i, double gammaOffset) const
+{
+	FreeMeasurePageSetup s;
+	CColorHCFRConfig * cfg = GetConfig();
+	const CColor White = GetGrayScaleWhite();
+	const CColor Black = GetGrayScaleBlack();
+	// UpdateGrid's YWhiteGray: the gray scale's white, else m_TargetMaxL
+	double YWhite = White.isValid() ? White [ 1 ] : cfg->m_TargetMaxL;
+	// the level a reading without a stamped drive is given: its column's
+	const double x = ArrayIndexToGrayLevel ( i, GetMeasurementsSize(), cfg->m_bUseRoundDown, cfg->GetUse10bitLevels(), cfg->GetRGB16_235() );
+	s.reading = GetMeasurement ( i );
+	s.ref = GetFreeMeasureReference ( s.reading );
+	if ( s.ref.kind == FREE_REF_GRAY )
+	{
+		s.specialRef = false;
+		s.isGS = true;
+		s.reference = GetColorReference().GetWhite();
+		double valy;
+		ColorxyY tmpColor ( GetColorReference().GetWhite() );
+		int mode = cfg->m_GammaOffsetType;
+		if ( cfg->m_colorStandard == sRGB )
+			mode = 99;
+		if ( mode >= 4 )
+		{
+			const double valx = ReadingGrayProp ( s.reading, x, cfg->m_bUseRoundDown, cfg->GetUse10bitLevels(), cfg->GetRGB16_235() );
+			valy = getL_EOTF ( valx, White, Black, cfg->m_GammaRel, cfg->m_Split, mode, cfg->m_DiffuseL, cfg->m_MasterMinL, cfg->m_MasterMaxL,
+							   cfg->m_TargetMinL, cfg->m_TargetMaxL, cfg->m_useToneMap, FALSE, cfg->m_TargetSysGamma,
+							   cfg->m_BT2390_BS, cfg->m_BT2390_WS, cfg->m_BT2390_WS1 );
+		}
+		else
+		{
+			const double valx = ( ReadingGrayProp ( s.reading, x, cfg->m_bUseRoundDown, cfg->GetUse10bitLevels(), cfg->GetRGB16_235() ) + gammaOffset ) / ( 1.0 + gammaOffset );
+			valy = pow ( valx, cfg->m_useMeasuredGamma ? cfg->m_GammaAvg : cfg->m_GammaRef );
+			if ( mode == 1 )	// black compensation target
+				valy = ( Black.GetY() + ( valy * ( YWhite - Black.GetY() ) ) ) / YWhite;
+		}
+		if ( mode == 5 )
+			tmpColor[2] = valy * 100. / YWhite;
+		else
+			tmpColor[2] = valy;
+		s.grayTarget = tmpColor;
+		if ( cfg->m_dE_gray > 0 || cfg->m_dE_form == 5 )
+		{
+			if ( cfg->m_dE_gray == 2 || cfg->m_dE_form == 5 )
+				tmpColor[2] = s.reading [ 1 ] / YWhite;	// perfect gamma
+			s.reference.SetxyYValue ( tmpColor );
+		}
+		else
+			YWhite = s.reading [ 1 ];	// relative Y: chromaticity only
+	}
+	else if ( s.ref.kind == FREE_REF_WHITE_BALANCE )
+	{
+		s.specialRef = false;
+		s.isGS = true;
+		s.reference = WhiteBalanceReference ( GetColorReference().GetWhite(), s.reading [ 1 ], YWhite );
+	}
+	else if ( s.ref.kind == FREE_REF_COLOR )
+	{
+		s.reference = s.ref.reference;
+		if ( s.ref.hdrColorBasis )
+		{
+			YWhite = s.ref.yWhite;
+			s.refWhite = s.ref.refWhite;
+		}
+	}
+	s.yWhite = YWhite;
+	return s;
+}
+
+// The free-measures page's dE cell (GetItemText, display mode 2) on the
+// set-up above: a gray or white-balance reading on the gray branch (no white
+// spend; a free measure is never the black column), a color on the color
+// branch (its reference already carried at the page's scale, its whites the
+// set-up's yWhite / refWhite; dE ITP's white-free spend), and the row blank
+// where dE ITP's reference is not established in cd/m2.
+GridDEFigure CMeasure::GetFreeMeasurePageDE(int i, double gammaOffset) const
+{
+	GridDEFigure f;
+	if ( i < 0 || i >= GetMeasurementsSize() )
+		return f;
+	const int nCol = i + 1;
+	const FreeMeasurePageSetup s = GetFreeMeasurePageSetup ( i, gammaOffset );
+	if ( ! IsDEFigureShown ( DEItpKindForDisplayMode ( 2, ! s.specialRef ), nCol, true )
+		 || ! s.reading.isValid() || ! s.reference.isValid() )
+		return f;
+	const int gw = ( GetConfig()->m_GammaOffsetType == 5 ) ? 3 : GetConfig()->gw_Weight;
+	if ( s.isGS )
+		return GridDEFigureFor ( s.reading, s.yWhite, s.reference, 1.0, GetColorReference(), true, gw );
+	const bool bWhiteFree = IsDEWhiteFree ( DEItpKindForDisplayMode ( 2, false ), nCol, true );
+	const double sc = GetHDRRefScale();
+	return GridDEFigureFor ( s.reading, DEItpSpendYWhite ( bWhiteFree, sc, s.yWhite ), s.reference, DEItpSpendYWhiteRef ( bWhiteFree, sc, s.refWhite ),
+							 GridDEColorReference(), false, gw );
+}
+
 // The measures grid's luminance rows for one reading: GetItemText's luminance
 // block (components 5/6, 7/8 with a data reference document) and the rows
 // UpdateGrid blanks, for a view that shows the grid's figure (the 3D viewer).
@@ -10333,21 +10437,45 @@ FreeMeasureReference CMeasure::GetFreeMeasureReference ( const CColor & aReading
 
 	// The reading's own stamp (StampReference.h): the reference of the
 	// stimulus it says was on screen, built with the transfer function, color
-	// space, gamma and gray scale white/black the rest of the grid uses.
+	// space, gamma and gray scale white/black the rest of the grid uses, and
+	// under PQ with the parameter set the HDR pages decode their wire with
+	// (GetRefSat: diffuse white, mastering and target levels, BT.2390 tone
+	// mapping). Never writes m_bHDR100.
 	const StampDecision stamp = ResolveReadingStamp ( aReading, eotfMode );
 	int stampKind = stamp.kind;
 	CColor stampedRef = noDataColor;
 	if ( stampKind == STAMP_COLOR )
 	{
+		CColorHCFRConfig * cfg = GetConfig();
 		StampReferenceParams p ( ( cRef.m_standard == UHDTV3 || cRef.m_standard == UHDTV4 ) ? ContainerTransportReference ( cRef ) : cRef );
 		p.eotfMode = eotfMode;
-		p.gamma = GetConfig()->m_useMeasuredGamma ? GetConfig()->m_GammaAvg : GetConfig()->m_GammaRef;
+		p.gamma = cfg->m_useMeasuredGamma ? cfg->m_GammaAvg : cfg->m_GammaRef;
 		p.white = GetGrayScaleWhite();
 		p.black = GetGrayScaleBlack();
-		p.gammaRel = GetConfig()->m_GammaRel;
-		p.split = GetConfig()->m_Split;
+		p.gammaRel = cfg->m_GammaRel;
+		p.split = cfg->m_Split;
+		p.diffuseL = cfg->m_DiffuseL;
+		p.masterMinL = cfg->m_MasterMinL;
+		p.masterMaxL = cfg->m_MasterMaxL;
+		p.targetMinL = cfg->m_TargetMinL;
+		p.targetMaxL = cfg->m_TargetMaxL;
+		p.useToneMap = ( cfg->m_useToneMap != FALSE );
+		p.targetSysGamma = cfg->m_TargetSysGamma;
+		p.bt2390BS = cfg->m_BT2390_BS;
+		p.bt2390WS = cfg->m_BT2390_WS;
+		p.bt2390WS1 = cfg->m_BT2390_WS1;
 		if ( ! StampedDriveReference ( stamp.drive, p, &stampedRef ) )
 			stampKind = STAMP_NONE;
+		else if ( eotfMode == 5 )
+		{
+			// 1.0 = 10000 cd/m2 (GetRefSat's convention) to the tone-mapped
+			// diffuse white at Y = 1, the primaries references' convention
+			// (GetRefPrimary) and the chromaticity match's below.
+			const double s = GetHDRRefScale();
+			stampedRef.SetX ( stampedRef.GetX() * s );
+			stampedRef.SetY ( stampedRef.GetY() * s );
+			stampedRef.SetZ ( stampedRef.GetZ() * s );
+		}
 	}
 
 	// No usable stamp: the xy distances on the measures grid's basis, in the
@@ -10382,7 +10510,22 @@ FreeMeasureReference CMeasure::GetFreeMeasureReference ( const CColor & aReading
 	if ( m.kind == FREE_REF_GRAY || m.kind == FREE_REF_WHITE_BALANCE )
 		out.reference = cRef.GetWhite();
 	else if ( m.kind == FREE_REF_COLOR )
+	{
 		out.reference = ( stampKind == STAMP_COLOR ) ? stampedRef : FreeMeasureFamilyReference ( *this, m.family );
+		// PQ: a color is judged on the saturation pages' white basis - the
+		// reading by their white (the prime white chain), the reference, carried
+		// with the tone-mapped diffuse white at Y = 1, by that white over the
+		// tone-mapped diffuse white - so a patch on target scores on this page
+		// what it scores on the primaries and saturation pages. The gray kinds
+		// keep the gray scale's white (the caller's).
+		if ( eotfMode == 5 )
+		{
+			const ColorDENorm n = GetColorDENorm ( 5 );
+			out.hdrColorBasis = true;
+			out.yWhite = n.whiteY;
+			out.refWhite = n.refWhite;
+		}
+	}
 	return out;
 }
 

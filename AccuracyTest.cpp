@@ -37,6 +37,10 @@
 // with the stored whites pushed off target and off each other, and convNW with
 // no white measured at all. See ConvCheck and tests\ACCURACYTEST.md.
 //
+// freePQ holds the free-measures page to the primaries and saturation pages
+// under PQ: each page's own wire, read as a stamped free measure, must get the
+// page's reference and the page's dE. See RunFreePQ.
+//
 // RELATION TO tests\ColorMathTest
 // -------------------------------
 // ColorMathTest.exe verify   covers the pure libHCFR layer (patch generators,
@@ -200,9 +204,9 @@ static bool QuickSkips ( const WhiteDef & w, const GridDef & g )
 }
 
 enum Family { FAM_GRAY = 0, FAM_PRIM, FAM_SAT100, FAM_SAT75, FAM_CC_GCD, FAM_CC_AXIS,
-			  FAM_CONV, FAM_CONVW, FAM_CONVNW, FAM_COUNT };
+			  FAM_CONV, FAM_CONVW, FAM_CONVNW, FAM_FREE, FAM_COUNT };
 static const char * kFamilyName[FAM_COUNT] =
-	{ "gray", "prim", "sat100", "sat75", "ccGCD", "ccAXIS", "convPV", "convPVw", "convNW" };
+	{ "gray", "prim", "sat100", "sat75", "ccGCD", "ccAXIS", "convPV", "convPVw", "convNW", "freePQ" };
 
 // The three convention families are DIFFERENTIAL (|grid dE - viewer dE|), not
 // dE ~ 0 invariants - see ConvCheck.
@@ -1604,6 +1608,151 @@ static void RunConvNoWhite ( const Combo & c, CSimulatedSensor & sensor, FamStat
 }
 
 /////////////////////////////////////////////////////////////////////////////
+// FAM_FREE (freePQ): the free-measures page against the primaries and
+// saturation pages under PQ (HDR10), with tone mapping off and on.
+//
+// Each page's own wire - BuildPrimarySecondaryColors' R, G, B, Y, C, M and
+// GenerateSaturationColors' six sweeps at 100% stimulus - is read as a FREE
+// measure stamped the way a PGenerator patch is (realDrive, the combo's bits
+// and range, PiPercentToCode's codes) and goes through the production rule
+// (CMeasure::GetFreeMeasurePageSetup / GetFreeMeasurePageDE). Two checks per
+// patch, both scored as a dE:
+//   reference  the free page's target in cd/m2 (reference * yWhite /
+//              refWhite) against the page's own (GetRefPrimary/Secondary with
+//              GetPrimaryDENorm's whites; GetRefSat * the pane's scale with
+//              the grid's YWhite / tmWhite), as the dE of a reading exactly on
+//              the free target, on the page's white;
+//   white      a perturbed reading (ConvCheck's gains) scores the same dE on
+//              the free page (production) as on the page (GridColorDE, the
+//              harness's grid emulation).
+// Tolerance: the default 0.05, the prim / sat100 families' own. The stamped
+// reference decodes the wire codes exactly as CSimulatedSensor does (per
+// channel getL_EOTF with the full parameter set), so it can be no closer to
+// a page than that page's reference is to its wire - which those families
+// already hold to 0.05. Where the page reference is quantized (every
+// saturation step below 100%, the UHDTV3/4 primaries) both sides decode the
+// same code; at the analog 100% points (the primaries page on HDTV, UHDTV,
+// UHDTV2, and the 100% saturation point on those standards) the page takes
+// the analog diffuse white and the stamp the code it lands on (50.22831% and
+// the 0.5022283 TmDiffuseWhiteNits evaluates share a code on all four grids,
+// Measure.cpp PrimaryPatchIRELevel), so agreement there is to quantization,
+// expected far below 0.05.
+// Skipped: the manual generator (no stamps), HDTVa / HDTVb primaries (their
+// PQ primaries reference is the legacy analog one, ~70 dE off the wire: see
+// kKnownFails), and HDTVa / HDTVb saturations off D65 (their fixed Rec.709 /
+// D65 wire, kKnownFails).
+static CColorWireSetup FreeStampFor ( const ColorRGBDisplay & pct )
+{
+	CColorHCFRConfig * cfg = GetConfig();
+	const int bits = cfg->GetUse10bitLevels() ? 10 : 8;
+	const bool lim = ( cfg->GetRGB16_235() != FALSE );
+	CColorWireSetup w;
+	w.realDrive = true;
+	w.wireBits = bits;
+	w.encodingRange = lim ? WIRE_RANGE_LIMITED : WIRE_RANGE_FULL;
+	w.generatorId = WIRE_GENERATOR_GDI;
+	for ( int ch = 0 ; ch < 3 ; ch ++ )
+		w.wireCode[ch] = PiPercentToCode ( pct[ch], lim, bits );
+	return w;
+}
+
+static void FreeCheck ( CMeasure & m, CSimulatedSensor & sensor, const ColorRGBDisplay & wire, const CColor & pageRef,
+						double yWhiteIn, int displayMode, int nCol, FamStat & stat, const char * page, const char * name, int idx )
+{
+	CColorHCFRConfig * cfg = GetConfig();
+	CColor reading = Meas ( sensor, wire, 1.0 );
+	reading.SetStimulusValue ( wire );
+	reading.SetWireSetup ( FreeStampFor ( wire ) );
+	m.SetMeasurements ( 0, reading );
+	const FreeMeasurePageSetup s = m.GetFreeMeasurePageSetup ( 0, 0.0 );
+	if ( s.ref.kind != FREE_REF_COLOR || s.ref.stampKind != STAMP_COLOR || ! s.ref.hdrColorBasis
+		 || ! s.reference.isValid() || ! pageRef.isValid() || s.refWhite <= 0.0 )
+	{
+		stat.Add ( 999.0, "%s %s %d: not a stamped color on the PQ basis (kind %d, stamp %d)", page, name, idx, s.ref.kind, s.ref.stampKind );
+		return;
+	}
+
+	// The page's whites, as the grid normalizes it (GridColorDE, non-DVD).
+	double pageYWhite = yWhiteIn, pageRefWhite = 1.0;
+	if ( displayMode == 1 )
+	{
+		const PrimaryDENorm pn = m.GetPrimaryDENorm ( yWhiteIn, nCol );
+		pageYWhite = pn.yWhite;
+		pageRefWhite = pn.refWhite;
+	}
+	else
+		pageRefWhite = yWhiteIn / TmDiffuseWhiteNits ( m.GetGrayScaleWhite(), m.GetGrayScaleBlack() );
+
+	// reference: the two targets in cd/m2
+	CColor tFree = s.reference;
+	ScaleXYZ ( tFree, s.yWhite / s.refWhite );
+	CColor tPage = pageRef;
+	ScaleXYZ ( tPage, pageYWhite / pageRefWhite );
+	const double dRef = tFree.GetDeltaE ( pageYWhite, tPage, pageYWhite, *s_pGridDERef, cfg->m_dE_form, false, 3 );
+	stat.Add ( dRef, "%s %s %d reference (free Y %.4f vs page Y %.4f cd/m2)", page, name, idx, tFree.GetY(), tPage.GetY() );
+
+	// white: one perturbed reading, both pages' dE
+	CColor pert = reading;
+	pert.SetX ( pert.GetX() * 1.07 );
+	pert.SetY ( pert.GetY() * 1.05 );
+	pert.SetZ ( pert.GetZ() * 1.03 );
+	m.SetMeasurements ( 0, pert );
+	const GridDEFigure f = m.GetFreeMeasurePageDE ( 0, 0.0 );
+	const double dPage = GridColorDE ( m, pert, pageRef, yWhiteIn, displayMode, nCol, kSatSize );
+	if ( ! f.shown )
+		stat.Add ( 999.0, "%s %s %d: the free page shows no dE", page, name, idx );
+	else
+		stat.Add ( fabs ( f.dE - dPage ), "%s %s %d dE (free %.3f vs page %.3f)", page, name, idx, f.dE, dPage );
+}
+
+static void RunFreePQ ( const Combo & c, CMeasure & m, CSimulatedSensor & sensor, FamStat & stat )
+{
+	CColorHCFRConfig * cfg = GetConfig();
+	if ( c.eotf != 5 || c.dvd || c.std == sRGB )
+		return;
+	const bool special = ( c.std == HDTVa || c.std == HDTVb );
+	static const char * names[6] = { "red", "green", "blue", "yellow", "cyan", "magenta" };
+	const int nSaved = m.GetMeasurementsSize();
+	m.SetMeasurementsSize ( 1 );
+
+	if ( ! special )
+	{
+		ColorRGBDisplay GenColors[8];
+		m.BuildPrimarySecondaryColors ( NULL, GenColors );
+		const double yPrime = m.GetPrimeWhite().GetY();		// RunPrimaries' YWhite
+		for ( int j = 0 ; j < 6 ; j ++ )
+		{
+			const CColor pageRef = ( j < 3 ) ? m.GetRefPrimary ( j ) : m.GetRefSecondary ( j - 3 );
+			FreeCheck ( m, sensor, GenColors[j], pageRef, yPrime, 1, j + 1, stat, "prim", names[j], j );
+		}
+	}
+
+	if ( ! special || c.white == D65 )
+	{
+		static const bool flags[6][3] =
+		{
+			{ true,false,false }, { false,true,false }, { false,false,true },
+			{ true,true,false }, { false,true,true }, { true,false,true },
+		};
+		const double YWhite = GridYWhite ( m, special, false );		// RunSats' YWhite
+		for ( int s = 0 ; s < 6 ; s ++ )
+		{
+			ColorRGBDisplay GenColors[kSatSize];
+			GenerateSaturationColors ( GetColorReference(), GenColors, kSatSize, flags[s][0], flags[s][1], flags[s][2],
+									   cfg->m_GammaOffsetType, 1.0, cfg->GetUse10bitLevels() != FALSE, cfg->GetRGB16_235() != FALSE );
+			for ( int j = 1 ; j < kSatSize ; j ++ )		// j = 0 is the white: a gray, not a color
+			{
+				CColor pageRef = m.GetRefSat ( s, (double)j / (double)(kSatSize - 1), special, 1.0 );
+				ScaleXYZ ( pageRef, PaneRefScale ( m, false ) );	// UpdateGrid ~4313
+				FreeCheck ( m, sensor, GenColors[j], pageRef, YWhite, 5 + s, j + 1, stat, "sat", names[s], j );
+			}
+		}
+	}
+
+	m.SetMeasurementsSize ( nSaved );
+}
+
+/////////////////////////////////////////////////////////////////////////////
 // Tolerances and known-fail matching
 
 static double TolFor ( const Combo & c, int fam )
@@ -1698,6 +1847,7 @@ static void RunCombo ( const Combo & c )
 	RunSats(c, m, sensor, 0.75, stats[FAM_SAT75], stats[FAM_CONV]);
 	RunCC(c, m, sensor, GCD, 24, stats[FAM_CC_GCD], stats[FAM_CONV]);
 	RunCC(c, m, sensor, AXIS, 71, stats[FAM_CC_AXIS], stats[FAM_CONV]);
+	RunFreePQ(c, m, sensor, stats[FAM_FREE]);		// PQ only; uses the whites set above
 
 	// White-source coverage, last: RunConvWhite mutates the stored whites (and
 	// restores them), RunConvNoWhite builds its own empty CMeasure. Neither
@@ -1864,12 +2014,14 @@ int RunAccuracyTest ( const char * pReportPath, bool bQuick )
 	fprintf(s_fReport, "conv* families are DIFFERENTIAL: |grid dE - 3D-viewer dE| for a perturbed patch\n");
 	fprintf(s_fReport, "(-1.000 = family not run). convPV = nominal whites; convPVw = the three stored\n");
 	fprintf(s_fReport, "whites pulled off target and off each other; convNW = no white measured at all.\n");
+	fprintf(s_fReport, "freePQ (PQ only): the primaries / 100%% saturation wire read as stamped free measures -\n");
+	fprintf(s_fReport, "the free page's reference and dE against each page's own (tolerance 0.05).\n");
 	fprintf(s_fReport, "gen: GDI = automatic generator, DVD = manual generator. DVD combos score ONLY the\n");
 	fprintf(s_fReport, "conv* columns - HCFR emits no patches in that mode, so reference == wire has no\n");
 	fprintf(s_fReport, "meaning; what they check is that the grid's DVD conventions and the viewer agree.\n\n");
-	fprintf(s_fReport, "%-8s %-10s %-6s %-8s %-5s %-4s %8s %7s %7s %7s %7s %7s %7s %7s %7s  %s\n",
+	fprintf(s_fReport, "%-8s %-10s %-6s %-8s %-5s %-4s %8s %7s %7s %7s %7s %7s %7s %7s %7s %7s  %s\n",
 			"space", "eotf", "white", "grid", "inten", "gen",
-			"gray", "prim", "sat100", "sat75", "ccGCD", "ccAXIS", "convPV", "convPVw", "convNW", "result");
+			"gray", "prim", "sat100", "sat75", "ccGCD", "ccAXIS", "convPV", "convPVw", "convNW", "freePQ", "result");
 
 	int iSpace, iEotf, iWhite, iGrid, iInt;
 	for ( iSpace = 0 ; iSpace < (int)(sizeof(kSpaces)/sizeof(kSpaces[0])) ; iSpace ++ )

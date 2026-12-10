@@ -2296,6 +2296,20 @@ void C3DColorView::AppendNewFreeMeasures()
 		CColor refC = ( freeRef.kind == FREE_REF_COLOR ) ? freeRef.reference : noDataColor;
 		// refC stays invalid when nothing matches: no recognisable target, so
 		// AppendMeasure gives the point no target and no dE at all.
+		if ( freeRef.hdrColorBasis && refC.isValid() && freeRef.refWhite > 0.0 )
+		{
+			// PQ: the rule's white basis, the measures grid's dE
+			// (GetFreeMeasurePageDE): the reading by yWhite, the reference by
+			// refWhite - here carried in the reference, as AppendMeasure's
+			// YWhiteRef is 1.0. The marker stays refC: the tone-mapped diffuse
+			// white at Y = 1, plotted against the scene's diffuse white.
+			CColor dET = refC;
+			dET.SetX( refC.GetX() / freeRef.refWhite );
+			dET.SetY( refC.GetY() / freeRef.refWhite );
+			dET.SetZ( refC.GetZ() / freeRef.refWhite );
+			AppendMeasure( c, whiteY, ref, dET, refC, false, freeRef.yWhite, lbl, SRC_FREE, i );
+			continue;
+		}
 		AppendMeasure( c, whiteY, ref, refC, refC, false, whiteY, lbl, SRC_FREE, i );
 	}
 	m_freeInScene = n;

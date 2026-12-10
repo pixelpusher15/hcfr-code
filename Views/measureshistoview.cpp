@@ -397,7 +397,9 @@ void CMeasuresHistoView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 			m_graphCtrl2.AddPoint(m_deltaEGraphID, j, reading.GetDeltaE(YWhiteColor, WhiteBalanceReference ( GetColorReference().GetWhite(), Y, YWhiteColor ), 1.0, GetColorReference(), GetConfig()->m_dE_form, true, GetConfig()->m_GammaOffsetType == 5 ? 3 : GetConfig()->gw_Weight));
 		else if ( freeRef.kind == FREE_REF_COLOR
 				  && GetDocument()->GetMeasure()->IsDEFigureShown ( DEItpKindForDisplayMode ( 2, false ), i + 1, true ) )
-			m_graphCtrl2.AddPoint(m_deltaEGraphID, j, reading.GetDeltaE(YWhiteColor, freeRef.reference, 1.0, bRefColor, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5 ? 3 : GetConfig()->gw_Weight));
+			// under PQ on the rule's white basis (FreeMeasureReference::hdrColorBasis)
+			m_graphCtrl2.AddPoint(m_deltaEGraphID, j, reading.GetDeltaE(freeRef.hdrColorBasis ? freeRef.yWhite : YWhiteColor, freeRef.reference,
+																		 freeRef.hdrColorBasis ? freeRef.refWhite : 1.0, bRefColor, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5 ? 3 : GetConfig()->gw_Weight));
 				
 		if(colorTemp > 1500 && colorTemp < 12000)
 			m_graphCtrl3.AddPoint(m_ColorTempGraphID, j, colorTemp);

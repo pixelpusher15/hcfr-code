@@ -50,7 +50,7 @@
 //      stimulus / 100. Codes present but not decodable (bits or range unknown,
 //      or a channel's code missing) give no drive.
 //
-//   3. The reference (StampedDriveReference), SDR only. Each channel's drive
+//   3. The reference (StampedDriveReference), SDR and PQ. Each channel's drive
 //      goes through the configured SDR transfer function, then the RGB is
 //      placed in the color space with SetRGBValue - the last two steps of
 //      CMeasure::GetRefProfileSat (Measure.cpp), the display-profile path,
@@ -72,16 +72,36 @@
 //      says which codes went out. Its power-law branch applies neither the
 //      gray scale's offset nor black compensation (mode 1), and neither does
 //      this one.
+//      PQ (mode 5): the forward half of the HDR pages' own decode
+//      (CMeasure::GetRefSat and GetRefCC24Sat's raw-wire branch, Measure.cpp):
+//      each channel's drive, clamped to [0, 1], goes through
+//        getL_EOTF ( drive, white, black, gammaRel, split, 5, diffuseL,
+//                    masterMinL, masterMaxL, targetMinL, targetMaxL,
+//                    useToneMap, FALSE, targetSysGamma, BS, WS, WS1 ) / 100
+//      - the SMPTE ST 2084 EOTF scaled by the diffuse-white setting, or with
+//      useToneMap the ITU-R BT.2390 EETF on it, clipped at the target peak -
+//      then SetRGBValue. The EOTF is called at drive 0 too, never skipped:
+//      with tone mapping its black is the target black (targetMinL), which a
+//      zero channel of every primary and secondary carries on the pages. A
+//      drive above 1 is clamped to 1: getL_EOTF answers 10000 cd/m2, past the
+//      target clip, for any PQ signal above 1. The result is the HDR pages'
+//      internal convention, 1.0 = 10000 cd/m2 (GetRefSat's); the caller
+//      rescales it to its page's convention (CMeasure::GetHDRRefScale).
 //
-// The transfer-function gate (StampReferenceModeIsSdr): the stamped reference
-// is defined for the SDR modes 0, 1, 2, 3, 4, 6 and 99 (sRGB). PQ (5), HLG (7)
-// and the Dolby Vision curves (8, 9) are not SDR. There ResolveReadingStamp
-// keeps a stamped GRAY whose stamp places its level (ReadingWireGrayProp,
-// Color.h: equal codes on a decodable encoding, or no codes at all), in any
-// chromaticity - the caller's gray branch decodes that level with the mode's
-// own curve - and answers STAMP_NONE for everything else: every stamped color,
-// and a gray whose codes are unequal or cannot be decoded. For those the
-// caller keeps its unstamped behavior.
+// The transfer-function gate (StampReferenceModeIsSdr, StampColorModeIsKnown):
+// the stamped COLOR reference is defined for the SDR modes 0, 1, 2, 3, 4, 6
+// and 99 (sRGB) and for PQ (5). Under PQ only a stamp whose codes say what
+// went out is used: a stamp with no codes at all (madVR, Chromecast: a 0..1
+// fraction the renderer quantizes and may map itself) gives no stamped color
+// there. HLG (7) and the Dolby Vision curves (8, 9) have no stamped color.
+// Outside SDR ResolveReadingStamp keeps a stamped GRAY whose stamp places its
+// level (ReadingWireGrayProp, Color.h: equal codes on a decodable encoding, or
+// no codes at all), in any chromaticity - the caller's gray branch decodes
+// that level with the mode's own curve - keeps a stamped color with codes
+// under PQ, and answers STAMP_NONE for everything else: a stamped color under
+// HLG or Dolby Vision, a no-codes color under PQ, and a gray whose codes are
+// unequal or cannot be decoded. For those the caller keeps its unstamped
+// behavior.
 //
 // MFC-free; pure functions of their arguments.
 
@@ -119,14 +139,18 @@ bool StampDriveProportions ( const CColorWireSetup & setup, const double stimulu
 // pStimulus NULL: no stimulus. stimulus is RGB percent (0..100).
 StampDecision DecideStamp ( const CColorWireSetup * pSetup, const double * pStimulus );
 
-// True for the transfer-function modes the stamped reference is defined for:
-// 0, 1, 2, 3, 4, 6 and 99. eotfMode is m_GammaOffsetType, 99 under the sRGB
-// standard.
+// True for the SDR transfer-function modes: 0, 1, 2, 3, 4, 6 and 99.
+// eotfMode is m_GammaOffsetType, 99 under the sRGB standard.
 bool StampReferenceModeIsSdr ( int eotfMode );
 
+// True for the modes a stamped COLOR reference is defined for: the SDR modes
+// and PQ (5). False for HLG (7), Dolby Vision (8, 9) and anything unknown.
+bool StampColorModeIsKnown ( int eotfMode );
+
 // The reader's rule for one reading: DecideStamp on its stamp and stimulus.
-// When eotfMode is not SDR only a gray whose stamp places its level stays
-// stamped (the gate above); anything else is STAMP_NONE.
+// Outside SDR (the gate above): a gray whose stamp places its level stays
+// stamped in every mode, a color whose stamp carries codes stays stamped under
+// PQ; anything else is STAMP_NONE.
 StampDecision ResolveReadingStamp ( const CColor & aReading, int eotfMode );
 
 // What the reference is built with. Every field is the caller's: nothing here
@@ -143,14 +167,33 @@ struct StampReferenceParams
 	CColor black;				// getL_EOTF (BT.1886 uses them)
 	double gammaRel;			// BT.1886 relative gamma (m_GammaRel)
 	double split;				// BT.1886 split (m_Split)
+	// PQ (mode 5) only: the parameter set the HDR pages pass getL_EOTF, read
+	// from the configuration by the caller (m_DiffuseL, m_MasterMinL,
+	// m_MasterMaxL, m_TargetMinL, m_TargetMaxL, m_useToneMap,
+	// m_TargetSysGamma, m_BT2390_BS, m_BT2390_WS, m_BT2390_WS1). The defaults
+	// are getL_EOTF's own.
+	double diffuseL;
+	double masterMinL;
+	double masterMaxL;
+	double targetMinL;
+	double targetMaxL;
+	bool   useToneMap;			// BT.2390 tone mapping
+	double targetSysGamma;
+	double bt2390BS;
+	double bt2390WS;
+	double bt2390WS1;
 
 	explicit StampReferenceParams ( const CColorReference & aColorSpace )
 		: colorSpace ( aColorSpace ), eotfMode ( 0 ), gamma ( 2.22 ),
-		  white ( noDataColor ), black ( noDataColor ), gammaRel ( 0.0 ), split ( 0.0 ) {}
+		  white ( noDataColor ), black ( noDataColor ), gammaRel ( 0.0 ), split ( 0.0 ),
+		  diffuseL ( 94.37844 ), masterMinL ( 0.0 ), masterMaxL ( 4000.0 ),
+		  targetMinL ( 0.0 ), targetMaxL ( 700.0 ), useToneMap ( false ),
+		  targetSysGamma ( 1.2 ), bt2390BS ( 1.0 ), bt2390WS ( 0.0 ), bt2390WS1 ( 1.1 ) {}
 };
 
 // The reference for a drive (see 3 above). FALSE, *pRef untouched, when
-// p.eotfMode is not SDR or drive holds a non-finite value.
+// p.eotfMode is not one StampColorModeIsKnown accepts or drive holds a
+// non-finite value. SDR: white at Y = 1. PQ: 1.0 = 10000 cd/m2.
 bool StampedDriveReference ( const double drive[3], const StampReferenceParams & p, CColor * pRef );
 
 // The free-measures rule (CMeasure::GetFreeMeasureReference, Measure.cpp):
@@ -170,9 +213,10 @@ bool StampedDriveReference ( const double drive[3], const StampReferenceParams &
 //      color, judged against the reference of its own stimulus. Its family is
 //      the one its drive names (StampDriveFamily), for the tint a primary or
 //      secondary gets.
-//   3. Anything else (STAMP_NONE: no stamp at all, or a displayed color - or
-//      a gray with no stamped level - under PQ/HLG/Dolby Vision, or one whose
-//      stamped reference could not be built) is
+//   3. Anything else (STAMP_NONE: no stamp at all, a displayed color under
+//      HLG/Dolby Vision or with no codes under PQ, a gray with no stamped
+//      level under PQ/HLG/Dolby Vision, or one whose stamped reference could
+//      not be built) is
 //      matched by chromaticity: within kFreeMeasureChromaMatch xy of the white
 //      it is a gray; else the FIRST of the 100% red, green, blue, yellow, cyan
 //      and magenta references within it is its reference (first in that
@@ -237,8 +281,9 @@ FreeMeasureMatch MatchFreeMeasure ( int stampKind, const double drive[3], double
 //   FREE_STAMP_DISPLAYED      a stamp with realDrive: a generator recorded
 //                             putting exactly its stimulus on the screen. Steps
 //                             1-3: its stamp where the stamp gives a reference,
-//                             else (a color under PQ, HLG or Dolby Vision, codes
-//                             that cannot be decoded) the chromaticity match.
+//                             else (a color under HLG or Dolby Vision, a no-codes
+//                             color under PQ, codes that cannot be decoded) the
+//                             chromaticity match.
 //   FREE_STAMP_NOT_DISPLAYED  a stamp without realDrive: this build took the
 //                             reading and nothing it recorded says what was on
 //                             the screen (a manual or external generator,

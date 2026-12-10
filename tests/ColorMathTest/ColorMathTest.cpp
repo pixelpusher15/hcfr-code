@@ -14797,7 +14797,10 @@ static void RunT71()
 // no current setting at all, so two stamps of one stimulus on different
 // encodings must decode differently - or stimulus / 100 with no codes. The
 // reference: SDR transfer function per channel, placed in the color space
-// with white at Y = 1.
+// with white at Y = 1; under PQ the HDR pages' forward decode per channel
+// (getL_EOTF with the full parameter set, / 100: 1.0 = 10000 cd/m2), placed
+// in the color space or the UHDTV3/4 transport. HLG and Dolby Vision build no
+// stamped color.
 //////////////////////////////////////////////////////////////////////////
 #include "../../libHCFR/StampReference.h"
 
@@ -14933,18 +14936,42 @@ namespace T72Stamp
             if (StampReferenceModeIsSdr(notSdr[i]))
                 Fail("T72 mode %d taken as SDR", notSdr[i]);
 
-        // The reader's rule on a reading: a color is stamped under SDR, not
-        // under PQ/HLG; a gray is stamped under both (CheckHdrGray); a reading
+        // The stamped COLOR reference: the SDR modes and PQ, nothing else.
+        const int colorKnown[] = { 0, 1, 2, 3, 4, 6, 99, 5 };
+        const int colorUnknown[] = { 7, 8, 9, -1, 10 };
+        for (int i = 0; i < (int)(sizeof(colorKnown) / sizeof(colorKnown[0])); i++)
+            if (!StampColorModeIsKnown(colorKnown[i]))
+                Fail("T72 mode %d: no stamped color", colorKnown[i]);
+        for (int i = 0; i < (int)(sizeof(colorUnknown) / sizeof(colorUnknown[0])); i++)
+            if (StampColorModeIsKnown(colorUnknown[i]))
+                Fail("T72 mode %d: a stamped color", colorUnknown[i]);
+
+        // The reader's rule on a reading: a color is stamped under SDR and,
+        // when its stamp carries codes, under PQ; not under HLG or Dolby
+        // Vision; a gray is stamped in every mode (CheckHdrGray); a reading
         // with no stamp (a 4.2 file) is never stamped.
         CColor reading;
         reading.SetXYZValue(ColorXYZ(20.0, 10.0, 1.0));
         reading.SetStimulusValue(ColorRGBDisplay(75.0, 0.0, 0.0));
         ExpectKind(ResolveReadingStamp(reading, 4), STAMP_NONE, "reading with no stamp, BT.1886");
+        ExpectKind(ResolveReadingStamp(reading, 5), STAMP_NONE, "reading with no stamp, PQ");
         reading.SetWireSetup(Stamp(true, 8, WIRE_RANGE_FULL, 191, 0, 0));
         ExpectKind(ResolveReadingStamp(reading, 4), STAMP_COLOR, "stamped reading, BT.1886");
         ExpectKind(ResolveReadingStamp(reading, 99), STAMP_COLOR, "stamped reading, sRGB");
-        ExpectKind(ResolveReadingStamp(reading, 5), STAMP_NONE, "stamped reading, PQ");
+        ExpectKind(ResolveReadingStamp(reading, 5), STAMP_COLOR, "stamped reading, PQ");
+        ExpectDrive(ResolveReadingStamp(reading, 5), 191.0 / 255.0, 0.0, 0.0, "stamped reading, PQ");
         ExpectKind(ResolveReadingStamp(reading, 7), STAMP_NONE, "stamped reading, HLG");
+        ExpectKind(ResolveReadingStamp(reading, 8), STAMP_NONE, "stamped reading, Dolby Vision 8");
+        ExpectKind(ResolveReadingStamp(reading, 9), STAMP_NONE, "stamped reading, Dolby Vision 9");
+        // A no-codes color (madVR, Chromecast): stamped under SDR, not under
+        // PQ, where nothing says how the renderer mapped the fraction.
+        CColor madvrRed = reading;
+        CColorWireSetup noCodes = Stamp(true, 0, WIRE_RANGE_UNKNOWN, -1, -1, -1);
+        noCodes.outputMode = 2;
+        madvrRed.SetWireSetup(noCodes);
+        ExpectKind(ResolveReadingStamp(madvrRed, 4), STAMP_COLOR, "no-codes red, BT.1886");
+        ExpectKind(ResolveReadingStamp(madvrRed, 5), STAMP_NONE, "no-codes red, PQ");
+        ExpectKind(ResolveReadingStamp(madvrRed, 7), STAMP_NONE, "no-codes red, HLG");
         CColor grayReading = reading;
         grayReading.SetStimulusValue(ColorRGBDisplay(50.0, 50.0, 50.0));
         grayReading.SetWireSetup(Stamp(true, 8, WIRE_RANGE_LIMITED, 126, 126, 126));
@@ -14956,14 +14983,196 @@ namespace T72Stamp
         placeholder.SetWireSetup(CColorWireSetup());
         ExpectKind(ResolveReadingStamp(placeholder, 4), STAMP_NONE, "placeholder reading");
 
-        // No reference outside SDR.
+        // No stamped color reference under HLG or Dolby Vision, and the
+        // caller's color untouched; PQ builds one (CheckPqReference has its
+        // values).
         const CColorReference hdtv(HDTV);
         StampReferenceParams p(hdtv);
-        p.eotfMode = 5;
         const double red[3] = { 1.0, 0.0, 0.0 };
-        CColor ref = noDataColor;
-        if (StampedDriveReference(red, p, &ref) || ref.isValid())
-            Fail("T72 a reference was built under PQ");
+        const int noRef[] = { 7, 8, 9, -1 };
+        for (int i = 0; i < (int)(sizeof(noRef) / sizeof(noRef[0])); i++)
+        {
+            p.eotfMode = noRef[i];
+            CColor ref = noDataColor;
+            if (StampedDriveReference(red, p, &ref) || ref.isValid())
+                Fail("T72 a reference was built under mode %d", noRef[i]);
+        }
+        p.eotfMode = 5;
+        CColor pqRef = noDataColor;
+        if (!StampedDriveReference(red, p, &pqRef) || !pqRef.isValid())
+            Fail("T72 no reference built under PQ");
+    }
+
+    // The stamped color reference under PQ (StampedDriveReference, mode 5):
+    // per channel exactly the HDR pages' forward decode, getL_EOTF with the
+    // full parameter set / 100 (1.0 = 10000 cd/m2), then SetRGBValue in the
+    // caller's space. Exact (==) where the expectation is the same double
+    // expression on the same inputs; 1e-12 where it is rearranged.
+    static StampReferenceParams PqParams(const CColorReference& space, bool toneMap)
+    {
+        // AccuracyTest's PQ combos (DiffuseL 94.37844, mastering 0..4000,
+        // BT.2390 BS 1 / WS 0 / WS1 25; target 700 cd/m2, 300 with tone
+        // mapping), with a target black of 0.05 cd/m2 so the tone-mapped
+        // black is not zero. White and black are ignored by mode 5.
+        StampReferenceParams p(space);
+        p.eotfMode = 5;
+        p.white = CColor(ColorXYZ(95.047, 100.0, 108.883));
+        p.black = CColor(ColorXYZ(0.0475, 0.05, 0.0544));
+        p.diffuseL = 94.37844;
+        p.masterMinL = 0.0;
+        p.masterMaxL = 4000.0;
+        p.targetMinL = 0.05;
+        p.targetMaxL = toneMap ? 300.0 : 700.0;
+        p.useToneMap = toneMap;
+        p.targetSysGamma = 1.2;
+        p.bt2390BS = 1.0;
+        p.bt2390WS = 0.0;
+        p.bt2390WS1 = 25.0;
+        return p;
+    }
+
+    static double PqChannel(double d, const StampReferenceParams& p)
+    {
+        return getL_EOTF(d, p.white, p.black, p.gammaRel, p.split, 5, p.diffuseL, p.masterMinL, p.masterMaxL,
+                         p.targetMinL, p.targetMaxL, p.useToneMap, FALSE, p.targetSysGamma,
+                         p.bt2390BS, p.bt2390WS, p.bt2390WS1) / 100.0;
+    }
+
+    static CColor PqExpected(double r, double g, double b, const StampReferenceParams& p)
+    {
+        CColor e;
+        e.SetRGBValue(ColorRGB(PqChannel(r, p), PqChannel(g, p), PqChannel(b, p)), p.colorSpace);
+        return e;
+    }
+
+    static void ExpectSameXYZ(const CColor& got, const CColor& want, const char* what)
+    {
+        const ColorXYZ g = got.GetXYZValue(), w = want.GetXYZValue();
+        if (g[0] != w[0] || g[1] != w[1] || g[2] != w[2])
+            Fail("T72 %s: XYZ %.15g %.15g %.15g, want %.15g %.15g %.15g", what, g[0], g[1], g[2], w[0], w[1], w[2]);
+    }
+
+    static void CheckPqReference()
+    {
+        const CColorReference rec2020(UHDTV2);
+        const double lvl = (126.0 - 16.0) / 219.0;     // code 126, 8-bit limited: the diffuse-white code
+        char what[160];
+        for (int tm = 0; tm < 2; tm++)
+        {
+            const bool toneMap = (tm == 1);
+            const char* tmName = toneMap ? "PQ+BT.2390" : "PQ";
+            const StampReferenceParams p = PqParams(rec2020, toneMap);
+            CColor ref;
+
+            // Per channel: three different drives, one of them 0.
+            const double mixed[3] = { 0.6, 0.3, 0.0 };
+            sprintf(what, "%s drive 0.6 / 0.3 / 0", tmName);
+            if (!StampedDriveReference(mixed, p, &ref))
+                Fail("T72 %s: no reference", what);
+            else
+                ExpectSameXYZ(ref, PqExpected(0.6, 0.3, 0.0, p), what);
+
+            // Drive 0 goes through the EOTF: the tone-mapped target black
+            // (targetMinL / 100, then / 100), 0 without tone mapping. Never
+            // short-circuited: with tone mapping the zero channels of a red
+            // lift its reference above the red channel alone.
+            const double zeroWant = toneMap ? (0.05 / 100.0) / 100.0 : 0.0;
+            if (PqChannel(0.0, p) != zeroWant)
+                Fail("T72 %s drive 0: %.15g, want %.15g", tmName, PqChannel(0.0, p), zeroWant);
+            const double red6[3] = { 0.6, 0.0, 0.0 };
+            sprintf(what, "%s red 0.6, black channels", tmName);
+            if (!StampedDriveReference(red6, p, &ref))
+                Fail("T72 %s: no reference", what);
+            else
+            {
+                ExpectSameXYZ(ref, PqExpected(0.6, 0.0, 0.0, p), what);
+                CColor redOnly;
+                redOnly.SetRGBValue(ColorRGB(PqChannel(0.6, p), 0.0, 0.0), p.colorSpace);
+                if (toneMap && !(ref.GetY() > redOnly.GetY()))
+                    Fail("T72 %s: Y %.15g not above the red channel alone %.15g (black lift skipped)", what, ref.GetY(), redOnly.GetY());
+                if (!toneMap && ref.GetY() != redOnly.GetY())
+                    Fail("T72 %s: Y %.15g, want the red channel alone %.15g", what, ref.GetY(), redOnly.GetY());
+            }
+            // A negative drive is drive 0.
+            const double negBlack[3] = { 0.6, -0.02, 0.0 };
+            sprintf(what, "%s red 0.6, a channel below black", tmName);
+            if (!StampedDriveReference(negBlack, p, &ref))
+                Fail("T72 %s: no reference", what);
+            else
+                ExpectSameXYZ(ref, PqExpected(0.6, 0.0, 0.0, p), what);
+
+            // Above 1 is 1: never getL_EOTF's unclipped 10000 cd/m2.
+            const double over[3] = { 1.25, 0.0, 0.0 };
+            sprintf(what, "%s red drive 1.25", tmName);
+            if (!StampedDriveReference(over, p, &ref))
+                Fail("T72 %s: no reference", what);
+            else
+            {
+                ExpectSameXYZ(ref, PqExpected(1.0, 0.0, 0.0, p), what);
+                // the red share of white times the target peak at most (plus
+                // at most targetMinL / 10000 for the tone-mapped black on G and
+                // B), far below the red share times 1.0 (10000 cd/m2) the
+                // unclamped drive gives
+                const double peakY = rec2020.GetRed()[1] * p.targetMaxL / 10000.0;
+                if (!toneMap)
+                    Near(ref.GetY(), peakY, 1e-12, "PQ red drive 1.25 Y = red share x 700 / 10000");
+                else if (!(ref.GetY() <= peakY + p.targetMinL / 10000.0 + 1e-12))
+                    Fail("T72 %s: Y %.15g above the 300 cd/m2 peak %.15g", what, ref.GetY(), peakY);
+                if (!(ref.GetY() < 0.1 * rec2020.GetRed()[1]))
+                    Fail("T72 %s: Y %.15g, the unclamped 10000 cd/m2", what, ref.GetY());
+            }
+
+            // Equal channels: the white's chromaticity, and the gray branch's
+            // target (CMeasure::GetFreeMeasurePageSetup, mode 5): valy * 100 /
+            // YWhite with valy = getL_EOTF ( level, full set ), equal to the
+            // stamped Y in cd/m2 (Y * 10000) over the same YWhite.
+            const double gray[3] = { lvl, lvl, lvl };
+            sprintf(what, "%s equal channels at code 126", tmName);
+            if (!StampedDriveReference(gray, p, &ref))
+                Fail("T72 %s: no reference", what);
+            else
+            {
+                const ColorxyY w(rec2020.GetWhite());
+                const ColorxyY g(ref.GetXYZValue());
+                Near(g[0], w[0], 1e-9, "PQ equal channels x on the white");
+                Near(g[1], w[1], 1e-9, "PQ equal channels y on the white");
+                const double valy = getL_EOTF(lvl, p.white, p.black, p.gammaRel, p.split, 5, p.diffuseL, p.masterMinL, p.masterMaxL,
+                                              p.targetMinL, p.targetMaxL, p.useToneMap, FALSE, p.targetSysGamma,
+                                              p.bt2390BS, p.bt2390WS, p.bt2390WS1);
+                const double yWhites[2] = { 700.0, 155.0 };
+                for (int k = 0; k < 2; k++)
+                    Near(ref.GetY() * 10000.0 / yWhites[k], valy * 100.0 / yWhites[k], 1e-12, "PQ equal channels = the gray branch's target");
+                ExpectSameXYZ(ref, PqExpected(lvl, lvl, lvl, p), what);
+            }
+
+            // UHDTV3 / UHDTV4: placed in the transport (BT.2020), not in the
+            // inner gamut: 100% red code lands on BT.2020 red's chromaticity.
+            const ColorStandard inner[2] = { UHDTV3, UHDTV4 };
+            const char* innerName[2] = { "UHDTV3", "UHDTV4" };
+            const double innerRedX[2] = { 0.680, 0.640 };
+            for (int s = 0; s < 2; s++)
+            {
+                const CColorReference transport = ContainerTransportReference(CColorReference(inner[s]));
+                const StampReferenceParams pt = PqParams(transport, toneMap);
+                const double r[3] = { lvl, 0.0, 0.0 };
+                sprintf(what, "%s %s red in the transport", tmName, innerName[s]);
+                if (!StampedDriveReference(r, pt, &ref))
+                {
+                    Fail("T72 %s: no reference", what);
+                    continue;
+                }
+                ExpectSameXYZ(ref, PqExpected(lvl, 0.0, 0.0, pt), what);
+                if (!toneMap)
+                {
+                    // no black lift: the single channel keeps BT.2020 red's xy
+                    const ColorxyY xyY(ref.GetXYZValue());
+                    Near(xyY[0], 0.708, 1e-9, "PQ UHDTV3/4 red x is BT.2020 red");
+                    Near(xyY[1], 0.292, 1e-9, "PQ UHDTV3/4 red y is BT.2020 red");
+                    if (!(fabs(xyY[0] - innerRedX[s]) > 0.02))
+                        Fail("T72 %s: x %.6f is the inner gamut's red", what, xyY[0]);
+                }
+            }
+        }
     }
 
     static void CheckReference()
@@ -15256,7 +15465,8 @@ namespace T72Stamp
         ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_ABSENT, STAMP_NONE, noDrive, 0.05, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "no stamp, white at exactly 0.05");
         ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_ABSENT, STAMP_NONE, noDrive, 1.0, far6), FREE_REF_NONE, FREE_FAMILY_NONE, "no stamp, no match");
         // State 1: the stamp, and the chromaticity match where the stamp gives
-        // no reference (PQ, HLG, Dolby Vision, codes not decodable).
+        // no reference (a color under HLG or Dolby Vision, a no-codes color
+        // under PQ, codes not decodable).
         ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_DISPLAYED, STAMP_GRAY, noDrive, 0.5, on6), FREE_REF_GRAY, FREE_FAMILY_NONE, "displayed gray far from white");
         ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_DISPLAYED, STAMP_COLOR, red75, 0.0, on6), FREE_REF_COLOR, FREE_FAMILY_RED, "displayed 75% red on the white");
         ExpectMatch(MatchFreeMeasureReading(FREE_STAMP_DISPLAYED, STAMP_NONE, noDrive, 0.0, far6), FREE_REF_GRAY, FREE_FAMILY_NONE, "displayed, no stamped reference, on the white");
@@ -15334,7 +15544,8 @@ namespace T72Stamp
     // gate). Under PQ (5), HLG (7) and Dolby Vision (8, 9) a displayed reading
     // whose stamp places an equal R = G = B level is a gray by its stamp, on
     // the white or far from it, and its level is the stamped one, not its
-    // column's. A stamped color there keeps the chromaticity match; a reading
+    // column's. A stamped color with codes is a color by its stamp under PQ
+    // and keeps the chromaticity match under HLG and Dolby Vision; a reading
     // stamped as not displayed, and one with no stamp, are unchanged. Every
     // expectation is an exact integer or an exact double: no tolerance.
     static void CheckHdrGray()
@@ -15409,20 +15620,25 @@ namespace T72Stamp
             if (prop != lvl)
                 Fail("T72 %s stamped gray off the white: level %.12f, want the stamped %.12f", names[i], prop, lvl);
 
-            // A stamped color: not stamped here, so the chromaticity match
-            // decides, exactly as before.
+            // A stamped color (codes 191, 0, 0): under PQ a color by its
+            // stamp, red by its drive wherever it measured; under HLG and
+            // Dolby Vision not stamped, so the chromaticity match decides,
+            // exactly as before.
             d = ResolveReadingStamp(color, m);
+            const bool pq = (m == 5);
             sprintf(what, "%s stamped color", names[i]);
-            ExpectKind(d, STAMP_NONE, what);
+            ExpectKind(d, pq ? STAMP_COLOR : STAMP_NONE, what);
+            if (pq)
+                ExpectDrive(d, 191.0 / 255.0, 0.0, 0.0, what);
             sprintf(what, "%s stamped color on 100%% red", names[i]);
             ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(color), d.kind, d.drive, 1.0, redOnly),
                         FREE_REF_COLOR, FREE_FAMILY_RED, what);
             sprintf(what, "%s stamped color on the white", names[i]);
             ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(color), d.kind, d.drive, 0.0, far6),
-                        FREE_REF_GRAY, FREE_FAMILY_NONE, what);
+                        pq ? FREE_REF_COLOR : FREE_REF_GRAY, pq ? FREE_FAMILY_RED : FREE_FAMILY_NONE, what);
             sprintf(what, "%s stamped color, no match", names[i]);
             ExpectMatch(MatchFreeMeasureReading(FreeMeasureStampStateOf(color), d.kind, d.drive, 1.0, far6),
-                        FREE_REF_NONE, FREE_FAMILY_NONE, what);
+                        pq ? FREE_REF_COLOR : FREE_REF_NONE, pq ? FREE_FAMILY_RED : FREE_FAMILY_NONE, what);
 
             // Stamped as not displayed: not a gray by its stamp; on the white a
             // white-balance reading (no level), off it no reference.
@@ -15635,6 +15851,7 @@ static void RunT72()
     T72Stamp::CheckEncodings();
     T72Stamp::CheckModeGate();
     T72Stamp::CheckReference();
+    T72Stamp::CheckPqReference();
     T72Stamp::CheckFreeMeasureRule();
     T72Stamp::CheckStampStates();
     T72Stamp::CheckHdrGray();
