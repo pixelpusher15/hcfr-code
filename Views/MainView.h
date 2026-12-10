@@ -194,6 +194,12 @@ public:
 	int	dEcnt;
 	double dE10;
 	double dE10min;
+	// UpdateGrid passes made so far. A view that shows the grid's figures for
+	// the same readings (the CIE chart's hover dE and its worst-dE markers)
+	// re-renders when it changed, whatever made the grid recompute: a
+	// preferences change, a reading edited, another patch list, a reference
+	// document set or cleared.
+	unsigned int m_nGridPasses;
 	BOOL m_userBlack;
 	BOOL m_bShowPatchLabels;	// patch-list label row on/off (INI MainView, Show Patch Labels)
 	BOOL ShowPatchLabelRow();	// the label row is in the grid now

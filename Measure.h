@@ -99,6 +99,34 @@ struct PrimaryDENorm
 	PrimaryDENorm() : yWhite(0.0), refWhite(1.0), gwWeight(0) {}
 };
 
+// The dE figure the measures grid prints for one reading (UpdateGrid's set-up
+// for the page plus GetItemText's dE cell), for a view that shows the same
+// reading elsewhere (the CIE chart's hover). shown false: the grid's dE cell
+// for the reading is empty, and the view shows no dE either. dL, dC, dH are
+// GetDeltaLCH's components on the same arguments.
+struct GridDEFigure
+{
+	bool	shown;
+	double	dE, dL, dC, dH;
+
+	GridDEFigure() : shown(false), dE(0.0), dL(0.0), dC(0.0), dH(0.0) {}
+};
+
+// What the color checker / patch-list page's dE takes from the document and
+// the configuration rather than from the point: the same for every column of
+// the page, so a view that walks a long list asks for it once
+// (CMeasure::GetColorCheckerPageDEContext) instead of once per point.
+struct GridColorPageContext
+{
+	ColorDENorm	norm;			// GetGridColorDENorm ( 11, .. ), the list point white in its place
+	bool		listNoWhite;	// the user list's points have no white
+	bool		figureShown;	// IsDEFigureShown ( DEITP_REF_CC, .. )
+	bool		whiteFree;		// IsDEWhiteFree ( DEITP_REF_CC, .. )
+	double		hdrRefScale;	// GetHDRRefScale ()
+
+	GridColorPageContext() : listNoWhite(false), figureShown(false), whiteFree(false), hdrRefScale(1.0) {}
+};
+
 #define	DUPLGRAYLEVEL		0
 #define	DUPLNEARBLACK		1
 #define	DUPLNEARWHITE		2
@@ -534,6 +562,27 @@ public:
 	// measured white, is shown without one, and spends the whites
 	// DEItpSpendWhites gives for GetHDRRefScale(). Same arguments as above.
 	bool IsDEWhiteFree(int kind, int nCol, bool manualConvention) const;
+	// The measures grid's sat/CC dE normalization for column nCol (1-based) of
+	// page displayMode (5..10 saturation, 11 color checker): GetColorDENorm
+	// exactly, except the manual generator in PQ, where it is GetItemText's
+	// legacy branch (reference at 105.95640, x 100 for a Mascior set; the 0.50-
+	// code white normalizing the white) that GetColorDENorm does not model.
+	ColorDENorm GetGridColorDENorm(int displayMode, int nCol, double whiteYOverride = 0.0) const;
+	// The grid's dE figure for one reading, page by page (GridDEFigure): the
+	// gray scale page's column i + 1 (gammaOffset: the offset UpdateGrid's
+	// ComputeGammaAndOffset ( .., 1, 1, gray size, false ) gives), the primaries
+	// page's column j + 1 (0..5, the shown primaries and secondaries), saturation
+	// hue (0..5 = R, G, B, Y, C, M) step i, and the color checker / patch-list
+	// page's column i + 1. Each reads the reading and its reference as the grid
+	// does and spends the whites the grid spends, dE ITP's white-free spend and
+	// shown rule included.
+	GridDEFigure GetGrayPageDE(int i, double gammaOffset) const;
+	GridDEFigure GetPrimaryPageDE(int j) const;
+	GridDEFigure GetSatPageDE(int hue, int i) const;
+	// The color checker page's column-independent part (GridColorPageContext)
+	// is asked for once per pass and handed to each point's call.
+	GridColorPageContext GetColorCheckerPageDEContext() const;
+	GridDEFigure GetColorCheckerPageDE(int i, const GridColorPageContext & ctx);	// not const: GetCC24Sat is not
 	// Live profile-capture state (not serialized): the profiling pane pauses/observes through these
 	volatile BOOL m_bProfilePause;
 	// The capture is in its reference prologue (grayscale + primaries/secondaries/

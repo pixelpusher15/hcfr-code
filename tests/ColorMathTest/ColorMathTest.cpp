@@ -13648,6 +13648,71 @@ namespace T64Itp
             Fail("T64(t) DEItpSpendWhites(true, refScale 0) moved the whites to (%.17g, %.17g)", yw, ywr);
     }
 
+    // (y) The CIE chart hover's shown rule for a dE line is the measures grid's
+    // for the dE row of the same reading (CMeasure::GetPrimaryPageDE /
+    // GetColorCheckerPageDE spend these). Literal tables, index figureShown * 2
+    // + whiteFree, from UpdateGrid's bPageRowBlank / bItpRefill: a column read
+    // with its reference and white shows the figure when it is shown; a list
+    // column with no reference never; a list column with no white only under
+    // white-free dE ITP; the white column with no white never. Then the same
+    // rule through the facts the sites pass (DEFigureShownFor, DEItpWhiteFree)
+    // must agree with DEFigureShownWithWhite for a white present / absent.
+    static void CheckHoverShownRules()
+    {
+        static const char * primTable[5] = {
+            "0011",   // PRIMARY_PAGE_DEDICATED
+            "0011",   // PRIMARY_PAGE_LIST
+            "0000",   // PRIMARY_PAGE_LIST_NO_REF
+            "0001",   // PRIMARY_PAGE_LIST_NO_WHITE
+            "0000" }; // PRIMARY_PAGE_WHITE_NONE
+        for (int r = 0; r < 5; ++r)
+            for (int fs = 0; fs <= 1; ++fs)
+                for (int wf = 0; wf <= 1; ++wf)
+                {
+                    const bool want = primTable[r][fs * 2 + wf] == '1';
+                    const bool got = PrimaryPageDEShown((PrimaryPageColumnRead)r, fs != 0, wf != 0);
+                    if (got != want)
+                        Fail("T64(y) PrimaryPageDEShown(read %d, figureShown %d, whiteFree %d) = %d, expected %d", r, fs, wf, got, want);
+                }
+        static const char * listTable[2] = {
+            "0011",   // the list's points have a white (or a built-in set)
+            "0001" }; // no white
+        for (int nw = 0; nw <= 1; ++nw)
+            for (int fs = 0; fs <= 1; ++fs)
+                for (int wf = 0; wf <= 1; ++wf)
+                {
+                    const bool want = listTable[nw][fs * 2 + wf] == '1';
+                    const bool got = PatchListPointDEShown(nw != 0, fs != 0, wf != 0);
+                    if (got != want)
+                        Fail("T64(y) PatchListPointDEShown(listNoWhite %d, figureShown %d, whiteFree %d) = %d, expected %d", nw, fs, wf, got, want);
+                }
+        static const int forms[5] = { 0, 3, 6, 7, 8 };
+        for (int kind = DEITP_REF_PRIMARY; kind <= DEITP_REF_CC; kind += DEITP_REF_CC - DEITP_REF_PRIMARY)
+            for (int fi = 0; fi < 5; ++fi)
+                for (int pq = 0; pq <= 1; ++pq)
+                    for (int man = 0; man <= 1; ++man)
+                        for (int mas = 0; mas <= 1; ++mas)
+                            for (int anc = 0; anc <= 1; ++anc)
+                            {
+                                const bool fs = DEFigureShownFor(forms[fi], kind, pq != 0, man != 0, mas != 0, anc != 0);
+                                const bool wf = DEItpWhiteFree(forms[fi], kind, pq != 0, man != 0, mas != 0, anc != 0);
+                                const bool withWhite = DEFigureShownWithWhite(forms[fi], kind, pq != 0, man != 0, mas != 0, anc != 0, true);
+                                const bool noWhite = DEFigureShownWithWhite(forms[fi], kind, pq != 0, man != 0, mas != 0, anc != 0, false);
+                                const bool got[4] = {
+                                    PrimaryPageDEShown(PRIMARY_PAGE_DEDICATED, fs, wf),
+                                    PrimaryPageDEShown(PRIMARY_PAGE_LIST_NO_WHITE, fs, wf),
+                                    PatchListPointDEShown(false, fs, wf),
+                                    PatchListPointDEShown(true, fs, wf) };
+                                const bool want[4] = { withWhite, noWhite, withWhite, noWhite };
+                                static const char * what[4] = { "PrimaryPageDEShown(DEDICATED)", "PrimaryPageDEShown(LIST_NO_WHITE)",
+                                                                 "PatchListPointDEShown(white)", "PatchListPointDEShown(no white)" };
+                                for (int k = 0; k < 4; ++k)
+                                    if (got[k] != want[k])
+                                        Fail("T64(y) %s for form %d, kind %d, pq %d, manual %d, mascior %d, anchored %d = %d, DEFigureShownWithWhite says %d",
+                                             what[k], forms[fi], kind, pq, man, mas, anc, got[k], want[k]);
+                            }
+    }
+
     // ------------------------------------------------------------------
     // Primaries of the standards not anchored at the diffuse white, in PQ.
     // ------------------------------------------------------------------
@@ -13840,6 +13905,7 @@ static void RunT64()
     T64Itp::CheckSiteFunctions();
     T64Itp::CheckWhiteFreeTables();
     T64Itp::CheckWhiteIndependence();
+    T64Itp::CheckHoverShownRules();
     T64Itp::CheckPrimaryTargetTable();
     T64Itp::CheckPrimaryPQTarget();
     T64Itp::CheckTargetWidgetSource();

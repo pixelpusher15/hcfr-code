@@ -22,6 +22,7 @@
 
 #include "PrimarySet.h"
 #include "GrayRamp.h"
+#include "DeltaEITP.h"	// DEItpRowIsDE
 #include <vector>
 #include <math.h>
 
@@ -424,4 +425,20 @@ bool ShownPrimaryStateChanged ( const ShownPrimaryState & before, const ShownPri
 bool ListRunViewStale ( bool drewDuringRun, bool runInProgress )
 {
 	return drewDuringRun && ! runInProgress;
+}
+
+bool PrimaryPageDEShown ( PrimaryPageColumnRead read, bool figureShown, bool whiteFree )
+{
+	// component 3 is the dE; whether a data reference document is open does
+	// not change that cell (only its rows 5 and 6)
+	if ( PrimaryPageCellShown ( read, 3, false ) )
+		return figureShown;
+	return read == PRIMARY_PAGE_LIST_NO_WHITE && DEItpRowIsDE ( 3, false ) && figureShown && whiteFree;
+}
+
+bool PatchListPointDEShown ( bool listNoWhite, bool figureShown, bool whiteFree )
+{
+	if ( ! ( listNoWhite && PatchListRowUsesWhite ( 3, false, false ) ) )
+		return figureShown;
+	return DEItpRowIsDE ( 3, false ) && figureShown && whiteFree;
 }

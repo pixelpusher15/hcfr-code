@@ -9693,6 +9693,245 @@ bool CMeasure::IsDEWhiteFree(int kind, int nCol, bool manualConvention) const
 						   IsMasciorCC ( cfg->m_CCMode ), DEItpPrimaryTargetKnown ( GetColorReference().m_standard, nCol ) );
 }
 
+/////////////////////////////////////////////////////////////////////////////
+// The measures grid's dE figure for one reading (GridDEFigure), for a view
+// that shows the same reading elsewhere: the CIE chart's hover. Each function
+// is UpdateGrid's set-up for its page (the reading, its reference, YWhite)
+// followed by GetItemText's dE cell for it (the whites, the reference
+// standard, the gray-world weight, dE ITP's white-free spend), and the shown
+// rule of the page's dE row (bPageRowBlank / bItpRefill). The view prints the
+// result and computes nothing of its own, so one reading has one dE.
+/////////////////////////////////////////////////////////////////////////////
+
+// GetItemText's bRef: the container for a subset carried in BT.2020, Rec.709
+// for the special 75% / plasma standards, else the active reference.
+static CColorReference GridDEColorReference()
+{
+	const CColorReference & active = GetColorReference();
+	if ( active.m_standard == UHDTV3 || active.m_standard == UHDTV4 )
+		return ContainerTransportReference ( active );
+	if ( active.m_standard == HDTVa || active.m_standard == HDTVb )
+		return CColorReference ( HDTV );
+	return active;
+}
+
+// GetItemText's dE (and its dL / dC / dH) on the arguments it passes.
+static GridDEFigure GridDEFigureFor ( const CColor & c, double YWhite, const CColor & ref, double YWhiteRef,
+									  const CColorReference & cref, bool isGS, int gw )
+{
+	GridDEFigure f;
+	const int form = GetConfig()->m_dE_form;
+	f.shown = true;
+	f.dE = c.GetDeltaE ( YWhite, ref, YWhiteRef, cref, form, isGS, gw );
+	f.dL = c.GetDeltaLCH ( YWhite, ref, YWhiteRef, cref, form, isGS, gw, f.dC, f.dH );
+	return f;
+}
+
+ColorDENorm CMeasure::GetGridColorDENorm(int displayMode, int nCol, double whiteYOverride) const
+{
+	CColorHCFRConfig * cfg = GetConfig();
+	ColorDENorm n = GetColorDENorm ( displayMode, whiteYOverride );
+	if ( cfg->m_GammaOffsetType != 5 || cfg->GetGeneratorType() != CColorHCFRConfig::enumManual )
+		return n;
+	// The manual generator in PQ: UpdateGrid carries the reference at the fixed
+	// 105.95640 (x 100 for a Mascior set, which it checks first), and
+	// GetItemText's DVD branch (checked before its Mascior one) normalizes
+	// UpdateGrid's white by the disc's 0.50-code white: YWhiteRef = W / tm, and
+	// YWhite = W * 94.37844 / tm except on the saturation pages of the standards
+	// whose sweep anchors at diffuse white (UHDTV2's last step, HDTV, UHDTV).
+	const bool bCC = ( displayMode == 11 );
+	const bool bSpecial = ( cfg->m_colorStandard == HDTVa || cfg->m_colorStandard == HDTVb );
+	const double y = ( whiteYOverride > 0.0 ) ? whiteYOverride : GetColorDEWhiteY ( bSpecial, bCC, false );
+	const double tmWhite = getL_EOTF ( 0.50, GetGrayScaleWhite(), GetGrayScaleBlack(), cfg->m_GammaRel, cfg->m_Split, 5, cfg->m_DiffuseL,
+									   cfg->m_MasterMinL, cfg->m_MasterMaxL, cfg->m_TargetMinL, cfg->m_TargetMaxL,
+									   cfg->m_useToneMap, FALSE, cfg->m_TargetSysGamma,
+									   cfg->m_BT2390_BS, cfg->m_BT2390_WS, cfg->m_BT2390_WS1 ) * 100.0;
+	const ColorStandard cstd = GetColorReference().m_standard;
+	const bool anchored = ( ( cstd == UHDTV2 && nCol == GetSaturationSize() ) || cstd == HDTV || cstd == UHDTV ) && ! bCC;
+	n.markScale = ( bCC && IsMasciorCC ( cfg->m_CCMode ) ) ? 100. : 105.95640;
+	n.refWhite  = y / tmWhite;
+	n.whiteY    = anchored ? y : y * 94.37844 / tmWhite;
+	n.deScale   = n.markScale / n.refWhite;
+	return n;
+}
+
+GridDEFigure CMeasure::GetGrayPageDE(int i, double gammaOffset) const
+{
+	GridDEFigure f;
+	CColorHCFRConfig * cfg = GetConfig();
+	const int nCol = i + 1;
+	if ( i < 0 || i >= GetGrayScaleSize() || ! IsDEFigureShown ( DEItpKindForDisplayMode ( 0, false ), nCol, true ) )
+		return f;
+	const CColor c = GetGray ( i );
+	if ( ! c.isValid() )
+		return f;
+	// UpdateGrid mode 0: YWhite is the gray scale's white, else m_TargetMaxL
+	const CColor White = GetGrayScaleWhite();
+	const CColor Black = GetGrayScaleBlack();
+	double YWhite = White.isValid() ? White [ 1 ] : cfg->m_TargetMaxL;
+	CColor ref = GetColorReference().GetWhite();
+	if ( cfg->m_dE_gray > 0 || cfg->m_dE_form == 5 )
+	{
+		int mode = cfg->m_GammaOffsetType;
+		if ( cfg->m_colorStandard == sRGB )
+			mode = 99;
+		double valy;
+		if ( mode >= 4 )
+		{
+			const double valx = GetGrayReadingProp ( GRAY_SERIES_GRAYSCALE, i );
+			valy = getL_EOTF ( valx, White, Black, cfg->m_GammaRel, cfg->m_Split, mode, cfg->m_DiffuseL, cfg->m_MasterMinL, cfg->m_MasterMaxL,
+							   cfg->m_TargetMinL, cfg->m_TargetMaxL, cfg->m_useToneMap, FALSE, cfg->m_TargetSysGamma,
+							   cfg->m_BT2390_BS, cfg->m_BT2390_WS, cfg->m_BT2390_WS1 );
+			valy = min ( valy, cfg->m_TargetMaxL );
+		}
+		else
+		{
+			const double valx = ( GetGrayReadingProp ( GRAY_SERIES_GRAYSCALE, i ) + gammaOffset ) / ( 1.0 + gammaOffset );
+			valy = pow ( valx, cfg->m_useMeasuredGamma ? cfg->m_GammaAvg : cfg->m_GammaRef );
+			if ( mode == 1 )	// black compensation target
+				valy = ( Black.GetY() + ( valy * ( YWhite - Black.GetY() ) ) ) / YWhite;
+		}
+		ColorxyY tmpColor ( GetColorReference().GetWhite() );
+		tmpColor[2] = ( mode == 5 ) ? valy * 100. / YWhite : valy;
+		if ( cfg->m_dE_gray == 2 || cfg->m_dE_form == 5 )
+			tmpColor[2] = c [ 1 ] / YWhite;	// perfect gamma
+		ref.SetxyYValue ( tmpColor );
+	}
+	else
+		YWhite = c [ 1 ];	// relative Y: chromaticity only
+	const int gw = ( cfg->m_GammaOffsetType == 5 ) ? 3 : cfg->gw_Weight;
+	if ( nCol == 1 )
+	{
+		// black: GetItemText's dE against BlackTargetReference, for a patch
+		// with light in it
+		if ( ! HasMeasuredLight ( c.GetY() ) )
+			return f;
+		const CColor blackRef = BlackTargetReference ( c, YWhite, ref, GetColorReference().GetWhite() );
+		if ( ! blackRef.isValid() )
+			return f;
+		return GridDEFigureFor ( c, YWhite, blackRef, 1.0, GetColorReference(), true, gw );
+	}
+	return GridDEFigureFor ( c, YWhite, ref, 1.0, GetColorReference(), true, gw );
+}
+
+GridDEFigure CMeasure::GetPrimaryPageDE(int j) const
+{
+	GridDEFigure f;
+	if ( j < 0 || j > 5 )
+		return f;
+	const int nCol = j + 1;
+	ListPrimarySet set[2];
+	PrimarySetChoice choice[2];
+	choice[0] = GetShownPrimaryChoice ( false, & set[0] );
+	choice[1] = GetShownPrimaryChoice ( true, & set[1] );
+	// the page's white (PrimaryPageWhite): the chosen one, else the prime chain
+	CColor pageWhite;
+	const ShownWhiteSource ws = GetShownPrimaryWhiteSource ( & pageWhite );
+	const bool bChosen = ShownWhiteIsChosen ( ws );
+	const bool bNoWhite = ( ws == SHOWN_WHITE_NONE );
+	const bool sec = ( j >= 3 );
+	const PrimaryPageColumnRead read = PrimaryPageColumnSource ( j, choice[0], choice[1] );
+	const CColor c = ( read == PRIMARY_PAGE_DEDICATED ) ? ( sec ? GetSecondary ( j - 3 ) : GetPrimary ( j ) )
+														: set[sec ? 1 : 0].entries[j].reading;
+	const CColor ref = ( read == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor
+														   : ( sec ? GetRefSecondary ( j - 3 ) : GetRefPrimary ( j ) );
+	const int kind = DEItpKindForDisplayMode ( 1, false );
+	const bool bWhiteFree = IsDEWhiteFree ( kind, nCol, true );
+	if ( ! PrimaryPageDEShown ( PrimaryPageColumnSource ( j, choice[0], choice[1], bChosen, bNoWhite ),
+								IsDEFigureShown ( kind, nCol, true ), bWhiteFree )
+		 || ! c.isValid() || ! ref.isValid() )
+		return f;
+	// UpdateGrid mode 1: the prime white, else the on/off white, else
+	// m_TargetMaxL; the chosen white in their place when there is one
+	const CColor pw = GetPrimeWhite();
+	const CColor ow = GetOnOffWhite();
+	double YWhite = pw.isValid() ? pw [ 1 ] : ( ow.isValid() ? ow [ 1 ] : -1.0 );
+	if ( YWhite == -1.0 )
+		YWhite = GetConfig()->m_TargetMaxL;
+	if ( bChosen )
+		YWhite = pageWhite [ 1 ];
+	const PrimaryDENorm pn = GetPrimaryDENorm ( YWhite, nCol );
+	const double s = GetHDRRefScale();
+	return GridDEFigureFor ( c, DEItpSpendYWhite ( bWhiteFree, s, pn.yWhite ), ref, DEItpSpendYWhiteRef ( bWhiteFree, s, pn.refWhite ),
+							 GridDEColorReference(), false, pn.gwWeight );
+}
+
+// The saturation and color checker pages' cell: the reference carried at the
+// page's scale, the page's whites, dE ITP's white-free spend.
+static GridDEFigure GridColorPageDE ( const CColor & c, const CColor & rawRef, const ColorDENorm & n, bool whiteFree, double hdrRefScale )
+{
+	CColor ref = rawRef;
+	ref.SetX ( rawRef.GetX() * n.markScale );
+	ref.SetY ( rawRef.GetY() * n.markScale );
+	ref.SetZ ( rawRef.GetZ() * n.markScale );
+	double yw = n.whiteY, ywr = n.refWhite;
+	DEItpSpendWhites ( whiteFree, hdrRefScale, yw, ywr );
+	return GridDEFigureFor ( c, yw, ref, ywr, GridDEColorReference(), false, GetConfig()->m_GammaOffsetType == 5 ? 3 : GetConfig()->gw_Weight );
+}
+
+GridDEFigure CMeasure::GetSatPageDE(int hue, int i) const
+{
+	GridDEFigure f;
+	const int N = GetSaturationSize();
+	if ( hue < 0 || hue > 5 || i < 0 || i >= N )
+		return f;
+	const int displayMode = 5 + hue;
+	const int nCol = i + 1;
+	const int kind = DEItpKindForDisplayMode ( displayMode, false );
+	CColor c;
+	switch ( hue )
+	{
+		case 0: c = GetRedSat ( i ); break;
+		case 1: c = GetGreenSat ( i ); break;
+		case 2: c = GetBlueSat ( i ); break;
+		case 3: c = GetYellowSat ( i ); break;
+		case 4: c = GetCyanSat ( i ); break;
+		default: c = GetMagentaSat ( i ); break;
+	}
+	const bool bSpecial = ( GetConfig()->m_colorStandard == HDTVa || GetConfig()->m_colorStandard == HDTVb );
+	const CColor raw = GetRefSat ( hue, (double)i / (double)( N - 1 ), bSpecial );
+	if ( ! IsDEFigureShown ( kind, nCol, true ) || ! c.isValid() || ! raw.isValid() )
+		return f;
+	return GridColorPageDE ( c, raw, GetGridColorDENorm ( displayMode, nCol ), IsDEWhiteFree ( kind, nCol, true ), GetHDRRefScale() );
+}
+
+GridColorPageContext CMeasure::GetColorCheckerPageDEContext() const
+{
+	// Nothing here depends on the column: on the color checker page
+	// GetGridColorDENorm's column test (a saturation sweep's last step) and
+	// the dE ITP rule's (the primaries' white column) do not apply.
+	GridColorPageContext ctx;
+	const int kind = DEItpKindForDisplayMode ( 11, false );
+	// The patch-list page (the user set): the list point white in UpdateGrid's
+	// chain's place when the rule chooses one; with none, no dE but where dE
+	// ITP needs no white. Every other set: the chain.
+	double whiteY = 0.0;
+	if ( GetConfig()->m_CCMode == USER )
+	{
+		CColor listWhite;
+		const ShownWhiteSource ws = GetListPointWhiteSource ( & listWhite );
+		if ( ShownWhiteIsChosen ( ws ) )
+			whiteY = listWhite [ 1 ];
+		ctx.listNoWhite = ( ws == SHOWN_WHITE_NONE );
+	}
+	ctx.norm = GetGridColorDENorm ( 11, 0, whiteY );
+	ctx.figureShown = IsDEFigureShown ( kind, 0, true );
+	ctx.whiteFree = IsDEWhiteFree ( kind, 0, true );
+	ctx.hdrRefScale = GetHDRRefScale();
+	return ctx;
+}
+
+GridDEFigure CMeasure::GetColorCheckerPageDE(int i, const GridColorPageContext & ctx)
+{
+	GridDEFigure f;
+	const CColor c = GetCC24Sat ( i );
+	CColor raw;
+	GetRefCC24Sat ( i, raw );
+	if ( ! PatchListPointDEShown ( ctx.listNoWhite, ctx.figureShown, ctx.whiteFree ) || ! c.isValid() || ! raw.isValid() )
+		return f;
+	return GridColorPageDE ( c, raw, ctx.norm, ctx.whiteFree, ctx.hdrRefScale );
+}
+
 CColor CMeasure::GetMeasurement(int i) const
 {
 	return m_measurementsArray[i]; 

@@ -662,6 +662,7 @@ CMainView::CMainView()
 	dEcnt=0;
 	dE10=0.;
 	dE10min=0.;
+	m_nGridPasses = 0;
 	m_nGridIncrCol = -1;
 	m_nGridLastRTCol = -1;
 	m_userBlack = FALSE;
@@ -4303,6 +4304,7 @@ static ShownWhiteSource PrimaryPageWhite ( const CMeasure * pMeasure, CColor * p
 
 void CMainView::UpdateGrid()
 {
+	m_nGridPasses ++;	// see MainView.h: the views that show the grid's figures re-render
 	// Single-shot incremental request from the realtime sweep path (OnUpdate);
 	// consumed here so every other caller keeps full-rebuild semantics.
 	int nIncrCol = m_nGridIncrCol;

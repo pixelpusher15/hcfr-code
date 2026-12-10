@@ -287,6 +287,21 @@ void CMultiFrame::OnMDIActivate(BOOL bActivate, CWnd* pActivateWnd, CWnd* pDeact
 	CNewMDIChildWnd::OnMDIActivate ( bActivate, pActivateWnd, pDeactivateWnd );
 	if ( bActivate && ! IsMeasureSweepActive () )
 		RefreshCCState ();
+	// Deactivated (another document brought forward): the document's CIE
+	// diagrams - a tab of this frame or the main view's Information pane -
+	// stay visible behind it and get no mouse move of their own, so a tooltip
+	// one of them shows would stay over the new document until its auto-pop.
+	if ( ! bActivate )
+	{
+		CDataSetDoc * pDoc = GetDocument ();
+		POSITION pos = ( pDoc != NULL ) ? pDoc -> GetFirstViewPosition () : NULL;
+		while ( pos != NULL )
+		{
+			CView * pView = pDoc -> GetNextView ( pos );
+			if ( pView != NULL && pView -> IsKindOf ( RUNTIME_CLASS ( CCIEChartView ) ) )
+				( (CCIEChartView *) pView ) -> HideTooltip ();
+		}
+	}
 }
 
 // Refresh whether or not the document HAS a set: one with an empty collection

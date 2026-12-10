@@ -461,4 +461,21 @@ bool PatchListLevelsDEHidden ( ShownWhiteSource ws, bool absoluteLuminance );
 // dE for the point, as the page shows none, never one against a stand-in.
 bool ListPointDEWhiteY ( ShownWhiteSource ws, const CColor & chosenWhite, double callerWhiteY, double * whiteY );
 
+// Whether the primaries page prints a dE for a column, from what the column
+// reads (read: the white-aware PrimaryPageColumnSource) and the two dE ITP
+// facts for it (figureShown: CMeasure::IsDEFigureShown, always true for
+// formulas 0-6; whiteFree: CMeasure::IsDEWhiteFree): the dE cell is shown
+// (PrimaryPageCellShown, component 3) and the figure is shown, or the cell is
+// blank only for want of a white (PRIMARY_PAGE_LIST_NO_WHITE) and dE ITP needs
+// none. UpdateGrid's bPageRowBlank / bItpRefill for the dE row, as one rule
+// for the views that show the same reading (the CIE chart's hover).
+bool PrimaryPageDEShown ( PrimaryPageColumnRead read, bool figureShown, bool whiteFree );
+
+// The same for a point of the patch-list / color checker page, listNoWhite
+// telling whether the user list's points have no white (GetListPointWhiteSource
+// gave SHOWN_WHITE_NONE): the figure is shown with a white, or without one
+// where dE ITP needs none. UpdateGrid's blank (PatchListRowUsesWhite) / refill
+// rule for the dE row.
+bool PatchListPointDEShown ( bool listNoWhite, bool figureShown, bool whiteFree );
+
 #endif // PRIMARYSET_H_INCLUDED_

@@ -40,6 +40,8 @@ class CDataSetDoc;
 
 #include "PrimarySet.h"	// ShownPrimaryState
 
+struct GridDEFigure;	// Measure.h
+
 class CCIEGraphPoint
 {
 // Operations
@@ -50,6 +52,11 @@ public:
 	CPoint GetGraphPoint(CRect rect) const;
     ColorXYZ GetNormalizedColor() const {return m_color;}
     ColorXYZ GetAbsoluteColor() const {return a_color;}
+	// The dE the measures grid prints for this reading (CMeasure's grid-figure
+	// functions: GetGrayPageDE, GetPrimaryPageDE, GetSatPageDE,
+	// GetColorCheckerPageDE), set where the point is built; the hover only
+	// prints it.
+	void SetDE(const GridDEFigure & f);
 
 // Attributes
 public:
@@ -61,6 +68,8 @@ public:
 	BOOL	bCIEab;
     ColorXYZ m_color;
     ColorXYZ a_color;
+	bool	bDE;			// SetDE: the grid shows a dE for the reading
+	double	dE, dL, dC, dH;	// that dE and its components
 };
 
 namespace Gdiplus { class Graphics; }
@@ -119,6 +128,12 @@ class CCIEChartGrapher
 	BOOL m_bCIEab;
 	BOOL m_bdE10;
 	double dE10;
+	// The tooltip backgrounds of this chart's points, indexed by tool ID: the
+	// measured and the reference swatch. Reset with the tools at the start of
+	// each render (DrawChart); read by the view's tooltip display handler.
+	// Per chart, so two charts (two documents, or a document's Information
+	// pane and its CIE Diagram tab) never read each other's colors.
+	std::vector <COLORREF> m_tipBegin, m_tipEnd;
 	BOOL isSat;
 
 	int		m_ttID; //tooltip index, max of 5000 entries per chart
@@ -232,6 +247,7 @@ protected:
 	int		m_chartMode;
 	int		m_chartEdit;
 	double	m_chartdE10;
+	unsigned int	m_chartGridPasses;	// CMainView::m_nGridPasses at the last full render
 	BOOL	m_chartSelValid;
 	ColorXYZ	m_chartSel;
 	// CMeasure::SweepShownGeneration at the last full DrawChart: a sweep that
@@ -266,6 +282,9 @@ public:
 // Operations
 public:
 	void	UpdateTestColor ( CPoint point );
+	// Hides this chart's tooltip if one is shown (fading out as on any other
+	// hide). The MDI frame calls it when the document is deactivated.
+	void	HideTooltip ();
 	void	GetReferenceRect ( LPRECT lpRect );		// Returns client rect with size increased regarding zoom factor
 	void	ZoomChart ( int nNewFactor, CPoint ptAnchorClient );	// Anchored zoom shared by wheel, menu and pinch
 	void	SchedulePreviewSettle ( UINT nDelayMs );	// Preview paints until the settle timer runs the real render
@@ -294,6 +313,7 @@ protected:
 	//{{AFX_MSG(CCIEChartView)
 	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
 	afx_msg void OnSize(UINT nType, int cx, int cy);
+	afx_msg void OnShowWindow(BOOL bShow, UINT nStatus);
 	afx_msg void OnContextMenu(CWnd* pWnd, CPoint point);
 	afx_msg void OnUpdateCieShowbackground(CCmdUI* pCmdUI);
 	afx_msg void OnUpdateCieCovAlwaysRecalc(CCmdUI* pCmdUI);
