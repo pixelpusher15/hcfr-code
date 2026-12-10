@@ -39,12 +39,30 @@ installed — every `.vcxproj` uses `PlatformToolset v143`). Installer/MSI: `Col
 ## Before merging any PR
 Run all of these and report the results in the PR:
 1. **Full-solution build** (above), 0 errors.
-2. **Accuracy harness:** from Git Bash, `./Debug/ColorHCFR.exe -accuracytest` (from cmd:
-   `Debug\ColorHCFR.exe -accuracytest`) — pass = **834 combos, 0 FAIL, exit code 0**. Use the
-   `-accuracytest` form in Git Bash: MSYS rewrites a leading `/` into a path, which launches the
-   GUI with a garbage argument instead of running the test. The current pass/known-fail baseline
-   is in `tests/ACCURACYTEST.md` (the `Reference result` line); a shift in the known-fail count
-   needs explaining, but `0 FAIL` + exit 0 is the gate.
+2. **Accuracy harness**, at the level the change calls for. Say in the PR which level ran, or
+   that none was needed and why.
+   - **Full:** from Git Bash, `./Debug/ColorHCFR.exe -accuracytest` (from cmd:
+     `Debug\ColorHCFR.exe -accuracytest`) — pass = **834 combos, 0 FAIL, exit code 0**.
+   - **Quick:** the same command with `quick` added (`./Debug/ColorHCFR.exe -accuracytest quick`)
+     — pass = **0 FAIL, exit code 0**, in a report marked `[QUICK subset]`. Quick skips the DCI
+     white and both 10-bit grids; it is a pre-flight and never replaces a full run.
+   - **Which level:**
+     - A change that cannot reach the color math the harness covers (UI, sensor drivers, view
+       logic, new modules nothing in the harness calls) needs no accuracy run of its own.
+     - A change to targets, grids, dE, the reference code in `Measure.cpp`, `AccuracyTest.cpp`
+       or a generator's code path needs a **quick** run on its final commit.
+     - A change to 10-bit handling, signal range or the DCI white needs a **full** run on its
+       final commit, because those are the rows quick skips.
+     - When in doubt about reach, run quick.
+   - **A full run is always required twice:** on the tip of a stack of PRs before the first of
+     them merges, and on the merged `main` a release is built from. A single PR that is not part
+     of a stack counts as a stack of one, so nothing merges without a full run on its tip.
+   - **A result belongs to the exact tree it ran on.** An identical tree (for example a merge
+     commit equal to the gated tip) is not re-run; any code change after the run voids it.
+   - Use the `-accuracytest` form in Git Bash: MSYS rewrites a leading `/` into a path, which
+     launches the GUI with a garbage argument instead of running the test. The current
+     pass/known-fail baseline is in `tests/ACCURACYTEST.md` (the `Reference result` line); a
+     shift in the known-fail count needs explaining, but `0 FAIL` + exit 0 is the gate.
 3. **ColorMathTest** is **not** in the solution, so build it separately after the full-solution
    build: `MSBuild tests\ColorMathTest\ColorMathTest.vcxproj -p:Configuration=Debug -p:Platform=Win32 -m`.
    Then run it from `tests/ColorMathTest/` (golden files resolve relative to the CWD):
