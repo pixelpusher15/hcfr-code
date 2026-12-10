@@ -120,6 +120,24 @@ void DeltaEITPNitsFromDEArgs ( const double measured[3], const double reference[
 	}
 }
 
+bool DEItpPrimaryTargetKnown ( int colorStandard, int nCol )
+{
+	// ColorStandard values (libHCFR/Color.h; T64 ties them to the enum)
+	const int kHDTVa = 3, kHDTVb = 4, kCC6 = 11;
+	if ( colorStandard == kHDTVa || colorStandard == kCC6 )
+		return false;
+	if ( colorStandard == kHDTVb )
+		return nCol == 7;
+	return true;
+}
+
+int DETargetWidgetSource ( int dE_form, bool levelsHasFigure, double levelsValue )
+{
+	if ( dE_form == DE_FORM_ITP )
+		return levelsHasFigure ? DE_TARGET_LEVELS : DE_TARGET_NONE;
+	return ( levelsValue > 0.0 ) ? DE_TARGET_LEVELS : DE_TARGET_PLAIN_FALLBACK;
+}
+
 double DEItpPairWhite ( int dE_form, double white )
 {
 	return ( dE_form == DE_FORM_ITP ) ? 1.0 : white;

@@ -92,6 +92,7 @@ protected:
 		float tx, ty, tz;     // target position (valid when hasTarget)
 		float dE;             // delta E vs target (HCFR's configured formula)
 		bool  hasTarget;
+		bool  blackTarget;    // DEAverageRule: a black target - graded, never in the header's average
 		DWORD trueColor;      // target/patch-colour swatch (heat colour is
 							  // derived at render time from live thresholds)
 		// inspection data (click-to-inspect readout)
@@ -120,7 +121,7 @@ protected:
 					   const CColor & dETarget, const CColor & markerTarget,
 					   bool isGS, double ywForDE, const wchar_t * label,
 					   int srcType, int srcA, int srcB = 0, int srcC = 0,
-					   double dEOverride = -1.0);
+					   double dEOverride = -1.0, bool blackTarget = false);
 	void PushSelectionToMainView(const ScenePoint & S);
 	void ToModel(const ColorXYZ & xyz, double whiteY, CColorReference & ref,
 				 double & mx, double & my, double & mz) const;

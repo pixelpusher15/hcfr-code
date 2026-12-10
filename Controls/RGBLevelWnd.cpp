@@ -71,6 +71,7 @@ CRGBLevelWnd::CRGBLevelWnd()
 	m_bLumaMode = FALSE;
 	m_bHasReference = TRUE;
 	m_bNoDE = FALSE;
+	m_bDEFigure = FALSE;
 	m_redValue = 0.;
 	m_greenValue = 0.;
 	m_blueValue = 0.;
@@ -91,6 +92,8 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 	// letting a stale one stand in for one.
 	m_bHasReference = TRUE;
 	m_bNoDE = FALSE;
+	m_bDEFigure = FALSE;
+	BOOL bDEComputed = FALSE;	// m_dEValue came from GetDeltaE below
     double cx,cy,cz,cxref,cyref,czref;
 	CColorReference cRef= (GetColorReference());
 	int satsize=m_pDocument->GetMeasure()->GetSaturationSize();
@@ -616,6 +619,7 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 		// dE ITP in PQ HDR10: no measured white enters the figure (DEItpSpendYWhite)
 		const bool bItpWhiteFree = m_pDocument->GetMeasure()->IsDEWhiteFree ( DEItpKindForDisplayMode ( m_displayMode, ! m_bLumaMode ), minCol, true );
 		// the grid's gray-world weight: none in PQ
+		bDEComputed = dERef.isValid();
 		m_dEValue = dERef.isValid()?float(m_pRefColor->GetDeltaE(DEItpSpendYWhite ( bItpWhiteFree, m_pDocument->GetMeasure()->GetHDRRefScale(), YWhite ), dERef, DEItpSpendYWhiteRef ( bItpWhiteFree, m_pDocument->GetMeasure()->GetHDRRefScale(), RefWhite ), cRef, GetConfig()->m_dE_form, !m_bLumaMode, GetConfig()->m_GammaOffsetType == 5 ? 3 : GetConfig()->gw_Weight )):0 ;
     } //have valid m_prefcolor
 	else
@@ -634,11 +638,13 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 	BOOL bFirstColDE = ( ( bBlackCol || ( bStaleFirstCol && ( GetConfig()->m_dE_gray == 2 || GetConfig()->m_dE_form == 5 ) ) )
 						 && HasMeasuredLight ( m_pRefColor->GetY() ) );
 
+	const BOOL bDESuppressed = ( m_dEValue > 40 || ( bFirstCol && !bFirstColDE ) );
 	if (m_dEValue > 40 || ( bFirstCol && !bFirstColDE ) ) m_dEValue = 0.;
 	// No dE (m_bNoDE): not a figure against a stand-in white; OnPaint leaves
 	// the dE well empty.
 	if ( m_bNoDE )
 		m_dEValue = 0.;
+	m_bDEFigure = bDEComputed && !bDESuppressed && !m_bNoDE && m_bHasReference;
 
 	// With no target neither branch above ran, so the level members still hold the
 	// previous column's numbers. OnDraw does not print them, but it does scale the

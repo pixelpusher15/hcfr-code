@@ -35,6 +35,7 @@
 #include <gdiplus.h>
 #pragma comment(lib, "gdiplus.lib")
 #include "GdiPlusAA.h"
+#include "..\libHCFR\DeltaEFormulaLabel.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -260,7 +261,8 @@ void CTargetWnd::Refresh(BOOL m_b16_235, int minCol, int nSize, int m_DisplayMod
 			pt.angle = atan2(m_deltay, m_deltax);
 			pt.radius = RingRadius(m_deltaE);
 			// A no-light read has no xy (see OnPaint): keep it off the trail.
-			if ( HasMeasuredLight ( m_pRefColor->GetY() ) &&
+			// No dE figure (dE ITP, m_deltaE < 0): no trail point, its radius is a dE.
+			if ( m_deltaE >= 0.0 && HasMeasuredLight ( m_pRefColor->GetY() ) &&
 				 ( m_trail.empty() || fabs(m_trail.back().angle - pt.angle) > 1e-6 ||
 				   fabs(m_trail.back().radius - pt.radius) > 1e-6 ) )
 			{
@@ -294,18 +296,13 @@ END_MESSAGE_MAP()
 // CIE76uv for grayscale, so it is shown as the pair.
 static const WCHAR * DeltaEFormulaName()
 {
-	switch ( GetConfig()->m_dE_form )
-	{
-		case 0: return L"CIE76uv";
-		case 1: return L"CIE76ab";
-		case 2: return L"CIE94";
-		case 3: return L"CIE2000";
-		case 4: return L"CMC";
-		case 5: return L"CIE2000/76uv";
-		case 6: return L"dICtCp";
-		case 7: return L"dE ITP";
-	}
-	return L"";
+	// one name per formula (DeltaEFormulaLabel); the ring note stands for both
+	// the gray and the color patches, so "Recommended" reads as the pair, and
+	// its format (IDS_TARGET_RINGS, "Rings: dE %s") already prints "dE ", so
+	// dE ITP reads "Rings: dE ITP"
+	static CStringW name;
+	name = CStringW ( DeltaEFormulaLabel ( GetConfig()->m_dE_form, DE_LABEL_BOTH_AFTER_DE ) );
+	return name;
 }
 
 // Pill stat chips are drawn with the shared DrawStatChip helper (GdiPlusAA.h).
@@ -351,6 +348,12 @@ void CTargetWnd::OnPaint()
 	double cx, cy, R;
 	GetGeometry(rect, cx, cy, R);
 
+	// No dE figure (dE ITP with none from the RGB levels pane, UpdateDeltaE):
+	// the ring scale stays, with no current read, trail, dE chip or ring note -
+	// their distance and text would be a dE. The xy offset chip, which is not
+	// a dE, is drawn.
+	const bool bNoDEFigure = ( m_deltaE < 0.0 );
+
 	// Current read on the ring scale: direction = xy cast direction,
 	// distance = dE.
 	double curAngle = atan2(m_deltay, m_deltax);
@@ -360,7 +363,7 @@ void CTargetWnd::OnPaint()
 
 	// Fading trail of the previous reads, linked into the current dot
 	// (the last stored point is the current read).
-	int nTrail = (int)m_trail.size();
+	int nTrail = bNoDEFigure ? 0 : (int)m_trail.size();
 	if ( nTrail > 1 )
 	{
 		BYTE trailGray = bDark ? 210 : 80;
@@ -389,7 +392,9 @@ void CTargetWnd::OnPaint()
 	Gdiplus::REAL dotR = (Gdiplus::REAL)max(4.0, 0.055 * R);
 	Gdiplus::Color fill(255, GetRValue(m_clr), GetGValue(m_clr), GetBValue(m_clr));
 	Gdiplus::Color edge = bDark ? Gdiplus::Color(255, 240, 240, 240) : Gdiplus::Color(255, 50, 50, 50);
-	if ( m_deltaE > 10.0 )
+	if ( bNoDEFigure )
+		;	// no current read
+	else if ( m_deltaE > 10.0 )
 	{
 		// off scale: hollow marker pinned just outside the outer ring
 		Gdiplus::Pen fillPen(fill, (Gdiplus::REAL)max(2.0, dotR * 0.45));
@@ -427,7 +432,7 @@ void CTargetWnd::OnPaint()
 		Gdiplus::REAL xRight = (Gdiplus::REAL)rect.Width() - pad;
 		Gdiplus::REAL yBottom = (Gdiplus::REAL)rect.Height() - pad;
 		swprintf_s(buf, 64, L"dE %.1f", m_deltaE);
-		Gdiplus::REAL wChip = DrawStatChip(g, chipFont, buf, xRight, yBottom, chipFill, chipBorder, chipText);
+		Gdiplus::REAL wChip = bNoDEFigure ? -6.0f : DrawStatChip(g, chipFont, buf, xRight, yBottom, chipFill, chipBorder, chipText);
 
 		Gdiplus::Color nFill   = bDark ? Gdiplus::Color(255, 42, 42, 42)    : Gdiplus::Color(255, 255, 255, 255);
 		Gdiplus::Color nBorder = bDark ? Gdiplus::Color(255, 72, 72, 72)    : Gdiplus::Color(255, 205, 207, 213);
@@ -435,7 +440,9 @@ void CTargetWnd::OnPaint()
 		swprintf_s(buf, 64, L"dx %+.1f%%   dy %+.1f%%", m_deltax * 100.0, m_deltay * 100.0);
 		DrawStatChip(g, chipFont, buf, xRight - wChip - 6.0f, yBottom, nFill, nBorder, nText);
 
-		// ring formula note, plain muted text (localized prefix)
+		// ring formula note, plain muted text (localized prefix); none without a figure
+		if ( !bNoDEFigure )
+		{
 		Gdiplus::REAL noteFontPx = (Gdiplus::REAL)max(11.0, 0.055 * R);
 		Gdiplus::Font noteFont(L"Segoe UI", noteFontPx, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
 		CStringW noteFmt;
@@ -447,6 +454,7 @@ void CTargetWnd::OnPaint()
 		g.MeasureString(note, -1, &noteFont, Gdiplus::PointF(0.0f, 0.0f), &noteBounds);
 		Gdiplus::SolidBrush noteBrush(bDark ? Gdiplus::Color(190, 205, 205, 205) : Gdiplus::Color(200, 95, 99, 106));
 		g.DrawString(note, -1, &noteFont, Gdiplus::PointF(pad, yBottom - noteBounds.Height), &noteBrush);
+		}
 	}
 }
 
@@ -486,12 +494,19 @@ void CTargetWnd::UpdateDeltaE()
 {
 	m_deltaE = -1.0;
 	CWnd * pParent = GetParent();
-	if ( pParent && pParent->IsKindOf(RUNTIME_CLASS(CMainView)) )
-	{
-		float dE = ((CMainView *)pParent)->m_RGBLevels.m_dEValue;
-		if ( dE > 0.0f )
-			m_deltaE = dE;
-	}
+	// Which dE (DETargetWidgetSource, DeltaEITP.h): formulas 0-6 as always -
+	// the levels pane's value when positive, else the plain xy formula. dE
+	// ITP: the levels pane's figure only, never the plain fallback (not a dE
+	// ITP); with none m_deltaE stays -1 and OnPaint draws no current read,
+	// trail, dE chip or ring note.
+	const bool bLevels = ( pParent && pParent->IsKindOf(RUNTIME_CLASS(CMainView)) );
+	const float levelsDE = bLevels ? ((CMainView *)pParent)->m_RGBLevels.m_dEValue : 0.0f;
+	const int source = DETargetWidgetSource ( GetConfig()->m_dE_form,
+		bLevels && ((CMainView *)pParent)->m_RGBLevels.m_bDEFigure, levelsDE );
+	if ( source == DE_TARGET_LEVELS )
+		m_deltaE = levelsDE;
+	if ( source == DE_TARGET_NONE )
+		return;
 	if ( m_deltaE < 0.0 && m_pRefColor && m_pRefColor->isValid() )
 		m_deltaE = m_pRefColor->GetDeltaE(CColor(centerXYZ));
 	if ( m_deltaE < 0.0 )

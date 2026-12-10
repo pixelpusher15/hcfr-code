@@ -52,6 +52,10 @@ public:
 	// patch-list column under HDR10 with no list point white, whose bars are
 	// absolute while its dE would need the missing white.
 	BOOL			    m_bNoDE;
+	// The dE well holds a figure of the configured formula: a reference, a
+	// computed dE, and none of the suppressions (m_bNoDE, the first-column
+	// rule, the > 40 cut). Under dE ITP the target widget shows only this.
+	BOOL			    m_bDEFigure;
 
 	CColor *		m_pRefColor;
 	CDataSetDoc *	m_pDocument;

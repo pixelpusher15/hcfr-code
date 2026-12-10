@@ -9682,7 +9682,7 @@ bool CMeasure::IsDEFigureShown(int kind, int nCol, bool manualConvention) const
 	CColorHCFRConfig * cfg = GetConfig();
 	return DEFigureShownFor ( cfg->m_dE_form, kind, cfg->m_GammaOffsetType == 5,
 							  manualConvention && cfg->GetGeneratorType() == CColorHCFRConfig::enumManual,
-							  IsMasciorCC ( cfg->m_CCMode ), IsPrimaryDiffuseAnchored ( nCol ) );
+							  IsMasciorCC ( cfg->m_CCMode ), DEItpPrimaryTargetKnown ( GetColorReference().m_standard, nCol ) );
 }
 
 bool CMeasure::IsDEWhiteFree(int kind, int nCol, bool manualConvention) const
@@ -9690,7 +9690,7 @@ bool CMeasure::IsDEWhiteFree(int kind, int nCol, bool manualConvention) const
 	CColorHCFRConfig * cfg = GetConfig();
 	return DEItpWhiteFree ( cfg->m_dE_form, kind, cfg->m_GammaOffsetType == 5,
 						   manualConvention && cfg->GetGeneratorType() == CColorHCFRConfig::enumManual,
-						   IsMasciorCC ( cfg->m_CCMode ), IsPrimaryDiffuseAnchored ( nCol ) );
+						   IsMasciorCC ( cfg->m_CCMode ), DEItpPrimaryTargetKnown ( GetColorReference().m_standard, nCol ) );
 }
 
 CColor CMeasure::GetMeasurement(int i) const

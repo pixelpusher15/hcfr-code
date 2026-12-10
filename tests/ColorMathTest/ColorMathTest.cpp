@@ -33,6 +33,7 @@
 #include "../../libHCFR/SaturationTracking.h"
 #include "../../libHCFR/Ti3Export.h"
 #include "../../libHCFR/DeltaEITP.h"
+#include "../../libHCFR/DeltaEFormulaLabel.h"
 #include "../../Tools/spectro/cgats.h"
 
 #include <cstdio>
@@ -13646,6 +13647,176 @@ namespace T64Itp
         if (yw != 203.0 || ywr != 1.0)
             Fail("T64(t) DEItpSpendWhites(true, refScale 0) moved the whites to (%.17g, %.17g)", yw, ywr);
     }
+
+    // ------------------------------------------------------------------
+    // Primaries of the standards not anchored at the diffuse white, in PQ.
+    // ------------------------------------------------------------------
+
+    // (u) DEItpPrimaryTargetKnown, literal table: per ColorStandard (enum order
+    // PALSECAM..CC6), the columns nCol 1..8. HDTVa and CC6: none; HDTVb: the
+    // white column only; every other standard: all. Uses the Color.h enum, so a
+    // renumbering of ColorStandard fails here.
+    static void CheckPrimaryTargetTable()
+    {
+        static const struct { ColorStandard st; const char * cols; } rows[12] = {
+            { PALSECAM, "11111111" }, { SDTV,   "11111111" }, { HDTV,   "11111111" },
+            { HDTVa,    "00000000" }, { HDTVb,  "00000010" }, { sRGB,   "11111111" },
+            { UHDTV,    "11111111" }, { UHDTV2, "11111111" }, { UHDTV3, "11111111" },
+            { UHDTV4,   "11111111" }, { CUSTOM, "11111111" }, { CC6,    "00000000" } };
+        for (int r = 0; r < 12; ++r)
+            for (int c = 1; c <= 8; ++c)
+            {
+                const bool want = rows[r].cols[c - 1] == '1';
+                if (DEItpPrimaryTargetKnown((int)rows[r].st, c) != want)
+                    Fail("T64(u) DEItpPrimaryTargetKnown(standard %d, nCol %d) = %d, expected %d", (int)rows[r].st, c, !want, want);
+            }
+    }
+
+    // (v) The PQ target of such a primary, numerically. The primaries run drives
+    // the pure channels at 50.22831%, snapped to the active grid (the code
+    // TmDiffuseWhiteNits evaluates at 0.5022283); with tone mapping off and the
+    // default diffuse white the display's target for that code is its PQ EOTF,
+    // here getL_EOTF mode 5 (* 100) and BT.2100's ItpPQEOTF, both against
+    // literals from itp_spec.py's pq_eotf. The reference (luminance share,
+    // white = 1) with the non-anchored GetPrimaryDENorm whites (W * 94.37844 /
+    // tm, W / tm) and DEItpSpendWhites(true, 10000 / tm) must land on
+    // share * PQ(code), every component, to 1e-12 relative - while that
+    // branch's own implied target, reference * 94.37844, does not equal it on
+    // the full-range grids (the forms 0-5 discrepancy reported, not changed).
+    // The real GetDeltaE form 7 gives the same double with the anchored and
+    // the non-anchored whites, equal to DeltaEITP on the true pair (1e-9).
+    static void CheckPrimaryPQTarget()
+    {
+        struct Grid { const char * name; bool b10, lim; double pq; };
+        static const Grid grids[4] = {
+            { "8-bit limited",  false, true,  94.378447456599645 },
+            { "10-bit limited", true,  true,  94.378447456599645 },
+            { "8-bit full",     false, false, 94.074599172327183 },
+            { "10-bit full",    true,  false, 94.530266971355886 } };
+        static const ColorStandard stds[4] = { PALSECAM, SDTV, sRGB, HDTV };
+        const double W = 203.0;
+        for (int g = 0; g < 4; ++g)
+        {
+            const double code = SnapToVideoGrid(0.5022283, grids[g].b10, grids[g].lim);
+            const double tm = getL_EOTF(code, noDataColor, noDataColor, 0.0, 0.0, 5, 94.37844, 0.0, 4000.0, 0.0, 10000.0) * 100.0;
+            if (!Near(tm, grids[g].pq, 1e-12 * grids[g].pq))
+                Fail("T64(v) %s: getL_EOTF of the diffuse code %.17g = %.17g cd/m2, expected PQ %.17g", grids[g].name, code, tm, grids[g].pq);
+            if (!Near(ItpPQEOTF(code), grids[g].pq, 1e-12 * grids[g].pq))
+                Fail("T64(v) %s: ItpPQEOTF(%.17g) = %.17g, expected %.17g", grids[g].name, code, ItpPQEOTF(code), grids[g].pq);
+            const double s = 10000.0 / tm;
+            for (int si = 0; si < 4; ++si)
+            {
+                CColorReference cref(stds[si]);
+                const ColorXYZ prim[6] = { ColorXYZ(cref.GetRed()), ColorXYZ(cref.GetGreen()), ColorXYZ(cref.GetBlue()),
+                                           ColorXYZ(cref.GetYellow()), ColorXYZ(cref.GetCyan()), ColorXYZ(cref.GetMagenta()) };
+                for (int p = 0; p < 6; ++p)
+                {
+                    const double rel[3] = { prim[p][0], prim[p][1], prim[p][2] };
+                    double yw = W * 94.37844 / tm, ywr = W / tm;	// the non-anchored branch
+                    const double impliedY = rel[1] * yw / ywr;	// what forms 0-5 judge against
+                    DEItpSpendWhites(true, s, yw, ywr);
+                    double mN[3], rN[3];
+                    DeltaEITPNitsFromDEArgs(kMeasXYZ, rel, yw, ywr, mN, rN);
+                    for (int k = 0; k < 3; ++k)
+                        if (!Near(rN[k], rel[k] * grids[g].pq, 1e-12 * fabs(rel[k] * grids[g].pq) + 1e-15))
+                            Fail("T64(v) %s std %d patch %d: reference[%d] = %.17g cd/m2, expected share * PQ(code) = %.17g",
+                                 grids[g].name, (int)stds[si], p, k, rN[k], rel[k] * grids[g].pq);
+                    if (!grids[g].lim && !( fabs(impliedY - rel[1] * grids[g].pq) > 1e-3 * rel[1] * grids[g].pq ))
+                        Fail("T64(v) %s std %d patch %d: the branch's implied target %.17g equals share * PQ(code) %.17g: expected the reported discrepancy",
+                             grids[g].name, (int)stds[si], p, impliedY, rel[1] * grids[g].pq);
+                    // through the real GetDeltaE: a reading 2% bright of the true target
+                    ColorXYZ r(rel[0], rel[1], rel[2]);
+                    ColorXYZ meas(rel[0] * grids[g].pq * 1.02, rel[1] * grids[g].pq * 1.02, rel[2] * grids[g].pq * 1.02);
+                    const double vNon = meas.GetDeltaE(DEItpSpendYWhite(true, s, W * 94.37844 / tm), r, DEItpSpendYWhiteRef(true, s, W / tm), cref, DE_FORM_ITP, false, 0);
+                    const double vAnc = meas.GetDeltaE(DEItpSpendYWhite(true, s, W), r, DEItpSpendYWhiteRef(true, s, W / tm), cref, DE_FORM_ITP, false, 0);
+                    double m3[3] = { meas[0], meas[1], meas[2] }, t3[3];
+                    for (int k = 0; k < 3; ++k) t3[k] = rel[k] * grids[g].pq;
+                    const double truth = DeltaEITP(m3, t3);
+                    if (vNon != vAnc || !Near(vNon, truth, 1e-9))
+                        Fail("T64(v) %s std %d patch %d: form 7 non-anchored %.17g, anchored %.17g, true pair %.17g: expected identical, on the true pair (1e-9)",
+                             grids[g].name, (int)stds[si], p, vNon, vAnc, truth);
+                }
+            }
+        }
+    }
+
+    // (w) DETargetWidgetSource, literal table: forms 0,3,5,6,7,8 x levels
+    // figure no/yes x levels value 0 / 0.5. Per form 4 characters, L = the
+    // levels pane, F = the plain xy fallback, N = no figure. Formulas 0-6 (and
+    // 8): the value decides, as the widget always did; dE ITP: the figure flag
+    // decides and never falls back.
+    static void CheckTargetWidgetSource()
+    {
+        static const int forms[6] = { 0, 3, 5, 6, 7, 8 };
+        static const char * want[6] = { "FLFL", "FLFL", "FLFL", "FLFL", "NNLL", "FLFL" };
+        static const double values[2] = { 0.0, 0.5 };
+        for (int fi = 0; fi < 6; ++fi)
+            for (int fig = 0; fig <= 1; ++fig)
+                for (int v = 0; v <= 1; ++v)
+                {
+                    const char w = want[fi][fig * 2 + v];
+                    const int wantSrc = ( w == 'L' ) ? DE_TARGET_LEVELS : ( w == 'F' ) ? DE_TARGET_PLAIN_FALLBACK : DE_TARGET_NONE;
+                    const int got = DETargetWidgetSource(forms[fi], fig != 0, values[v]);
+                    if (got != wantSrc)
+                        Fail("T64(w) DETargetWidgetSource(form %d, figure %d, value %g) = %d, expected %d",
+                             forms[fi], fig, values[v], got, wantSrc);
+                }
+    }
+
+    // (x) One name per dE formula (libHCFR/DeltaEFormulaLabel.h): the full
+    // 8 x 4 table of DeltaEFormulaLabel (color, gray, both, both after "dE ")
+    // as literals, the
+    // out-of-range fallback (CIE2000, GetDeltaE's clamp), the Preferences list
+    // entries with an English and a French "Recommended", and balanced
+    // parentheses in every name (the stats bar splits captions on them).
+    static void CheckFormulaLabels()
+    {
+        // contexts: color, gray, both, both printed after "dE " (the ring note)
+        static const char * want[DE_FORMULA_COUNT][4] = {
+            { "CIE76(uv)", "CIE76(uv)", "CIE76(uv)",                "CIE76(uv)" },
+            { "CIE76(ab)", "CIE76(ab)", "CIE76(ab)",                "CIE76(ab)" },
+            { "CIE94",     "CIE94",     "CIE94",                    "CIE94" },
+            { "CIE2000",   "CIE2000",   "CIE2000",                  "CIE2000" },
+            { "CMC(1:1)",  "CMC(1:1)",  "CMC(1:1)",                 "CMC(1:1)" },
+            { "CIE2000",   "CIE76(uv)", "CIE2000 / CIE76(uv) gray", "CIE2000 / CIE76(uv) gray" },
+            { "dICtCp",    "dICtCp",    "dICtCp",                   "dICtCp" },
+            { "dE ITP",    "dE ITP",    "dE ITP",                   "ITP" } };
+        static const int ctx[4] = { DE_LABEL_COLOR, DE_LABEL_GRAY, DE_LABEL_BOTH, DE_LABEL_BOTH_AFTER_DE };
+        if (DE_FORMULA_COUNT != 8)
+            Fail("T64(x) DE_FORMULA_COUNT = %d, expected 8 (the Preferences list's 0..7)", DE_FORMULA_COUNT);
+        for (int f = 0; f < DE_FORMULA_COUNT; ++f)
+            for (int c = 0; c < 4; ++c)
+            {
+                const char * got = DeltaEFormulaLabel(f, ctx[c]);
+                if (strcmp(got, want[f][c]) != 0)
+                    Fail("T64(x) DeltaEFormulaLabel(%d, context %d) = \"%s\", expected \"%s\"", f, c, got, want[f][c]);
+                int depth = 0, minDepth = 0;
+                for (const char * p = got; *p; ++p)
+                {
+                    depth += ( *p == '(' ) - ( *p == ')' );
+                    if (depth < minDepth) minDepth = depth;
+                }
+                if (depth != 0 || minDepth < 0 || strchr(got, '[') || strchr(got, ']'))
+                    Fail("T64(x) DeltaEFormulaLabel(%d, context %d) = \"%s\": unbalanced parentheses or a bracket", f, c, got);
+            }
+        static const int bad[3] = { -1, 8, 99 };
+        for (int b = 0; b < 3; ++b)
+            for (int c = 0; c < 4; ++c)
+                if (strcmp(DeltaEFormulaLabel(bad[b], ctx[c]), "CIE2000") != 0)
+                    Fail("T64(x) DeltaEFormulaLabel(%d, context %d) = \"%s\", expected the CIE2000 fallback", bad[b], c, DeltaEFormulaLabel(bad[b], ctx[c]));
+        static const char * wantList[DE_FORMULA_COUNT] = {
+            "CIE76(uv)", "CIE76(ab)", "CIE94", "CIE2000", "CMC(1:1)",
+            "Recommended (CIE2000 / CIE76(uv) gray)", "dICtCp", "dE ITP" };
+        for (int f = 0; f < DE_FORMULA_COUNT; ++f)
+        {
+            const std::string e = DeltaEFormulaListEntry(f, "Recommended");
+            if (e != wantList[f])
+                Fail("T64(x) DeltaEFormulaListEntry(%d, \"Recommended\") = \"%s\", expected \"%s\"", f, e.c_str(), wantList[f]);
+        }
+        const std::string fr = DeltaEFormulaListEntry(5, "Recommand\xE9");
+        if (fr != "Recommand\xE9 (CIE2000 / CIE76(uv) gray)")
+            Fail("T64(x) DeltaEFormulaListEntry(5, French) = \"%s\"", fr.c_str());
+    }
 }
 
 static void RunT64()
@@ -13669,6 +13840,157 @@ static void RunT64()
     T64Itp::CheckSiteFunctions();
     T64Itp::CheckWhiteFreeTables();
     T64Itp::CheckWhiteIndependence();
+    T64Itp::CheckPrimaryTargetTable();
+    T64Itp::CheckPrimaryPQTarget();
+    T64Itp::CheckTargetWidgetSource();
+    T64Itp::CheckFormulaLabels();
+}
+
+//////////////////////////////////////////////////////////////////////////
+// T68 - which graded patches enter a dE average (libHCFR/DEAverageRule.h).
+//   (a) IsBlackTarget: no light in the target luminance, NaN included.
+//   (b) IsGraySeriesBlackSlot: the 0% slot of the gray scale and near black
+//       only (near white starts at a light gray; a free measure has no slot).
+//   (c) TargetCounts and (d) Counts, every combination, exact.
+//   (e) The 10-row patch list of the report (white, black, five grays, red,
+//       cyan, blue) with its per-column dE as the grid prints them: the black
+//       row is left out, so 9 rows count, average 31.1 / 9, maximum 13.5.
+//   (f) FigureAbsent: graded patches but none counted -> absent; nothing
+//       graded, or any patch counted -> not absent. Includes a list whose only
+//       measured patch is its black target.
+//////////////////////////////////////////////////////////////////////////
+#include "../../libHCFR/DEAverageRule.h"
+
+namespace T68Avg
+{
+    static void CheckBlackTarget()
+    {
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        struct { const char * what; double y; bool expect; } rows[] = {
+            { "zero",               0.0,    true },
+            { "negative zero",      -0.0,   true },
+            { "negative",           -1e-9,  true },
+            { "not a number",       nan,    true },
+            { "tiny light",         1e-12,  false },
+            { "half white",         0.5,    false },
+            { "white",              1.0,    false },
+            { "infinite",           inf,    false },
+        };
+        for (auto & r : rows)
+            if (DEAverageRule::IsBlackTarget(r.y) != r.expect)
+                Fail("T68(a) IsBlackTarget(%s) = %d, expected %d", r.what, !r.expect, r.expect);
+    }
+
+    static void CheckGrayBlackSlot()
+    {
+        struct { const char * what; bool startsAtBlack; int slot; bool expect; } rows[] = {
+            { "gray scale 0%",              true,  0,  true },
+            { "gray scale second slot",     true,  1,  false },
+            { "gray scale 100% of 11",      true,  10, false },
+            { "near white first slot",      false, 0,  false },
+            { "near white later slot",      false, 5,  false },
+            { "free measure (no slot)",     true,  -2, false },
+        };
+        for (auto & r : rows)
+            if (DEAverageRule::IsGraySeriesBlackSlot(r.startsAtBlack, r.slot) != r.expect)
+                Fail("T68(b) IsGraySeriesBlackSlot(%s) = %d, expected %d", r.what, !r.expect, r.expect);
+    }
+
+    static void CheckCounts()
+    {
+        struct { bool targetValid, blackTarget, expect; } trows[] = {
+            { true,  false, true },
+            { true,  true,  false },
+            { false, false, false },
+            { false, true,  false },
+        };
+        for (auto & r : trows)
+            if (DEAverageRule::TargetCounts(r.targetValid, r.blackTarget) != r.expect)
+                Fail("T68(c) TargetCounts(valid=%d, black=%d) = %d, expected %d",
+                     r.targetValid, r.blackTarget, !r.expect, r.expect);
+
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        struct { const char * what; bool targetValid; double dE; bool blackTarget; bool expect; } rows[] = {
+            { "graded patch",              true,  3.3, false, true },
+            { "perfect patch (dE 0)",      true,  0.0, false, true },
+            { "dE not a number",           true,  nan, false, false },
+            { "dE infinite",               true,  inf, false, false },
+            { "black target",              true,  3.3, true,  false },
+            { "black target, dE 0",        true,  0.0, true,  false },
+            { "no target",                 false, 3.3, false, false },
+        };
+        for (auto & r : rows)
+            if (DEAverageRule::Counts(r.targetValid, r.dE, r.blackTarget) != r.expect)
+                Fail("T68(d) Counts(%s) = %d, expected %d", r.what, !r.expect, r.expect);
+    }
+
+    static void CheckPatchListExample()
+    {
+        // target luminance: white 1, black 0, the five grays, red, cyan, blue
+        struct { double dE, targetY; } rows[] = {
+            { 0.2, 1.0 }, { 0.0, 0.0 }, { 13.5, 0.05 }, { 2.5, 0.2 }, { 3.6, 0.4 },
+            { 2.6, 0.6 }, { 2.0, 0.8 }, { 1.7, 0.2126 }, { 3.3, 0.7874 }, { 1.7, 0.0722 },
+        };
+        double sum = 0.0, maxv = 0.0;
+        int n = 0;
+        for (auto & r : rows)
+        {
+            if (!DEAverageRule::Counts(true, r.dE, DEAverageRule::IsBlackTarget(r.targetY)))
+                continue;
+            sum += r.dE;
+            if (r.dE > maxv)
+                maxv = r.dE;
+            n++;
+        }
+        if (n != 9)
+            Fail("T68(e) rows counted = %d, expected 9", n);
+        // 0.2 + 13.5 + 2.5 + 3.6 + 2.6 + 2.0 + 1.7 + 3.3 + 1.7 = 31.1
+        if (n > 0 && fabs(sum / n - 31.1 / 9.0) > 1e-12)
+            Fail("T68(e) average = %.12f, expected %.12f (31.1 / 9)", sum / n, 31.1 / 9.0);
+        if (maxv != 13.5)
+            Fail("T68(e) maximum = %.3f, expected 13.5", maxv);
+    }
+
+    static void CheckFigureAbsent()
+    {
+        struct { const char * what; int graded, counted; bool expect; } rows[] = {
+            { "nothing graded",                 0,  0,  false },
+            { "graded, none counted",           3,  0,  true },
+            { "one graded, none counted",       1,  0,  true },
+            { "all graded counted",             3,  3,  false },
+            { "some graded counted",            10, 9,  false },
+        };
+        for (auto & r : rows)
+            if (DEAverageRule::FigureAbsent(r.graded, r.counted) != r.expect)
+                Fail("T68(f) FigureAbsent(%s) = %d, expected %d", r.what, !r.expect, r.expect);
+
+        // A patch list whose only measured patch is its black target (dE 0.4):
+        // one graded, none counted, so the figure is absent.
+        struct { double dE, targetY; } list[] = { { 0.4, 0.0 } };
+        int graded = 0, counted = 0;
+        for (auto & r : list)
+        {
+            graded++;
+            if (DEAverageRule::Counts(true, r.dE, DEAverageRule::IsBlackTarget(r.targetY)))
+                counted++;
+        }
+        if (graded != 1 || counted != 0)
+            Fail("T68(f) black-only list: graded %d counted %d, expected 1 and 0", graded, counted);
+        if (!DEAverageRule::FigureAbsent(graded, counted))
+            Fail("T68(f) black-only list: figure not absent");
+    }
+}
+
+static void RunT68()
+{
+    printf("T68 dE average: which patches count...\n");
+    T68Avg::CheckBlackTarget();
+    T68Avg::CheckGrayBlackSlot();
+    T68Avg::CheckCounts();
+    T68Avg::CheckPatchListExample();
+    T68Avg::CheckFigureAbsent();
 }
 
 #include "../../libHCFR/SweepShownRule.h"
@@ -13915,6 +14237,7 @@ int main(int argc, char* argv[])
     RunT62();
     RunT63();
     RunT64();
+    RunT68();
     RunT71();
 
     if (g_failures)

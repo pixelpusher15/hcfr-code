@@ -122,23 +122,51 @@ enum DEItpRefKind
 //   PQ HDR10:      gray and profile - yes;
 //                  saturation - automatic generator only;
 //                  color checker - automatic generator, not a Mascior HDR set;
-//                  primaries - automatic generator and a diffuse-white-anchored
-//                  standard (or the white column);
+//                  primaries - automatic generator and a primary whose PQ
+//                  target is established (primaryDiffuseAnchored, from
+//                  DEItpPrimaryTargetKnown);
 //                  free measures matched to a primary - no.
 // Why, under the rule of DeltaEITPNitsFromDEArgs (reference * YWhite /
-// YWhiteRef): in PQ the saturation, color checker and profile references are
-// raw 1.0 = 10000 cd/m2 rescaled by 10000/tm (tm = the tone-mapped diffuse
-// white) with YWhiteRef = YWhite/tm, or by 10000/YWhite with YWhiteRef = 1, so
-// both land on raw * 10000; the gray target is entered as target/YWhite; a
-// diffuse-anchored primary is diffuse-white relative with YWhiteRef = W/tm, so
-// it lands on relative * tm. The manual generator's branches (fixed 105.9564,
-// 92.254965 and 94.37844 conventions), the Mascior sets (* 100 against the
-// gray top), the non-anchored primaries (94.37844/tm) and a free measure's
-// primary (diffuse relative times the peak gray white) do not reduce to the
-// PQ target, so they are not shown.
+// YWhiteRef) and, in PQ, the whites of DEItpSpendWhites: in PQ the saturation,
+// color checker and profile references are raw 1.0 = 10000 cd/m2 rescaled by
+// 10000/tm (tm = the tone-mapped diffuse white), so they land on raw * 10000;
+// the gray target is entered as target/YWhite; a primary is its luminance
+// share (white = 1) of the diffuse-white code it is driven at, so it lands on
+// share * tm (see DEItpPrimaryTargetKnown). The manual generator's branches
+// (fixed 105.9564, 92.254965 and 94.37844 conventions), the Mascior sets
+// (* 100 against the gray top) and a free measure's primary (diffuse relative
+// times the peak gray white) do not reduce to the PQ target, so they are not
+// shown.
 // manualGenerator: the manual generator is in use AND the site spends a
-// manual-generator (DVD) normalisation branch for it.
+// manual-generator (DVD) normalization branch for it. primaryDiffuseAnchored:
+// the primary's PQ target is its share times the tone-mapped diffuse white
+// (DEItpPrimaryTargetKnown).
 bool DEItpReferenceKnown ( int kind, bool pqHdr10, bool manualGenerator, bool masciorCC, bool primaryDiffuseAnchored );
+
+// Whether a primaries-page column's PQ target is its reference's luminance
+// share times the tone-mapped diffuse white tm (so dE ITP's reference lands on
+// it through DEItpSpendWhites): CMeasure::BuildPrimarySecondaryColors drives
+// every primary and secondary of a plain standard as pure channels at the
+// 50.22831% code (PrimaryPatchIRELevel), the code TmDiffuseWhiteNits evaluates,
+// and GetRefPrimary/GetRefSecondary return the analog color relative to white
+// = 1 (WireModeledPrimaryReference keeps the analog color in PQ), so the
+// display's target for it is share * getL_EOTF(that code) * 100 = share * tm,
+// tone mapping and the diffuse white shift included. That holds for every
+// standard except: HDTVa (3), whose primaries are its 75%-style wire codes and
+// whose prime white is measured at 75%; HDTVb (4), whose primaries are wire
+// codes (its white, nCol 7, is driven at the diffuse code: established); CC6
+// (11), unused and built by the special-mode path. colorStandard is a
+// ColorStandard (libHCFR/Color.h); nCol 1..8, 7 = the white column.
+bool DEItpPrimaryTargetKnown ( int colorStandard, int nCol );
+
+// Where the target widget (Controls/TargetWnd) takes its dE from. Formulas
+// 0-6, as it always has: the RGB levels pane's value when it is positive,
+// else the plain xy formula (CColor::GetDeltaE(CColor), GetOldDeltaE) against
+// the current target. dE ITP: the levels pane's figure when it has one
+// (levelsHasFigure, CRGBLevelWnd::m_bDEFigure), else none - never the plain
+// fallback, which is not a dE ITP.
+enum DETargetSource { DE_TARGET_LEVELS = 0, DE_TARGET_PLAIN_FALLBACK = 1, DE_TARGET_NONE = 2 };
+int DETargetWidgetSource ( int dE_form, bool levelsHasFigure, double levelsValue );
 
 // The kind of reference a measures-grid page (CMainView m_displayMode) hands
 // its dE: 0/3/4 gray scale, near black, near white; 1 primaries; 5..10

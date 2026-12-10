@@ -78,6 +78,9 @@
     <ClCompile Include="..\DeltaEITP.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\DeltaEFormulaLabel.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\ArchiveExtension.h">
@@ -158,7 +161,13 @@
     <ClInclude Include="..\DeltaEITP.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="..\DeltaEFormulaLabel.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="..\SummarySources.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\DEAverageRule.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
