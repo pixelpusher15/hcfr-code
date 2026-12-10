@@ -279,6 +279,16 @@ void CMeasuresHistoView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 	
 	GetDocument()->ComputeGammaAndOffset(&Gamma, &Offset, 3, 1, nsize,false);
 	CColor			refColor = GetColorReference().GetWhite();
+
+	// A free measure judged as a color takes the measures grid's whites
+	// (UpdateGrid case 2 and GetItemText): the gray scale's white, else the
+	// target peak, against a reference with white at Y = 1, on GetItemText's
+	// basis (the transport for UHDTV3/4, Rec.709 for HDTVa/b).
+	const CColor	gsWhite = GetDocument()->GetMeasure()->GetGrayScaleWhite();
+	const double	YWhiteColor = gsWhite.isValid() ? gsWhite[1] : GetConfig()->m_TargetMaxL;
+	const CColorReference cRefColor = GetColorReference();
+	const CColorReference bRefColor = ( cRefColor.m_standard == UHDTV3 || cRefColor.m_standard == UHDTV4 ) ? ContainerTransportReference ( cRefColor )
+									: ( cRefColor.m_standard == HDTVa || cRefColor.m_standard == HDTVb ) ? CColorReference ( HDTV ) : cRefColor;
 	
 	for (i=nStart, j=0; i<nEnd; i++, j++)
 	{
@@ -294,6 +304,9 @@ void CMeasuresHistoView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 		// the per-patch white (m_dE_gray 0) is a local: written into YWhite it was
 		// loop-carried into the next patch's reference (as rgbhistoview fixed)
 		double YWhitePatch = YWhite;
+		// The one free-measures rule (CMeasure::GetFreeMeasureReference); see
+		// the dE point below. A white-balance reading takes no level at all.
+		const FreeMeasureReference freeRef = GetDocument()->GetMeasure()->GetFreeMeasureReference ( reading );
 		//check for GS measurement
 		if (GetDocument()->GetMeasure()->GetGray(0).isValid()) 
 		{
@@ -333,7 +346,9 @@ void CMeasuresHistoView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
 			}
 			//RGB plots now include luminance offset when grayscale dE handling includes it
 			double fact;
-			if ( GetConfig ()->m_dE_gray == 0 )
+			if ( freeRef.kind == FREE_REF_WHITE_BALANCE )
+				fact = 1.0;		// at its own luminance: tint only, no column level
+			else if ( GetConfig ()->m_dE_gray == 0 )
 			{
 				// Use actual gray luminance as correct reference (absolute)
 	    		YWhitePatch = aColor [ 2 ];
@@ -361,10 +376,28 @@ void CMeasuresHistoView::OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint)
         //don't know reference Y so use old dE formula here
 		//m_graphCtrl2.AddPoint(m_deltaEGraphID, j, GetDocument()->GetMeasure()->GetMeasurement(i).GetDeltaE(GetColorReference().GetWhite())); //stick with chromiticity only dE
 		//new
-		if (GetDocument()->GetMeasure()->GetGray(0).isValid())
-			m_graphCtrl2.AddPoint(m_deltaEGraphID, j, reading.GetDeltaE(YWhitePatch, refColor, 1.0, GetColorReference(), GetConfig()->m_dE_form, true, GetConfig()->gw_Weight));
-		else
-			m_graphCtrl2.AddPoint(m_deltaEGraphID, j, reading.GetDeltaE(GetColorReference().GetWhite())); //GS has not been run
+		// The one free-measures rule (CMeasure::GetFreeMeasureReference), the
+		// measures grid's: a gray is judged against the gray target above, at
+		// its stamped level (ReadingGrayProp; the tracked column's level only
+		// for a reading with no stamped level); a color against its own
+		// reference, as the grid's dE cell for it; a reading with no
+		// reference (stamped as not displayed off the white, or matching
+		// nothing) gets no dE point, as the grid prints no dE for it. A
+		// white-balance reading (not displayed, near the white) gets the
+		// grid's chromaticity-only figure: the white at its own luminance, no
+		// level from the tracked column or anywhere else.
+		if ( freeRef.kind == FREE_REF_GRAY )
+		{
+			if (GetDocument()->GetMeasure()->GetGray(0).isValid())
+				m_graphCtrl2.AddPoint(m_deltaEGraphID, j, reading.GetDeltaE(YWhitePatch, refColor, 1.0, GetColorReference(), GetConfig()->m_dE_form, true, GetConfig()->gw_Weight));
+			else
+				m_graphCtrl2.AddPoint(m_deltaEGraphID, j, reading.GetDeltaE(GetColorReference().GetWhite())); //GS has not been run
+		}
+		else if ( freeRef.kind == FREE_REF_WHITE_BALANCE )
+			m_graphCtrl2.AddPoint(m_deltaEGraphID, j, reading.GetDeltaE(YWhiteColor, WhiteBalanceReference ( GetColorReference().GetWhite(), Y, YWhiteColor ), 1.0, GetColorReference(), GetConfig()->m_dE_form, true, GetConfig()->m_GammaOffsetType == 5 ? 3 : GetConfig()->gw_Weight));
+		else if ( freeRef.kind == FREE_REF_COLOR
+				  && GetDocument()->GetMeasure()->IsDEFigureShown ( DEItpKindForDisplayMode ( 2, false ), i + 1, true ) )
+			m_graphCtrl2.AddPoint(m_deltaEGraphID, j, reading.GetDeltaE(YWhiteColor, freeRef.reference, 1.0, bRefColor, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5 ? 3 : GetConfig()->gw_Weight));
 				
 		if(colorTemp > 1500 && colorTemp < 12000)
 			m_graphCtrl3.AddPoint(m_ColorTempGraphID, j, colorTemp);

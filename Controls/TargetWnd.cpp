@@ -56,6 +56,7 @@ CTargetWnd::CTargetWnd()
 	m_deltax=0.0;
 	m_deltay=0.0;
 	m_deltaE=-1.0;
+	m_bFreeNoReference = false;
 	m_clr = RGB(0,0,0);
 	m_pRefColor = NULL;
     m_pDocument = NULL;
@@ -105,7 +106,28 @@ void CTargetWnd::Refresh(BOOL m_b16_235, int minCol, int nSize, int m_DisplayMod
 		// m_testClr is the patch the sweep for this mode sends for column minCol,
 		// at full precision: the test window shows it and the continuous and single
 		// measures send it on, so it is built by the sweeps' own code.
-		if (minCol > 0)
+		bool bFreeNoReference = false;
+		if ( m_DisplayMode == 2 )
+		{
+			// A free measure (#304): the target is the reference the measures
+			// grid gives the selected reading (CMeasure::GetFreeMeasureReference),
+			// the white for a gray and for a white-balance reading (centered on
+			// the white with its dot and dx/dy offsets; its dE is the levels
+			// pane's chromaticity-only figure), its color reference for a color. With none
+			// there is no dE figure and no xy offsets (bFreeNoReference, below):
+			// offsets from the white would judge the reading as a gray. A free measure
+			// stands for no patch: m_testClr is left as it is and the test
+			// window is not repainted.
+			FreeMeasureReference freeRef;
+			if ( pDoc && m_pRefColor->isValid() )
+				freeRef = pDoc->GetMeasure()->GetFreeMeasureReference ( *m_pRefColor );
+			if ( freeRef.kind == FREE_REF_COLOR )
+				centerXYZ = freeRef.reference.GetXYZValue();
+			else
+				centerXYZ = GetColorReference().GetWhite();
+			bFreeNoReference = ( freeRef.kind == FREE_REF_NONE );
+		}
+		else if (minCol > 0)
 		{
 			ColorRGBDisplay	GenColors [MAX_USER_CC_PATCH_SIZE + 10];
 
@@ -229,7 +251,7 @@ void CTargetWnd::Refresh(BOOL m_b16_235, int minCol, int nSize, int m_DisplayMod
 		BOOL		bDisplayColor = GetConfig () -> m_bDisplayTestColors
 						&& ! ( IsMeasureSweepActive () && pDoc && pDoc -> GetGenerator () && pDoc -> GetGenerator () -> PaintsTestColorWnd () );
 
-		if (bDisplayColor && target <= TARGET_ALL)
+		if (bDisplayColor && target <= TARGET_ALL && m_DisplayMode != 2)
 			( (CMainFrame *) ( AfxGetApp () -> m_pMainWnd ) ) ->m_wndTestColorWnd.SetTestColor ( m_testClr, m_b16_235 );
 		
 		if (target >= TARGET_ALL)
@@ -243,6 +265,12 @@ void CTargetWnd::Refresh(BOOL m_b16_235, int minCol, int nSize, int m_DisplayMod
 			m_deltay = (aColor[1]-centerxyY[1])/centerxyY[1];
 
 			UpdateDeltaE();
+			// A free measure with no reference: no dE figure (no current read,
+			// trail, dE chip or ring note), as for dE ITP without one, and no xy
+			// offsets chip (OnPaint), which would be measured from the white.
+			m_bFreeNoReference = bFreeNoReference;
+			if ( bFreeNoReference )
+				m_deltaE = -1.0;
 
 			// Trail bookkeeping: a new target (patch, mode or reference change)
 			// starts a fresh trail; a moved reading appends to it.
@@ -351,7 +379,8 @@ void CTargetWnd::OnPaint()
 	// No dE figure (dE ITP with none from the RGB levels pane, UpdateDeltaE):
 	// the ring scale stays, with no current read, trail, dE chip or ring note -
 	// their distance and text would be a dE. The xy offset chip, which is not
-	// a dE, is drawn.
+	// a dE, is drawn - except for a free measure with no reference
+	// (m_bFreeNoReference), which has no target to be offset from.
 	const bool bNoDEFigure = ( m_deltaE < 0.0 );
 
 	// Current read on the ring scale: direction = xy cast direction,
@@ -437,8 +466,11 @@ void CTargetWnd::OnPaint()
 		Gdiplus::Color nFill   = bDark ? Gdiplus::Color(255, 42, 42, 42)    : Gdiplus::Color(255, 255, 255, 255);
 		Gdiplus::Color nBorder = bDark ? Gdiplus::Color(255, 72, 72, 72)    : Gdiplus::Color(255, 205, 207, 213);
 		Gdiplus::Color nText   = bDark ? Gdiplus::Color(255, 215, 215, 215) : Gdiplus::Color(255, 70, 74, 80);
-		swprintf_s(buf, 64, L"dx %+.1f%%   dy %+.1f%%", m_deltax * 100.0, m_deltay * 100.0);
-		DrawStatChip(g, chipFont, buf, xRight - wChip - 6.0f, yBottom, nFill, nBorder, nText);
+		if ( !m_bFreeNoReference )
+		{
+			swprintf_s(buf, 64, L"dx %+.1f%%   dy %+.1f%%", m_deltax * 100.0, m_deltay * 100.0);
+			DrawStatChip(g, chipFont, buf, xRight - wChip - 6.0f, yBottom, nFill, nBorder, nText);
+		}
 
 		// ring formula note, plain muted text (localized prefix); none without a figure
 		if ( !bNoDEFigure )

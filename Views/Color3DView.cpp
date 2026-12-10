@@ -111,10 +111,6 @@ static const int kGamutN = 12;
 // Above this many points the orbs drop to the smaller radius.
 static const size_t kOrbDenseThreshold = 4000;
 
-// Chromaticity distance under which a free measurement is auto-matched to the
-// white/primary/secondary reference (mirrors the measures grid convention).
-static const double kChromaMatch = 0.05;
-
 // Fill a buffer with a repeated value via doubling memcpy -- far faster than an
 // element loop for the multi-megabyte per-frame clears.
 template <typename T>
@@ -536,7 +532,8 @@ static double GridGrayWhiteY( CMeasure * pM )
 // the mode-1 black compensation. blackRef is the black the grid feeds
 // getL_EOTF: near-black passes its own first patch, the others the on/off black.
 // valx is the patch's gray level, 0..1: CMeasure::GetGrayReadingProp, its
-// stamped drive or else its slot on the current grid, as the grid uses.
+// stamped drive or else its slot on the current grid, as the grid uses; for a
+// free measure, its stamped drive (ReadingWireGrayProp) only.
 static double GridGrayTargetRatio( CMeasure * pM, double valx, const CColor & blackRef,
 								   double gsWhiteY, double gammaOffset )
 {
@@ -2207,6 +2204,9 @@ void C3DColorView::AppendNewFreeMeasures()
 	double whiteY = SceneDiffuseWhiteY( pMeasure );
 	const double gsWhiteY = GridGrayWhiteY( pMeasure );
 	const int    dEgray   = GetConfig()->m_dE_gray;
+	const double markPerGrid = ( whiteY > 0.0 ) ? gsWhiteY / whiteY : 1.0;   // as in BuildScene
+	double gammaOffset = 0.0;           // BuildScene's gray offset, fitted on first need
+	bool   bGammaOffsetDone = false;
 
 	// ACTIVE white, like BuildScene's wChroma: this classifies a free measure as
 	// near-neutral and supplies the gray target, so it follows the user's white
@@ -2222,37 +2222,78 @@ void C3DColorView::AppendNewFreeMeasures()
 		wchar_t lbl[48];
 		swprintf( lbl, 48, L"Measurement #%d", i + 1 );
 
-		if ( c.GetDeltaxy( wRef, ref ) < kChromaMatch )
+		// The one free-measures rule (CMeasure::GetFreeMeasureReference), the
+		// measures grid's: a stamped gray or an unstamped white match is graded
+		// as a gray; a stamped color against the reference of its own stimulus;
+		// an unstamped reading against the 100% primary or secondary it matches;
+		// anything else gets no target.
+		const FreeMeasureReference freeRef = pMeasure->GetFreeMeasureReference( c );
+		if ( freeRef.kind == FREE_REF_GRAY )
 		{
-			// A near-neutral free measure is graded as a grayscale patch (the
-			// grid takes its "m_displayMode == 2 && isGS" branch), so it follows
-			// the m_dE_gray convention. It must NOT be compared against white at
+			// A gray free measure is graded as a grayscale patch (the grid takes
+			// its "m_displayMode == 2 && isGS" branch), so it follows the
+			// m_dE_gray convention. It must NOT be compared against white at
 			// Y = 1.0: that reports dE ~= 100 - L* for anything dark.
-			// A free measure has no stimulus level, so there is no meaningful
-			// "w/ gamma" target -- the grid reads a stale x there. Both dE_gray
-			// 1 and 2 therefore use the perfect-gamma (measured Y) target.
+			// A reading whose stamp places its gray level (ReadingWireGrayProp,
+			// the level the grid's ReadingGrayProp reads first) gets the
+			// grayscale points' targets: with dE_gray 1 ("w/ gamma") the curve's
+			// luminance at that level, through GridGrayTargetRatio with the
+			// grid's gray white, gray scale black and gamma offset; with dE_gray
+			// 2 or dE ITP the perfect-gamma (measured Y) target. An unstamped
+			// reading has no stimulus level of its own - the grid gives it its
+			// column's slot on the gray grid - so both dE_gray 1 and 2 keep the
+			// perfect-gamma target for it.
+			double measRatio = whiteY   > 0.0 ? c[1] / whiteY   : c[1];   // marker: scene white
+			double deRatio   = gsWhiteY > 0.0 ? c[1] / gsWhiteY : c[1];   // dE: grid gray white
+			double markRatio = measRatio;
+			double stampedProp = 0.0;
+			const bool bStampedLevel = ReadingWireGrayProp( c, &stampedProp );
+			if ( bStampedLevel && dEgray == 1 )
+			{
+				// The grayscale block's offset (BuildScene): fitted only for the
+				// power-law modes with "w/ gamma"; computed once per call.
+				if ( !bGammaOffsetDone )
+				{
+					const int nGray = pMeasure->GetGrayScaleSize();
+					double gammaOpt = 2.2;
+					if ( nGray > 0 && GetConfig()->m_GammaOffsetType < 4 )
+						pDoc->ComputeGammaAndOffset( &gammaOpt, &gammaOffset, 1, 1, nGray, false );
+					bGammaOffsetDone = true;
+				}
+				const double gridRatio = GridGrayTargetRatio( pMeasure, stampedProp, pMeasure->GetGrayScaleBlack(),
+															  gsWhiteY, gammaOffset );
+				deRatio   = gridRatio;
+				markRatio = gridRatio * markPerGrid;
+			}
 			CColor dET, markT;
 			double ywForDE = gsWhiteY;
 			if ( dEgray > 0 || GetConfig()->m_dE_form == 5 )
-				dET.SetxyYValue( wc[0], wc[1], gsWhiteY > 0.0 ? c[1] / gsWhiteY : c[1] );
+				dET.SetxyYValue( wc[0], wc[1],
+								 ( dEgray == 2 || GetConfig()->m_dE_form == 5 ) ? ( gsWhiteY > 0.0 ? c[1] / gsWhiteY : c[1] )
+																				: deRatio );
 			else
 			{
 				dET.SetxyYValue( wc[0], wc[1], 1.0 );   // chroma-only: luminance cancels
 				ywForDE = c[1];
 			}
-			markT.SetxyYValue( wc[0], wc[1], whiteY > 0.0 ? c[1] / whiteY : c[1] );
+			markT.SetxyYValue( wc[0], wc[1], markRatio );
 			AppendMeasure( c, whiteY, ref, dET, markT, true, ywForDE, lbl, SRC_FREE, i );
 			continue;
 		}
-
-		CColor refC = noDataColor;
-		for ( int k = 0; k < 3 && !refC.isValid(); k++ )
+		if ( freeRef.kind == FREE_REF_WHITE_BALANCE )
 		{
-			if ( c.GetDeltaxy( pMeasure->GetRefPrimary( k ), ref ) < kChromaMatch )
-				refC = pMeasure->GetRefPrimary( k );
-			else if ( c.GetDeltaxy( pMeasure->GetRefSecondary( k ), ref ) < kChromaMatch )
-				refC = pMeasure->GetRefSecondary( k );
+			// A white-balance reading (not displayed, near the white): no
+			// level, stamped or from its column, and no gamma/EOTF target in
+			// any dE_gray setting - the white at its own luminance, so its dE
+			// is the chromaticity error alone (the grid's figure) and its
+			// marker sits at its own luminance.
+			const CColor dET = WhiteBalanceReference( wRef, c[1], gsWhiteY );
+			const CColor markT = WhiteBalanceReference( wRef, c[1], whiteY );
+			AppendMeasure( c, whiteY, ref, dET, markT, true, gsWhiteY, lbl, SRC_FREE, i );
+			continue;
 		}
+
+		CColor refC = ( freeRef.kind == FREE_REF_COLOR ) ? freeRef.reference : noDataColor;
 		// refC stays invalid when nothing matches: no recognisable target, so
 		// AppendMeasure gives the point no target and no dE at all.
 		AppendMeasure( c, whiteY, ref, refC, refC, false, whiteY, lbl, SRC_FREE, i );

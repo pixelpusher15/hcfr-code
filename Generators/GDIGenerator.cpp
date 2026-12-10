@@ -5212,9 +5212,10 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 	// which matches the full-range packet's matrix. Both for the container of the packet the
 	// engage sent (the record's container: the reference's at that engage - the codes above are
 	// computed for the active reference, and Init re-arms when its container changed), with that
-	// container's matrix or Kr, Kb. No wire record is made on this
-	// path (none is on the normal Murideo path either): a 12-bit YCbCr tunnel pixel is not the
-	// RGB code a CColorWireSetup states, so the readings carry realDrive false (WireSetup.h).
+	// container's matrix or Kr, Kb. A patch sent on this path is recorded as displayed with its
+	// codes unknown, as madVR and Chromecast record theirs (WireSetup.h): a 12-bit YCbCr tunnel
+	// pixel is not the RGB code a CColorWireSetup states, so no bits, range or codes are stated.
+	// The normal Murideo path records the RGB codes it sends (below).
 	// Engaged or not is decided by the CONFIGURED device, not by whatever the port has open
 	// now: a serial port that failed to open on the first try must not turn a patch for an
 	// engaged device into a normal-mode patch after Retry.
@@ -5341,8 +5342,8 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 	if (!sent)
 		return FALSE;		// stop the sequence rather than measure a stale patch
 
-	// A DV tunnel pixel is not the RGB code a CColorWireSetup states (see the DV note above):
-	// no record, so those readings keep realDrive false.
+	// Wire-setup record (WireSetup.h), on either path only now that the patch was sent (a
+	// failed send returned above, leaving DisplayRGBColor's invalidation in place).
 	if (!dv)
 	{
 		s_muriPatchUp = true;	// on screen until a run-end black replaces it (MuriRunEndBlack)
@@ -5360,6 +5361,19 @@ BOOL CGDIGenerator::DisplayRGBColorMurideo( const ColorRGBDisplay& clr, bool /*f
 		wire.wireCode[0] = r;
 		wire.wireCode[1] = g;
 		wire.wireCode[2] = b;
+		const double stim[3] = { clr[0], clr[1], clr[2] };
+		WireDisplayRecord::Record ( stim, wire );
+	}
+	else
+	{
+		// Dolby Vision: the tunnel patch for exactly this stimulus was sent (sent counts an
+		// unacknowledged send as shown, as on the normal path). A tunnel
+		// pixel is not the RGB code a CColorWireSetup states (see the DV note above), so, as
+		// for madVR and Chromecast, the record says displayed with the bits, HCFR's encoding
+		// and the codes unknown.
+		CColorWireSetup wire;
+		wire.generatorId = WIRE_GENERATOR_GDI;
+		wire.outputMode = (s_muriModel == 1) ? DISPLAY_SIXG : DISPLAY_MURIDEO;
 		const double stim[3] = { clr[0], clr[1], clr[2] };
 		WireDisplayRecord::Record ( stim, wire );
 	}

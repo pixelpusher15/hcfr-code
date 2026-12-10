@@ -114,6 +114,7 @@
     <ClCompile Include="..\PrimarySet.cpp" />
     <ClCompile Include="..\DeltaEITP.cpp" />
     <ClCompile Include="..\DeltaEFormulaLabel.cpp" />
+    <ClCompile Include="..\StampReference.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\ArchiveExtension.h" />
@@ -144,6 +145,7 @@
     <ClInclude Include="..\PrimarySet.h" />
     <ClInclude Include="..\DeltaEITP.h" />
     <ClInclude Include="..\DeltaEFormulaLabel.h" />
+    <ClInclude Include="..\StampReference.h" />
     <ClInclude Include="..\SummarySources.h" />
     <ClInclude Include="..\DEAverageRule.h" />
   </ItemGroup>

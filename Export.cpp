@@ -2007,9 +2007,11 @@ bool CExport::SaveGrayScaleSheet()
 
 	Rows.RemoveAll();
 	Rows.Add(bIRE ? "IRE" : GetConfig()->m_PercentGray);
+	// Each reading's level as the grid's column label gives it: its stamped
+	// drive, else slot j on the current grid (CMeasure::GetGrayReadingLevel).
 	for(j=0;j<size;j++)
 	{
-		Rows.Add((float)(m_pDoc->GetMeasure()->GetGrayPercent ( j, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235())));
+		Rows.Add((float)(m_pDoc->GetMeasure()->GetGrayReadingLevel ( GRAY_SERIES_GRAYSCALE, j )));
 	}
 	result&=graySS.AddRow(Rows,rowNb,m_doReplace);
 	rowNb++;
@@ -2115,7 +2117,8 @@ bool CExport::SaveGrayScaleSheet()
 		}
 		if ( GetConfig ()->m_dE_gray > 0 || GetConfig ()->m_dE_form == 5 )
 		{
-		    double x = m_pDoc->GetMeasure()->GetGrayPercent ( j, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235() );
+			// The reading's level as the grid's reference takes it: its stamped
+			// drive, else slot j on the current grid (CMeasure::GetGrayReadingProp).
             double valy;
 			CColor White = m_pDoc -> GetMeasure () -> GetGrayScaleWhite();
 			CColor Black = m_pDoc -> GetMeasure () -> GetGrayScaleBlack();
@@ -2123,13 +2126,13 @@ bool CExport::SaveGrayScaleSheet()
 			if (GetConfig()->m_colorStandard == sRGB) mode = 99;
 			if (  (mode >= 4) )
 			{
-				double valx = GrayLevelToGrayProp(x, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235());
+				double valx = m_pDoc->GetMeasure()->GetGrayReadingProp ( GRAY_SERIES_GRAYSCALE, j );
 				valy = getL_EOTF(valx, White, Black, GetConfig()->m_GammaRel, GetConfig()->m_Split, mode, GetConfig()->m_DiffuseL, GetConfig()->m_MasterMinL, GetConfig()->m_MasterMaxL, GetConfig()->m_TargetMinL, GetConfig()->m_TargetMaxL,GetConfig()->m_useToneMap, FALSE, GetConfig()->m_TargetSysGamma, GetConfig()->m_BT2390_BS, GetConfig()->m_BT2390_WS, GetConfig()->m_BT2390_WS1);
 //				valy = min(valy, GetConfig()->m_TargetMaxL);
 			 }
 			 else
 			 {
-				double valx=(GrayLevelToGrayProp(x, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235())+Offset)/(1.0+Offset);
+				double valx=(m_pDoc->GetMeasure()->GetGrayReadingProp ( GRAY_SERIES_GRAYSCALE, j )+Offset)/(1.0+Offset);
 				valy=pow(valx, GetConfig()->m_useMeasuredGamma?(GetConfig()->m_GammaAvg):(GetConfig()->m_GammaRef));
 				if (mode == 1) //black compensation target
 					valy = (Black.GetY() + ( valy * ( YWhite - Black.GetY() ) )) / YWhite;
@@ -2612,11 +2615,14 @@ bool CExport::SaveSaturationSheet()
 	return result;
 }
 
-// Near black (bNearWhite false) or near white. The levels are the ones the sweeps
-// send (MeasureNearBlackScale / MeasureNearWhiteScale) and the views plot: near black
-// index i*(PQ ? 2 : 1), near white m_NearWhiteClipCol - size + i, on the 101-step
-// grid, through ArrayIndexToGrayLevel with the current round-down, bit depth and
-// range. The same level is the fallback stimulus (neutral, R = G = B).
+// Near black (bNearWhite false) or near white. The level row is each reading's own
+// level, the one the near black / near white charts plot and the grid's reference
+// cells use (CMeasure::GetGrayReadingLevel): its stamped drive, else the slot the
+// sweeps send (MeasureNearBlackScale / MeasureNearWhiteScale) - near black index
+// i*(PQ ? 2 : 1), near white m_NearWhiteClipCol - size + i, on the 101-step grid,
+// through ArrayIndexToGrayLevel with the current round-down, bit depth and range.
+// That slot level is the fallback stimulus (neutral, R = G = B) for a reading
+// without a captured one.
 bool CExport::SaveLevelsSheet(bool bNearWhite)
 {
 	CRowArray Rows;
@@ -2659,8 +2665,8 @@ bool CExport::SaveLevelsSheet(bool bNearWhite)
 	{
 		int nCol = bNearWhite ? ( (int)pMeasure->m_NearWhiteClipCol - size + j )
 		                      : ( j * ( GetConfig()->m_GammaOffsetType == 5 ? 2 : 1 ) );
-		level[j] = ArrayIndexToGrayLevel(nCol, 101, GetConfig()->m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235());
-		stim[j] = ColorRGBDisplay(level[j]);
+		level[j] = pMeasure->GetGrayReadingLevel ( bNearWhite ? GRAY_SERIES_NEAR_WHITE : GRAY_SERIES_NEAR_BLACK, j );
+		stim[j] = ColorRGBDisplay(ArrayIndexToGrayLevel(nCol, 101, GetConfig()->m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235()));
 		colors[j] = bNearWhite ? pMeasure->GetNearWhite(j) : pMeasure->GetNearBlack(j);
 	}
 

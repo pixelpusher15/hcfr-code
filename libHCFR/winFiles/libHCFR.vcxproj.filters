@@ -81,6 +81,9 @@
     <ClCompile Include="..\DeltaEFormulaLabel.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\StampReference.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\ArchiveExtension.h">
@@ -162,6 +165,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\DeltaEFormulaLabel.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\StampReference.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\SummarySources.h">

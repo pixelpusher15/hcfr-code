@@ -55,6 +55,7 @@
 #include "BlackOverrideRule.h"
 #include "PatchSetPairing.h"
 #include "ComparatorCodeGrid.h"
+#include "StampReference.h"
 #include <math.h>
 #include <algorithm>
 #include <vector>
@@ -1500,12 +1501,15 @@ static CodeLevels CodeLevelsFor(int bits)
 }
 
 // The grid the comparator prints both its Measure and its Reference codes on:
-// the selected reading's own (ComparatorCodeGrid.h).
+// the selected reading's own - its list's, else the one its wire stamp says it
+// was driven on, else the generator's (ComparatorCodeGrid.h).
 static ComparatorCodeGrid::Grid SelectedReadingCodeGrid(const CColor & aReading)
 {
 	const bool hasProv = aReading.HasProvenance();
 	const CColorProvenance prov = hasProv ? aReading.GetProvenance() : CColorProvenance();
+	const CColorWireSetup wire = aReading.GetWireSetup();	// the defaults (realDrive false) when none
 	return ComparatorCodeGrid::ForReading ( hasProv, prov.srcBits, prov.srcRange,
+		wire.realDrive, wire.wireBits, wire.encodingRange,
 		GetConfig()->GetUse10bitLevels() != FALSE, GetConfig()->GetProfileInt("GDIGenerator","RGB_16_235",0) != 0 );
 }
 
@@ -1539,7 +1543,10 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 
 		if (m_displayMode == 2)
 		{
-			m_RGBLevels.Refresh(last_Col + 1, last_Display, size);
+			// A free measure (#304): the selected column, judged by the
+			// free-measures rule (CMeasure::GetFreeMeasureReference), not as a
+			// column of the page shown before (last_Col / last_Display).
+			m_RGBLevels.Refresh(minCol, 2, size);
 		}
 		else
 		{
@@ -1560,13 +1567,12 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 		target_Size = size;
 		if (m_displayMode == 2)
 		{
+			// The target judges the selected free measure (mode 2, its column).
+			// Selecting one leaves the test window alone: a free measure stands
+			// for no patch. During a measure the test window keeps what it did.
+			m_Target.Refresh(GetDocument()->GetGenerator()->m_b16_235,  minCol, GetDocument()->GetMeasure()->GetMeasurementsSize(), 2, GetDocument(), CTargetWnd::TARGET_TARGET);
 			if (inMeasure)
-			{
-				m_Target.Refresh(GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_TARGET);
 				m_Target.Refresh(GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_TESTWINDOW);
-			}
-			else
-				m_Target.Refresh(GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_ALL);
 		}
 		else
 			m_Target.Refresh(GetDocument()->GetGenerator()->m_b16_235,  last_minCol, size, m_displayMode, GetDocument(), CTargetWnd::TARGET_ALL);
@@ -1717,13 +1723,10 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 
 					if (m_displayMode == 2)
 					{
+						// the selected free measure, as m_Target above
+						( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  minCol, GetDocument()->GetMeasure()->GetMeasurementsSize(), 2, GetDocument(), CTargetWnd::TARGET_TARGET);
 						if (inMeasure)
-						{
-							( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_TARGET);
 							( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_TESTWINDOW);
-						}
-						else
-							( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_ALL);
 					}
 					else
 					{
@@ -1758,13 +1761,10 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 
 					if (m_displayMode == 2)
 					{
+						// the selected free measure, as m_Target above
+						( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  minCol, GetDocument()->GetMeasure()->GetMeasurementsSize(), 2, GetDocument(), CTargetWnd::TARGET_TARGET);
 						if (inMeasure)
-						{
-							( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_TARGET);
 							( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_TESTWINDOW);
-						}
-						else
-							( ( CTargetWnd * ) m_pInfoWnd ) -> Refresh (GetDocument()->GetGenerator()->m_b16_235,  last_Col + 1, last_Size, last_Display, GetDocument(), CTargetWnd::TARGET_ALL);
 					}
 					else
 					{
@@ -2100,14 +2100,16 @@ void CMainView::RefreshSelection(bool b_minCol, bool inMeasure)
 	}
 }
 
-// A grayscale column's label: the level of the reading in column i - its
-// stamped drive, else the slot on the current grid (CMeasure::
-// GetGrayReadingLevel). InitGrid writes it and UpdateGrid rewrites it, because
-// a continuous or background measure replaces the reading in a column without
-// an InitGrid.
-static CString GrayColumnLabel ( CMeasure * pMeasure, int i, BOOL bIRE )
+// A grayscale, near black or near white column's label: the level of the
+// reading in column i - its stamped drive, else the slot on the current grid
+// (CMeasure::GetGrayReadingLevel). InitGrid writes it and UpdateGrid rewrites
+// it, because a continuous or background measure replaces the reading in a
+// column without an InitGrid. Near black and near white went by position and
+// the CURRENT gamma setting before (i, 2i under PQ), so a run measured at
+// 0, 1, 2 % read 0, 2, 4 once PQ was selected.
+static CString GrayColumnLabel ( CMeasure * pMeasure, int i, BOOL bIRE, GraySeries series = GRAY_SERIES_GRAYSCALE )
 {
-	const double level = pMeasure->GetGrayReadingLevel ( GRAY_SERIES_GRAYSCALE, i );
+	const double level = pMeasure->GetGrayReadingLevel ( series, i );
 	CString str;
 	if ( bIRE && i == 0 )
 		str.Format ( "%.1f", level );
@@ -2480,11 +2482,11 @@ void CMainView::InitGrid(bool sizeGrid)
 				 break;
 
 			case 3:
-				 Item.strText.Format("%d",i*(GetConfig()->m_GammaOffsetType==5?2:1));
+				 Item.strText = GrayColumnLabel ( GetDocument()->GetMeasure(), i, FALSE, GRAY_SERIES_NEAR_BLACK );
 				 break;
 
 			case 4:
-				 Item.strText.Format("%d",i + GetDocument()->GetMeasure()->m_NearWhiteClipCol - size);
+				 Item.strText = GrayColumnLabel ( GetDocument()->GetMeasure(), i, FALSE, GRAY_SERIES_NEAR_WHITE );
 				 break;
 
 			case 11:
@@ -4310,6 +4312,28 @@ static ShownWhiteSource PrimaryPageWhite ( const CMeasure * pMeasure, CColor * p
 	return pMeasure->GetShownPrimaryWhiteSource ( pWhite );
 }
 
+// Free measures (mode 2): the tints of a primary or secondary's rows, by the
+// FreeMeasureFamily CMeasure::GetFreeMeasureReference names (a 100% match, or
+// the primary or secondary a stamped drive is). FREE_FAMILY_NONE leaves the
+// tints as they are.
+static void FreeMeasureFamilyTints ( int family, COLORREF * pTint1, COLORREF * pTint2 )
+{
+	static const COLORREF kTint[6][2] =
+	{
+		{ RGB(255,192,192), RGB(255,224,224) },     // red
+		{ RGB(192,255,192), RGB(224,255,224) },     // green
+		{ RGB(192,192,255), RGB(224,224,255) },     // blue
+		{ RGB(255,255,192), RGB(255,255,224) },     // yellow
+		{ RGB(192,255,255), RGB(224,255,255) },     // cyan
+		{ RGB(255,192,255), RGB(255,224,255) }      // magenta
+	};
+	if ( family >= 0 && family < 6 )
+	{
+		*pTint1 = kTint[family][0];
+		*pTint2 = kTint[family][1];
+	}
+}
+
 void CMainView::UpdateGrid()
 {
 	m_nGridPasses ++;	// see MainView.h: the views that show the grid's figures re-render
@@ -4343,6 +4367,7 @@ void CMainView::UpdateGrid()
 		double			Gamma,Offset = 0.0;
 		bool			bGammaFit = false;	// ComputeGammaAndOffset made a fit
 		COLORREF		clrSpecial1=RGB(128,128,128), clrSpecial2=RGB(128,128,128);
+		FreeMeasureReference freeRef;   // free measures: the column's (GetFreeMeasureReference)
 		CDataSetDoc *	pDataRef = GetDataRef();
 		GV_ITEM Item;
 		Item.mask = GVIF_TEXT|GVIF_FORMAT;
@@ -4896,8 +4921,14 @@ void CMainView::UpdateGrid()
 					 x = ArrayIndexToGrayLevel ( j, nCount, GetConfig () -> m_bUseRoundDown, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235() );
 					 aColor = GetDocument()->GetMeasure()->GetMeasurement(j);					 
 					 bSpecialRef = TRUE;
-					 //assume white 1st
-					 if ( aColor.GetDeltaxy ( GetColorReference().GetWhite(), bRef ) < 0.05 )
+					 // The one free-measures rule (CMeasure::GetFreeMeasureReference),
+					 // the RGB levels and target panes' and the 3D viewer's too: a
+					 // stamped gray or an unstamped white match takes the gray branch
+					 // wherever it measured, a stamped color the reference of its own
+					 // stimulus, an unstamped reading the 100% primary or secondary it
+					 // matches, anything else no reference.
+					 freeRef = GetDocument()->GetMeasure()->GetFreeMeasureReference ( aColor );
+					 if ( freeRef.kind == FREE_REF_GRAY )
  					 {
 						bSpecialRef = FALSE;
 						refColor = GetColorReference().GetWhite();
@@ -4941,41 +4972,22 @@ void CMainView::UpdateGrid()
 	                    YWhite = aColor [ 1 ];
 					 }
 					 }
-					 else if ( aColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefPrimary(0), bRef ) < 0.05 )
+					 else if ( freeRef.kind == FREE_REF_WHITE_BALANCE )
 					 {
-						refColor = GetDocument()->GetMeasure()->GetRefPrimary(0);
-						clrSpecial1 = RGB(255,192,192);
-						clrSpecial2 = RGB(255,224,224);
+						// Not displayed, near the white: a white-balance reading.
+						// A gray with no level - never its column's (x), never a
+						// gamma/EOTF target - judged against the white at its own
+						// luminance (the perfect-gamma form), so its dE is the
+						// chromaticity error alone whatever m_dE_gray says.
+						bSpecialRef = FALSE;
+						isGS = TRUE;
+						refColor = WhiteBalanceReference ( GetColorReference().GetWhite(), aColor [ 1 ], YWhite );
+						refColor_for_color_comp = refColor;
 					 }
-					 else if ( aColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefPrimary(1), bRef ) < 0.05 )
+					 else if ( freeRef.kind == FREE_REF_COLOR )
 					 {
-						refColor = GetDocument()->GetMeasure()->GetRefPrimary(1);
-						clrSpecial1 = RGB(192,255,192);
-						clrSpecial2 = RGB(224,255,224);
-					 }
-					 else if ( aColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefPrimary(2), bRef ) < 0.05 )
-					 {
-						refColor = GetDocument()->GetMeasure()->GetRefPrimary(2);
-						clrSpecial1 = RGB(192,192,255);
-						clrSpecial2 = RGB(224,224,255);
-					 }
-					 else if ( aColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefSecondary(0), bRef ) < 0.05 )
-					 {
-						refColor = GetDocument()->GetMeasure()->GetRefSecondary(0);
-						clrSpecial1 = RGB(255,255,192);
-						clrSpecial2 = RGB(255,255,224);
-					 }
-					 else if ( aColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefSecondary(1), bRef ) < 0.05 )
-					 {
-						refColor = GetDocument()->GetMeasure()->GetRefSecondary(1);
-						clrSpecial1 = RGB(192,255,255);
-						clrSpecial2 = RGB(224,255,255);
-					 }
-					 else if ( aColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefSecondary(2), bRef ) < 0.05 )
-					 {
-						refColor = GetDocument()->GetMeasure()->GetRefSecondary(2);
-						clrSpecial1 = RGB(255,192,255);
-						clrSpecial2 = RGB(255,224,255);
+						refColor = freeRef.reference;
+						FreeMeasureFamilyTints ( freeRef.family, &clrSpecial1, &clrSpecial2 );
 					 }
 					 else
 						refColor = noDataColor;	// no recognisable target: no dE. Without this
@@ -4990,11 +5002,25 @@ void CMainView::UpdateGrid()
 					 else
 						refDocColor = noDataColor;
 					 if ( j + 1 == minCol )
+					 {
 						bSelFreeGS = isGS;
+						// An unmatched free measure has no reference: the comparator keeps
+						// none, not the previous column's (nor RefreshSelection's
+						// m_lastRefColor). The measured half is scaled by the page's white.
+						if ( ! refColor.isValid () )
+						{
+							m_bSelNoReference = TRUE;
+							m_RefColor = noDataColor;
+							m_RefWhite = 1.0;
+							m_dE = 0.0;
+							m_YWhite = YWhite;
+						}
+					 }
 					 break;
 
 				case 3:
 					 aColor = GetDocument()->GetMeasure()->GetNearBlack(j);
+					 m_pGrayScaleGrid->SetItemText ( 0, j + 1, GrayColumnLabel ( GetDocument()->GetMeasure(), j, FALSE, GRAY_SERIES_NEAR_BLACK ) );
 					 if ( pDataRef )
 						refDocColor = pDataRef->GetMeasure()->GetNearBlack(j);
 						
@@ -5043,6 +5069,7 @@ void CMainView::UpdateGrid()
 
 				case 4:
 					 aColor = GetDocument()->GetMeasure()->GetNearWhite(j);
+					 m_pGrayScaleGrid->SetItemText ( 0, j + 1, GrayColumnLabel ( GetDocument()->GetMeasure(), j, FALSE, GRAY_SERIES_NEAR_WHITE ) );
 					 if ( pDataRef )
 						refDocColor = pDataRef->GetMeasure()->GetNearWhite(j);
 
@@ -8474,7 +8501,9 @@ void CMainView::UpdateMeasurementsAfterBkgndMeasure ()
 
 		bSpecialRef = TRUE;
 
-		if ( MeasuredColor.GetDeltaxy ( GetColorReference().GetWhite(), bRef ) < 0.05 )
+		// The same rule as UpdateGrid case 2 (CMeasure::GetFreeMeasureReference).
+		const FreeMeasureReference freeRef = GetDocument()->GetMeasure()->GetFreeMeasureReference ( MeasuredColor );
+		if ( freeRef.kind == FREE_REF_GRAY )
 		{
 			bSpecialRef = FALSE;
 			double valy;
@@ -8523,41 +8552,21 @@ void CMainView::UpdateMeasurementsAfterBkgndMeasure ()
 					YWhite = MeasuredColor [ 1 ];
 			}
 		}
-		else if ( MeasuredColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefPrimary(0), bRef ) < 0.05 )
+		else if ( freeRef.kind == FREE_REF_WHITE_BALANCE )
 		{
-			refColor = GetDocument()->GetMeasure()->GetRefPrimary(0);
-			clrSpecial1 = RGB(255,192,192);
-			clrSpecial2 = RGB(255,224,224);
+			// A white-balance reading (UpdateGrid case 2): no level - not the
+			// column's (last_Col) - and no gamma/EOTF target; the white at its
+			// own luminance, chromaticity only.
+			bSpecialRef = FALSE;
+			isGS = TRUE;
+			if ( YWhite <= 0.0 )
+				YWhite = GetConfig()->m_TargetMaxL;	// UpdateGrid's YWhiteGray with no gray scale
+			refColor = WhiteBalanceReference ( GetColorReference().GetWhite(), MeasuredColor [ 1 ], YWhite );
 		}
-		else if ( MeasuredColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefPrimary(1), bRef ) < 0.05 )
+		else if ( freeRef.kind == FREE_REF_COLOR )
 		{
-			refColor = GetDocument()->GetMeasure()->GetRefPrimary(1);
-			clrSpecial1 = RGB(192,255,192);
-			clrSpecial2 = RGB(224,255,224);
-		}
-		else if ( MeasuredColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefPrimary(2), bRef ) < 0.05 )
-		{
-			refColor = GetDocument()->GetMeasure()->GetRefPrimary(2);
-			clrSpecial1 = RGB(192,192,255);
-			clrSpecial2 = RGB(224,224,255);
-		}
-		else if ( MeasuredColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefSecondary(0), bRef ) < 0.05 )
-		{
-			refColor = GetDocument()->GetMeasure()->GetRefSecondary(0);
-			clrSpecial1 = RGB(255,255,192);
-			clrSpecial2 = RGB(255,255,224);
-		}
-		else if ( MeasuredColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefSecondary(1), bRef ) < 0.05 )
-		{
-			refColor = GetDocument()->GetMeasure()->GetRefSecondary(1);
-			clrSpecial1 = RGB(192,255,255);
-			clrSpecial2 = RGB(224,255,255);
-		}
-		else if ( MeasuredColor.GetDeltaxy ( GetDocument()->GetMeasure()->GetRefSecondary(2), bRef ) < 0.05 )
-		{
-			refColor = GetDocument()->GetMeasure()->GetRefSecondary(2);
-			clrSpecial1 = RGB(255,192,255);
-			clrSpecial2 = RGB(255,224,255);
+			refColor = freeRef.reference;
+			FreeMeasureFamilyTints ( freeRef.family, &clrSpecial1, &clrSpecial2 );
 		}
 		else
 			refColor = noDataColor;	// no recognisable target: no dE (same as UpdateGrid case 2)
@@ -9672,8 +9681,9 @@ void CMainView::OnSelchangeInfoDisplay()
 
 				if (m_displayMode == 2)
 				{
+					// the selected free measure (RefreshSelection); the test window is left alone
 					pTargetWnd -> m_pRefColor = & m_SelectedColor;
-					pTargetWnd -> Refresh (GetDocument()->GetGenerator()->m_b16_235, last_Col + 1, size, last_Display, GetDocument(), CTargetWnd::TARGET_ALL );
+					pTargetWnd -> Refresh (GetDocument()->GetGenerator()->m_b16_235, minCol, GetDocument()->GetMeasure()->GetMeasurementsSize(), 2, GetDocument(), CTargetWnd::TARGET_TARGET );
 				}
 				else
 				{
@@ -9984,8 +9994,9 @@ void CMainView::OnSelchangeInfoDisplay()
 
 				if (m_displayMode == 2)
 				{
+					// the selected free measure (RefreshSelection); the test window is left alone
 					pTargetWnd -> m_pRefColor = & m_SelectedColor;
-					pTargetWnd -> Refresh (GetDocument()->GetGenerator()->m_b16_235, last_Col + 1, size, last_Display, GetDocument(), CTargetWnd::TARGET_ALL );
+					pTargetWnd -> Refresh (GetDocument()->GetGenerator()->m_b16_235, minCol, GetDocument()->GetMeasure()->GetMeasurementsSize(), 2, GetDocument(), CTargetWnd::TARGET_TARGET );
 				}
 				else
 				{

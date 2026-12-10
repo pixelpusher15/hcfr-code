@@ -4952,7 +4952,7 @@ double GrayLevelToGrayProp ( double Level, bool m_bUseRoundDown, bool m_b10bit, 
 // TV limited, PGenerator output full) HCFR sends 16..235 codes through a
 // full-range pipe and the TV reads 16 as black and 235 as white: the stamp is
 // encodingRange limited / deviceRange full, and the level is (code - 16) / 219.
-static bool WireCodeToProp ( int code, int bits, int range, double * pProp )
+bool WireCodeToProp ( int code, int bits, int range, double * pProp )
 {
 	double black, white;
 	if ( bits == 8 )
