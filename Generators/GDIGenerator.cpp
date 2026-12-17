@@ -1262,6 +1262,7 @@ namespace {
 	bool		s_muriOwedBlack = false;
 	CString		s_muriOwedPort;
 	int			s_muriOwedModel = 0, s_muriOwedDepth = 0, s_muriOwedCs = 0;
+	bool MuriDvOwedBlackAtOpen();	// defined below: the Dolby Vision run-end black, owed the same way
 	bool MuriCmdRgbTriplet(int r, int g, int b, int bgR, int bgG, int bgB, int size, int depth, int csId);	// defined below
 	bool SixGCmdRgbTriplet(int r, int g, int b, int bgR, int bgG, int bgB, int size);						// defined below
 	bool DvdoSendPattern(int code);		// defined below
@@ -2234,6 +2235,12 @@ namespace {
 												  : MuriCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100, s_muriOwedDepth, s_muriOwedCs);
 			if (!s_muriOpen) return false;		// the write failed and released the port
 			if (shown) s_muriPatchUp = false;
+			s_muriDiag.Format(LS(IDS_GEN_MURI_OPENED), (LPCTSTR)comPort, (unsigned long)MURI_BAUD);
+		}
+		// The same for a Dolby Vision run-end black that did not go out (MuriDvOwedBlackAtOpen).
+		if (!s_muriUseNet)
+		{
+			if (!MuriDvOwedBlackAtOpen()) return false;		// a write failed and released the port
 			s_muriDiag.Format(LS(IDS_GEN_MURI_OPENED), (LPCTSTR)comPort, (unsigned long)MURI_BAUD);
 		}
 		return true;
@@ -3342,6 +3349,43 @@ namespace {
 		const int i = MuriDvFind(key);
 		return (i >= 0 && s_muriDvDevs[i].engaged) ? s_muriDvDevs[i].container : (int)DolbyVisionTunnel::CONTAINER_P3_D65;
 	}
+	// A Dolby Vision run-end black that did not go out is OWED to its device, as the normal-mode
+	// one is (s_muriOwedBlack): the record's key, set by CGDIGenerator_MuriDvOnRelease, on the
+	// serial transport only (the network one has no open to hang it on). The next successful
+	// open of that port sends it (MuriSerialOpen), so the last patch is cleared as soon as HCFR
+	// reaches the device again - the generator page's status, Detect, Apply or the next run
+	// (issue #317; rig 2026-12-17: with the cable put back, Refresh and Detect both left the
+	// patch up). A normal-mode black would leave the tunnel, so it is the Dolby Vision black
+	// for the record's range and container, and it goes only to a device that still reports
+	// VSIF mode User (0x807F = 1): one that was power-cycled is back in Auto (UART document
+	// Table-38), holds no patch of ours and would not take the triplet as a tunnel pixel. A
+	// read that gets no answer is tried once more (the first command after the device sat
+	// idle can be lost, rig 2026-11-17). One attempt per failure, never a loop. False only
+	// when a write failed and released the port.
+	CString s_muriDvOwedKey;
+	bool MuriDvOwedBlackAtOpen()
+	{
+		if (s_muriDvOwedKey.IsEmpty() || s_muriDvOwedKey != MuriDvKeyNow()) return true;	// none, or another device
+		s_muriDvOwedKey.Empty();
+		const int i = MuriDvFind(MuriDvKeyNow());
+		if (i < 0 || !s_muriDvDevs[i].engaged) return true;		// restored meanwhile: nothing of ours is up
+		std::vector<BYTE> mode;
+		bool answered = false;
+		for (int attempt = 0; attempt < 2 && s_muriOpen && !answered; ++attempt)
+			answered = MuriDvRead(0x807F, mode, 1);
+		if (!s_muriOpen) return false;
+		if (!answered || mode[0] != 1)
+		{
+			MuriTraceNote(answered ? _T("Dolby Vision: the owed run-end black not sent: the device is not in VSIF mode User")
+								   : _T("Dolby Vision: the owed run-end black not sent: no answer to the 0x807F read"));
+			return true;
+		}
+		const int st = MuriDvBlack(s_muriDvDevs[i].fullRange, s_muriDvDevs[i].container);
+		MuriTraceNote(st == DVSEND_NOT_SENT ? _T("Dolby Vision: the owed run-end black did not go out")
+			: st > 0 ? _T("Dolby Vision: the owed run-end black REFUSED")
+					 : _T("Dolby Vision: the owed run-end black sent at this open"));
+		return s_muriOpen;
+	}
 	// The container the Dolby Vision packet declares (Kyle, 2026-11-20): the TRANSPORT standard of
 	// the active color reference - the one HCFR computes every non-CSV patch for - by standard
 	// only (ContainerTransportReference: "P3 in Rec2020" and "Rec709 in Rec2020" travel as
@@ -4158,7 +4202,8 @@ static bool MuriDvApplyChoice(int setting, CString& msgOut)
 // black that did not go out (the device not reachable, or the write failed) gets one reopen
 // of the link and one more black, as the normal run-end black does (MuriRunEndBlack,
 // DolbyVisionTunnel::DvEndBlackStep); when that one does not go out either, *blackNotSent is
-// set and Release reports it (PostEndBlackNotSent) - the last patch may still be up. True when
+// set and Release reports it (PostEndBlackNotSent) - the last patch may still be up - and on
+// the serial transport the black is owed to the device (MuriDvOwedBlackAtOpen). True when
 // a device was engaged: the black (DV, or the normal one after a refused DV black and its
 // restore) is then this path's, and Release sends no normal-mode run-end black on top of it,
 // which would drop the sink out of Dolby Vision.
@@ -4195,8 +4240,10 @@ bool CGDIGenerator_MuriDvOnRelease(bool* blackNotSent)
 		{
 			MuriTraceNote(_T("Dolby Vision: the run-end black did not go out; the last patch may still be up"));
 			*blackNotSent = true;
+			if (!d.useNet) s_muriDvOwedKey = d.key;		// goes out at the port's next open
 			return true;
 		}
+		if (s_muriDvOwedKey == d.key) s_muriDvOwedKey.Empty();	// this black went out: nothing is owed
 		break;
 	}
 	if (st > 0)		// refused: the 0x007C, or the 0x0062 select after it
@@ -6189,7 +6236,8 @@ BOOL CGDIGenerator::Release(INT nbNext)
 	const bool dvBlack = CGDIGenerator_MuriDvOnRelease(&dvBlackNotSent);
 	if (dvBlack) s_muriPatchUp = false;	// the Dolby Vision black replaced whatever normal patch was up
 	// Not s_muriPatchUp even when that black did not go out: an owed normal-mode black would reach
-	// the device at its next open while it is still engaged. The black is reported instead.
+	// the device at its next open while it is still engaged. The black is reported instead, and
+	// the Dolby Vision black is owed to the device (MuriDvOwedBlackAtOpen).
 	if (dvBlackNotSent) PostEndBlackNotSent(CGDIGenerator_MuriModelName());
 	// Black first, while the transport is still up - see DvdoRunEndBlack. Keyed on the output the
 	// patches were routed to (DisplayRGBColor routes on the page's mode), so a GDI or madVR run
