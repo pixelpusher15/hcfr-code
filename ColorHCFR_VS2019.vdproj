@@ -27,6 +27,12 @@
         }
         "Entry"
         {
+        "MsmKey" = "8:_7A1C5D2E9B3F4E60A8D4C6F1B2E39A57"
+        "OwnerKey" = "8:_B67B0B3487F14058AFFDA8EFD8EB2AF0"
+        "MsmSig" = "8:_UNDEFINED"
+        }
+        "Entry"
+        {
         "MsmKey" = "8:_E8DDE95B85C24B4B9B757888460941A5"
         "OwnerKey" = "8:_B67B0B3487F14058AFFDA8EFD8EB2AF0"
         "MsmSig" = "8:_UNDEFINED"
@@ -4154,6 +4160,26 @@
             {
             "SourcePath" = "8:COMDLG32.dll"
             "TargetName" = "8:COMDLG32.dll"
+            "Tag" = "8:"
+            "Folder" = "8:_CBA93CD1FDCA460399C4B48902B51B88"
+            "Condition" = "8:"
+            "Transitive" = "11:FALSE"
+            "Vital" = "11:TRUE"
+            "ReadOnly" = "11:FALSE"
+            "Hidden" = "11:FALSE"
+            "System" = "11:FALSE"
+            "Permanent" = "11:FALSE"
+            "SharedLegacy" = "11:FALSE"
+            "PackageAs" = "3:1"
+            "Register" = "3:1"
+            "Exclude" = "11:TRUE"
+            "IsDependency" = "11:TRUE"
+            "IsolateTo" = "8:"
+            }
+            "{1FB2D0AE-D3B9-43D4-B9DD-F88EC61E35DE}:_7A1C5D2E9B3F4E60A8D4C6F1B2E39A57"
+            {
+            "SourcePath" = "8:WINUSB.DLL"
+            "TargetName" = "8:WINUSB.DLL"
             "Tag" = "8:"
             "Folder" = "8:_CBA93CD1FDCA460399C4B48902B51B88"
             "Condition" = "8:"
