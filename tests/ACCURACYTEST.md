@@ -38,7 +38,10 @@ echo %ERRORLEVEL%     rem 0 = pass, 1 = failures, 2 = cannot write report
 ```
 
 `quick` runs a reduced subset — **285 combos in ~2½ minutes** instead of 834 in
-~6 — for fast iteration. Only the white and grid axes shrink (it drops the DCI
+~6 — for fast iteration. Those are desktop x86 timings; on an ARM64 Windows machine
+(Snapdragon X), where the 32-bit x86 Debug build runs under emulation, quick measured
+14 min 40 s (880 s, 2026-12-10) and the full matrix 34 to 37 minutes (2044-2207 s over
+nine runs, 2026-12-09). Only the white and grid axes shrink (it drops the DCI
 white and both 10-bit grids, leaving D65 + xyCust on 8b-lim + 8b-full); every
 color space, transfer function, generator and intensity still runs, because
 those are the branchy axes.
@@ -70,8 +73,9 @@ console progress lines, and the default report filename —
 report you are diffing against.
 
 Headless: no windows, no generators, no real measure loops. The run takes a
-few minutes (~5-6 on a current desktop; it evaluates on the order of a million
-`GetDeltaE` calls) and writes `accuracytest_report.txt` (or the given path) in
+few minutes (~5-6 on a current desktop, 34 to 37 on an ARM64 machine running the x86
+build under emulation; it evaluates on the order of a million `GetDeltaE` calls) and
+writes `accuracytest_report.txt` (or the given path) in
 the current directory. When started from a console it also prints per-EOTF
 progress and the summary line.
 
