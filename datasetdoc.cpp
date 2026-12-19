@@ -1165,7 +1165,13 @@ void CDataSetDoc::Serialize(CArchive& ar)
 
 		if( header1 != 0x4F4C4F43 || header2 != 0x46434852 )
 		{
-			Msg.LoadString ( IDS_INVALIDFILEFORMAT );
+			// A meter correction file is a valid file opened in the wrong place: say what it
+			// is and where it is loaded, instead of calling it invalid.
+			CString	strOpened = ar.GetFile () ? ar.GetFile () -> GetFileName () : CString ();
+			if ( strOpened.GetLength () > 4 && strOpened.Right ( 4 ).CompareNoCase ( ".thc" ) == 0 )
+				Msg.LoadString ( IDS_THC_NOT_A_MEASUREMENT );
+			else
+				Msg.LoadString ( IDS_INVALIDFILEFORMAT );
 			Title.LoadString ( IDS_ERROR );
 			GetColorApp()->InMeasureMessageBox(Msg,Title,MB_ICONERROR | MB_OK);
 			return;
