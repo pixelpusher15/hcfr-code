@@ -157,6 +157,59 @@ void CScaleSizes::OnOK()
 		nCustomSteps = N;
 	}
 
+	// A series whose points move loses its readings. Ask first, as the step dropdowns of the
+	// main view do (the same strings), once for each series that changes and holds a reading;
+	// any No leaves this dialog open and nothing applied.
+	{
+		CMeasure *	pMeasure = m_pDoc -> GetMeasure ();
+		UINT		nWarn [ 4 ];
+		int			nWarns = 0;
+		int			i;
+		bool		bHas;
+
+		if ( pMeasure -> GrayScaleLevelsDiffer ( levels.GetData (), (int)levels.GetSize () ) )
+		{
+			for ( bHas = false, i = 0; i < pMeasure -> GetGrayScaleSize () && ! bHas; i++ )
+				bHas = pMeasure -> GetGray ( i ).isValid ();
+			if ( bHas )
+				nWarn [ nWarns++ ] = IDS_CONFIRM_CLEAR_GRAY;
+		}
+		if ( m_NbNearBlack + 1 != pMeasure -> GetNearBlackScaleSize () )
+		{
+			for ( bHas = false, i = 0; i < pMeasure -> GetNearBlackScaleSize () && ! bHas; i++ )
+				bHas = pMeasure -> GetNearBlack ( i ).isValid ();
+			if ( bHas )
+				nWarn [ nWarns++ ] = IDS_CONFIRM_CLEAR_NB;
+		}
+		if ( m_NbNearWhite + 1 != pMeasure -> GetNearWhiteScaleSize () )
+		{
+			for ( bHas = false, i = 0; i < pMeasure -> GetNearWhiteScaleSize () && ! bHas; i++ )
+				bHas = pMeasure -> GetNearWhite ( i ).isValid ();
+			if ( bHas )
+				nWarn [ nWarns++ ] = IDS_CONFIRM_CLEAR_NW;
+		}
+		if ( m_NbSat + 1 != pMeasure -> GetSaturationSize () )
+		{
+			// one step count for all six saturation sweeps
+			for ( bHas = false, i = 0; i < pMeasure -> GetSaturationSize () && ! bHas; i++ )
+				bHas = pMeasure -> GetRedSat ( i ).isValid ()    || pMeasure -> GetGreenSat ( i ).isValid ()  ||
+					   pMeasure -> GetBlueSat ( i ).isValid ()   || pMeasure -> GetYellowSat ( i ).isValid () ||
+					   pMeasure -> GetCyanSat ( i ).isValid ()   || pMeasure -> GetMagentaSat ( i ).isValid ();
+			if ( bHas )
+				nWarn [ nWarns++ ] = IDS_CONFIRM_CLEAR_SAT;
+		}
+
+		CString	sTitle;
+		sTitle.LoadString ( IDS_STEPS_TITLE );
+		for ( i = 0; i < nWarns; i++ )
+		{
+			CString	sMsg;
+			sMsg.LoadString ( nWarn [ i ] );
+			if ( GetColorApp () -> InMeasureMessageBox ( sMsg, sTitle, MB_ICONQUESTION | MB_YESNO ) != IDYES )
+				return;	// keep the dialog open
+		}
+	}
+
 	m_pDoc -> GetMeasure () -> SetIREScaleMode ( m_bIRE );
 	m_pDoc -> GetMeasure () -> SetGrayScaleLevels ( levels.GetData (), (int)levels.GetSize () );
 	m_pDoc -> GetMeasure () -> SetNearBlackScaleSize ( m_NbNearBlack + 1 );

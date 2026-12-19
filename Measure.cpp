@@ -1784,24 +1784,32 @@ void CMeasure::SetGrayScaleSize(int steps)
 	}
 }
 
-void CMeasure::SetGrayScaleLevels(const double * pLevels, int count)
+// Whether a level set moves the effective gray measurement points: the count changes, or any
+// level differs from the current effective level. SetGrayScaleLevels purges the gray readings
+// exactly when this is true, so a caller can ask before it applies (the Scale Sizes dialog).
+bool CMeasure::GrayScaleLevelsDiffer(const double * pLevels, int count) const
 {
 	int OldSize = m_grayMeasureArray.GetSize ();
 
+	if ( count != OldSize )
+		return true;
+
+	for (int i = 0; i < count; i++)
+	{
+		double cur = ( m_grayIRELevelArray.GetSize() == count )
+					 ? m_grayIRELevelArray[i]
+					 : ( ( count > 1 ) ? ( i * 100.0 / (count - 1) ) : 0.0 );	// implied uniform ramp
+		if ( fabs(cur - pLevels[i]) > 1e-9 )
+			return true;
+	}
+	return false;
+}
+
+void CMeasure::SetGrayScaleLevels(const double * pLevels, int count)
+{
 	// Purge measured results only when the effective measurement points move
 	// (count changed, or any level differs from the current effective level).
-	bool bChanged = ( count != OldSize );
-	if ( ! bChanged )
-	{
-		for (int i = 0; i < count && ! bChanged; i++)
-		{
-			double cur = ( m_grayIRELevelArray.GetSize() == count )
-						 ? m_grayIRELevelArray[i]
-						 : ( ( count > 1 ) ? ( i * 100.0 / (count - 1) ) : 0.0 );	// implied uniform ramp
-			if ( fabs(cur - pLevels[i]) > 1e-9 )
-				bChanged = true;
-		}
-	}
+	bool bChanged = GrayScaleLevelsDiffer ( pLevels, count );
 
 	m_grayMeasureArray.SetSize(count);
 	m_grayIRELevelArray.SetSize(count);

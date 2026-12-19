@@ -546,6 +546,7 @@ public:
 	ListPrimarySet GetListPrimarySet() const;	// the active set's, empty without one
 	ListPrimarySet GetListPrimarySetAtLevel(double level) const;	// the same, rows at level (BuildListPrimarySetAtLevel)
 	int GetGrayScalePreset() const;	// matching preset index, or -1 (custom)
+	bool GrayScaleLevelsDiffer(const double * pLevels, int count) const;	// SetGrayScaleLevels with these would purge the gray readings
 	void SetIREScaleMode(BOOL bIRE);
 	CColor lastColor, previousColor;
 	CColor m_userBlack;
