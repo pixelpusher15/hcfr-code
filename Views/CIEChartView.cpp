@@ -176,6 +176,7 @@ CCIEChartGrapher::CCIEChartGrapher()
 	m_doShowGrayScale=GetConfig()->GetProfileInt("CIE Chart","Display GrayScale",TRUE);
 	m_doShowSaturationScale=GetConfig()->GetProfileInt("CIE Chart","Display Saturation Scale",TRUE);
 	m_doShowSaturationScaleTarg=GetConfig()->GetProfileInt("CIE Chart","Display Saturation Scale Targets",TRUE);
+	m_doShowUnmeasuredTarg=GetConfig()->GetProfileInt("CIE Chart","Display Unmeasured Targets",TRUE);
 	m_doShowCCScale=GetConfig()->GetProfileInt("CIE Chart","Display Color Checker Measures",TRUE);
 	m_doShowCCScaleTarg=GetConfig()->GetProfileInt("CIE Chart","Display Color Checker Targets",TRUE);
 	m_doShowMeasurements=GetConfig()->GetProfileInt("CIE Chart","Show Measurements",TRUE);
@@ -2306,43 +2307,44 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint RedPointRef(pDoc->GetMeasure()->GetRefSat(0, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			// Draw a target only for a step that has been measured.
-			if ( pDoc->GetMeasure()->GetRedSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_RED, i ) )
+			// With "targets of unmeasured patches" off, a target is drawn only for a step that has
+			// been measured (m_doShowUnmeasuredTarg; the same rule guards every target below).
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetRedSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_RED, i ) ) )
 				DrawAlphaBitmap(pDC,RedPointRef,&m_redSatRefBitmap,rect,pTooltip,pWnd);
 			Msg.LoadString ( IDS_GREENSATPERCENTREF );
 			str.Format(Msg, (i*100/(pDoc->GetMeasure()->GetSaturationSize()-1)));
 			CCIEGraphPoint GreenPointRef(pDoc->GetMeasure()->GetRefSat(1, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetGreenSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_GREEN, i ) )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetGreenSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_GREEN, i ) ) )
 				DrawAlphaBitmap(pDC,GreenPointRef,&m_greenSatRefBitmap,rect,pTooltip,pWnd);
 						Msg.LoadString ( IDS_BLUESATPERCENTREF );
 			str.Format(Msg, (i*100/(pDoc->GetMeasure()->GetSaturationSize()-1)));
 			CCIEGraphPoint BluePointRef(pDoc->GetMeasure()->GetRefSat(2, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetBlueSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_BLUE, i ) )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetBlueSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_BLUE, i ) ) )
 				DrawAlphaBitmap(pDC,BluePointRef,&m_blueSatRefBitmap,rect,pTooltip,pWnd);
 			Msg.LoadString ( IDS_YELLOWSATPERCENTREF );
 			str.Format(Msg, (i*100/(pDoc->GetMeasure()->GetSaturationSize()-1)));
 			CCIEGraphPoint YellowPointRef(pDoc->GetMeasure()->GetRefSat(3, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetYellowSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_YELLOW, i ) )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetYellowSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_YELLOW, i ) ) )
 				DrawAlphaBitmap(pDC,YellowPointRef,&m_yellowSatRefBitmap,rect,pTooltip,pWnd);
 			Msg.LoadString ( IDS_CYANSATPERCENTREF );
 			str.Format(Msg, (i*100/(pDoc->GetMeasure()->GetSaturationSize()-1)));
 			CCIEGraphPoint CyanPointRef(pDoc->GetMeasure()->GetRefSat(4, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCyanSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_CYAN, i ) )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCyanSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_CYAN, i ) ) )
 				DrawAlphaBitmap(pDC,CyanPointRef,&m_cyanSatRefBitmap,rect,pTooltip,pWnd);
 			Msg.LoadString ( IDS_MAGENTASATPERCENTREF );
 			str.Format(Msg, (i*100/(pDoc->GetMeasure()->GetSaturationSize()-1)));
 			CCIEGraphPoint MagentaPointRef(pDoc->GetMeasure()->GetRefSat(5, (double)i / (double)(pDoc->GetMeasure()->GetSaturationSize()-1), (GetConfig()->m_colorStandard==HDTVa||GetConfig()->m_colorStandard==HDTVb)).GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetMagentaSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_MAGENTA, i ) )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetMagentaSat(i).isValid() && pDoc->GetMeasure()->SweepSlotShown ( SweepShownRule::SAT_MAGENTA, i ) ) )
 				DrawAlphaBitmap(pDC,MagentaPointRef,&m_magentaSatRefBitmap,rect,pTooltip,pWnd);
 			}
 
@@ -2363,7 +2365,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
 			// Draw a target only for a patch that has been measured.
-			if ( pDoc->GetMeasure()->GetCC24Sat(0).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(0).isValid() ) )
 				DrawAlphaBitmap(pDC,cc1Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 		
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_2a:(GetConfig()->m_CCMode == SKIN?IDS_CC_2b:IDS_CC_2) );
@@ -2372,7 +2374,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc2Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(1).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(1).isValid() ) )
 				DrawAlphaBitmap(pDC,cc2Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_3a:(GetConfig()->m_CCMode == SKIN?IDS_CC_3b:IDS_CC_3) );
@@ -2381,7 +2383,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc3Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(2).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(2).isValid() ) )
 				DrawAlphaBitmap(pDC,cc3Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_4a:(GetConfig()->m_CCMode == SKIN?IDS_CC_4b:IDS_CC_4) );
@@ -2390,7 +2392,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc4Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(3).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(3).isValid() ) )
 				DrawAlphaBitmap(pDC,cc4Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_5a:(GetConfig()->m_CCMode == SKIN?IDS_CC_5b:IDS_CC_5) );
@@ -2399,7 +2401,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc5Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(4).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(4).isValid() ) )
 				DrawAlphaBitmap(pDC,cc5Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_6a:(GetConfig()->m_CCMode == SKIN?IDS_CC_6b:IDS_CC_6) );
@@ -2408,7 +2410,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc6Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(5).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(5).isValid() ) )
 				DrawAlphaBitmap(pDC,cc6Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_7a:(GetConfig()->m_CCMode == SKIN?IDS_CC_7b:IDS_CC_7) );
@@ -2417,7 +2419,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc7Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(6).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(6).isValid() ) )
 				DrawAlphaBitmap(pDC,cc7Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_8a:(GetConfig()->m_CCMode == SKIN?IDS_CC_8b:IDS_CC_8) );
@@ -2426,7 +2428,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc8Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(7).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(7).isValid() ) )
 				DrawAlphaBitmap(pDC,cc8Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_9a:(GetConfig()->m_CCMode == SKIN?IDS_CC_9b:IDS_CC_9) );
@@ -2435,7 +2437,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc9Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(8).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(8).isValid() ) )
 				DrawAlphaBitmap(pDC,cc9Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_10a:(GetConfig()->m_CCMode == SKIN?IDS_CC_10b:IDS_CC_10) );
@@ -2444,7 +2446,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc10Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(9).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(9).isValid() ) )
 				DrawAlphaBitmap(pDC,cc10Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_11a:(GetConfig()->m_CCMode == SKIN?IDS_CC_11b:IDS_CC_11) );
@@ -2453,7 +2455,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc11Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(10).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(10).isValid() ) )
 				DrawAlphaBitmap(pDC,cc11Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_12a:(GetConfig()->m_CCMode == SKIN?IDS_CC_12b:IDS_CC_12) );
@@ -2462,7 +2464,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc12Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(11).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(11).isValid() ) )
 				DrawAlphaBitmap(pDC,cc12Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_13a:(GetConfig()->m_CCMode == SKIN?IDS_CC_13b:IDS_CC_13) );
@@ -2471,7 +2473,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc13Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(12).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(12).isValid() ) )
 				DrawAlphaBitmap(pDC,cc13Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_14a:(GetConfig()->m_CCMode == SKIN?IDS_CC_14b:IDS_CC_14) );
@@ -2480,7 +2482,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc14Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(13).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(13).isValid() ) )
 				DrawAlphaBitmap(pDC,cc14Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_15a:(GetConfig()->m_CCMode == SKIN?IDS_CC_15b:IDS_CC_15) );
@@ -2489,7 +2491,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc15Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(14).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(14).isValid() ) )
 				DrawAlphaBitmap(pDC,cc15Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_16a:(GetConfig()->m_CCMode == SKIN?IDS_CC_16b:IDS_CC_16) );
@@ -2498,7 +2500,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc16Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(15).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(15).isValid() ) )
 				DrawAlphaBitmap(pDC,cc16Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_17a:(GetConfig()->m_CCMode == SKIN?IDS_CC_17b:IDS_CC_17) );
@@ -2507,7 +2509,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc17Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(16).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(16).isValid() ) )
 				DrawAlphaBitmap(pDC,cc17Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_18a:(GetConfig()->m_CCMode == SKIN?IDS_CC_18b:IDS_CC_18) );
@@ -2516,7 +2518,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc18Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(17).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(17).isValid() ) )
 				DrawAlphaBitmap(pDC,cc18Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_19a:(GetConfig()->m_CCMode == SKIN?IDS_CC_19b:IDS_CC_19) );
@@ -2525,7 +2527,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc19Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(18).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(18).isValid() ) )
 				DrawAlphaBitmap(pDC,cc19Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_20a:(GetConfig()->m_CCMode == SKIN?IDS_CC_20b:IDS_CC_20) );
@@ -2534,7 +2536,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc20Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(19).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(19).isValid() ) )
 				DrawAlphaBitmap(pDC,cc20Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_21a:(GetConfig()->m_CCMode == SKIN?IDS_CC_21b:IDS_CC_21) );
@@ -2543,7 +2545,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc21Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(20).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(20).isValid() ) )
 				DrawAlphaBitmap(pDC,cc21Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_22a:(GetConfig()->m_CCMode == SKIN?IDS_CC_22b:IDS_CC_22) );
@@ -2552,7 +2554,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc22Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(21).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(21).isValid() ) )
 				DrawAlphaBitmap(pDC,cc22Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 			
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_23a:(GetConfig()->m_CCMode == SKIN?IDS_CC_23b:IDS_CC_23) );
@@ -2561,7 +2563,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc23Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab);
-			if ( pDoc->GetMeasure()->GetCC24Sat(22).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(22).isValid() ) )
 				DrawAlphaBitmap(pDC,cc23Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
 
 			Msg.LoadString ( GetConfig()->m_CCMode == CMC?IDS_CC_24a:(GetConfig()->m_CCMode == SKIN?IDS_CC_24b:IDS_CC_24) );
@@ -2570,7 +2572,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 			CCIEGraphPoint cc24Point(ccolor.GetXYZValue(),
 								  YWhiteRef,
 								  str, m_bCIEuv, m_bCIEab );
-			if ( pDoc->GetMeasure()->GetCC24Sat(23).isValid() )
+			if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(23).isValid() ) )
 				DrawAlphaBitmap(pDC,cc24Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
             }
             else
@@ -2586,7 +2588,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 		            	CCIEGraphPoint cc24Point(ccolor.GetXYZValue(),
 	        					  YWhiteRef,
 		        				  str, m_bCIEuv, m_bCIEab );
-			            if ( pDoc->GetMeasure()->GetCC24Sat(i).isValid() )
+			            if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(i).isValid() ) )
 			            	DrawAlphaBitmap(pDC,cc24Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
                     }
                 }
@@ -2604,7 +2606,7 @@ void CCIEChartGrapher::DrawChart(CDataSetDoc * pDoc, CDC* pDC, CRect rect, CPPTo
 		        	    CCIEGraphPoint cc24Point(ccolor.GetXYZValue(),
 			        					  YWhiteRef,
 				        				  str, m_bCIEuv, m_bCIEab );
-			            if ( pDoc->GetMeasure()->GetCC24Sat(i).isValid() )
+			            if ( m_doShowUnmeasuredTarg || ( pDoc->GetMeasure()->GetCC24Sat(i).isValid() ) )
 			            	DrawAlphaBitmap(pDC,cc24Point,&m_cc24SatRefBitmap,rect,pTooltip,pWnd);
                     }
                 }
@@ -3166,6 +3168,7 @@ CCIEChartView::CCIEChartView()
 	m_chartEdit = -1;
 	m_chartdE10 = 0.0;
 	m_chartGridPasses = 0;
+	m_chartUnmeasuredTarg = -1;
 	m_chartSelValid = FALSE;
 	m_gestureStartDist = 0.0;
 	m_gestureStartZoom = 1000;
@@ -3196,6 +3199,7 @@ BEGIN_MESSAGE_MAP(CCIEChartView, CSavingView)
 	ON_COMMAND(IDM_CIE_SHOWGRAYSCALE, OnCieShowGrayScale)
 	ON_COMMAND(IDM_CIE_SHOWSATURATIONSCALE, OnCieShowSaturationScale)
 	ON_COMMAND(IDM_CIE_SHOWSATURATIONSCALETARG, OnCieShowSaturationScaleTarg)
+	ON_COMMAND(IDM_CIE_SHOWUNMEASUREDTARG, OnCieShowUnmeasuredTarg)
 	ON_COMMAND(IDM_CIE_SHOWCCSCALE, OnCieShowCCScale)
 	ON_COMMAND(IDM_CIE_SHOWCCSCALETARG, OnCieShowCCScaleTarg)
 	ON_COMMAND(IDM_CIE_SHOWMEASUREMENTS, OnCieShowMeasurements)
@@ -3205,6 +3209,7 @@ BEGIN_MESSAGE_MAP(CCIEChartView, CSavingView)
 	ON_UPDATE_COMMAND_UI(IDM_CIE_SHOWGRAYSCALE, OnUpdateCieShowGrayScale)
 	ON_UPDATE_COMMAND_UI(IDM_CIE_SHOWSATURATIONSCALE, OnUpdateCieShowSaturationScale)
 	ON_UPDATE_COMMAND_UI(IDM_CIE_SHOWSATURATIONSCALETARG, OnUpdateCieShowSaturationScaleTarg)
+	ON_UPDATE_COMMAND_UI(IDM_CIE_SHOWUNMEASUREDTARG, OnUpdateCieShowUnmeasuredTarg)
 	ON_UPDATE_COMMAND_UI(IDM_CIE_SHOWCCSCALE, OnUpdateCieShowCCScale)
 	ON_UPDATE_COMMAND_UI(IDM_CIE_SHOWCCSCALETARG, OnUpdateCieShowCCScaleTarg)
 	ON_COMMAND(IDM_CIE_SAVECHART, OnCieSavechart)
@@ -3407,6 +3412,7 @@ void CCIEChartView::OnDraw(CDC* pDC)
 
 	BOOL bSigMatch = refrect.Width() == m_chartW && refrect.Height() == m_chartH
 		&& GetUserInfo() == m_chartUserInfo
+		&& m_Grapher.m_doShowUnmeasuredTarg == m_chartUnmeasuredTarg
 		&& curMode == m_chartMode && curEdit == m_chartEdit && curdE10 == m_chartdE10 && curGridPasses == m_chartGridPasses
 		&& selValid == m_chartSelValid
 		&& ( !selValid || ( selColor[0] == m_chartSel[0] && selColor[1] == m_chartSel[1] && selColor[2] == m_chartSel[2] ) );
@@ -3457,6 +3463,7 @@ void CCIEChartView::OnDraw(CDC* pDC)
 		m_chartEdit = curEdit;
 		m_chartdE10 = curdE10;
 		m_chartGridPasses = curGridPasses;
+		m_chartUnmeasuredTarg = m_Grapher.m_doShowUnmeasuredTarg;
 		m_chartSelValid = selValid;
 		m_chartSel = selColor;
 		m_chartSweepGen = pDoc->GetMeasure()->SweepShownGeneration();
@@ -3697,6 +3704,12 @@ void CCIEChartView::OnUpdateCieShowSaturationScaleTarg(CCmdUI* pCmdUI)
 	pCmdUI->SetCheck(m_Grapher.m_doShowSaturationScaleTarg);
 }
 
+void CCIEChartView::OnUpdateCieShowUnmeasuredTarg(CCmdUI* pCmdUI) 
+{
+	pCmdUI->Enable();
+	pCmdUI->SetCheck(m_Grapher.m_doShowUnmeasuredTarg);
+}
+
 void CCIEChartView::OnUpdateCieShowCCScale(CCmdUI* pCmdUI) 
 {
 	pCmdUI->Enable();
@@ -3786,6 +3799,15 @@ void CCIEChartView::OnCieShowSaturationScaleTarg()
 {
 	m_Grapher.m_doShowSaturationScaleTarg = !m_Grapher.m_doShowSaturationScaleTarg;
 	GetConfig()->WriteProfileInt("CIE Chart","Display Saturation Scale Targets",m_Grapher.m_doShowSaturationScaleTarg);
+	Invalidate(FALSE);
+}
+
+// On (the default, and the behavior up to 4.2): every target of a displayed series is drawn.
+// Off: a target appears only once its patch has a reading (the 4.3.0.0 behavior).
+void CCIEChartView::OnCieShowUnmeasuredTarg() 
+{
+	m_Grapher.m_doShowUnmeasuredTarg = !m_Grapher.m_doShowUnmeasuredTarg;
+	GetConfig()->WriteProfileInt("CIE Chart","Display Unmeasured Targets",m_Grapher.m_doShowUnmeasuredTarg);
 	Invalidate(FALSE);
 }
 

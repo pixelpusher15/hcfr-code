@@ -2206,6 +2206,7 @@ BEGIN
         MENUITEM "Affiche les cibles de saturation", IDM_CIE_SHOWSATURATIONSCALETARG
         MENUITEM "Affiche les mesures Color Checker", IDM_CIE_SHOWCCSCALE
         MENUITEM "Affiche les cibles Color Checker", IDM_CIE_SHOWCCSCALETARG
+        MENUITEM "Affiche les cibles des patchs non mesurés", IDM_CIE_SHOWUNMEASUREDTARG
         MENUITEM "Affiche les mesures libres",       IDM_CIE_SHOWMEASUREMENTS
         MENUITEM "Affiche la mesure de référence", IDM_LUM_GRAPH_DATAREF
         MENUITEM SEPARATOR
@@ -3522,6 +3523,8 @@ BEGIN
     IDM_LOAD_CALIBRATION_FILE "Selectionner nouveau fichier de calibration"
     IDM_CIE_SHOWSATURATIONSCALETARG 
                             "Afficher les cibles d'échelle de saturation\nAfficher les cibles de saturation"
+    IDM_CIE_SHOWUNMEASUREDTARG 
+                            "Afficher les cibles des patchs pas encore mesurés\nAfficher les cibles des patchs non mesurés"
     IDM_MEASURE_SAT_CC24    "Mesurer les mires 24 Color Checker"
 END
 
