@@ -1824,6 +1824,7 @@ BEGIN
         MENUITEM "Sättigungs-Zielwerte anzeigen", IDM_CIE_SHOWSATURATIONSCALETARG
         MENUITEM "Color-Checker-Messungen anzeigen", IDM_CIE_SHOWCCSCALE
         MENUITEM "Color-Checker-Zielwerte anzeigen", IDM_CIE_SHOWCCSCALETARG
+        MENUITEM "Zielwerte ungemessener Patches anzeigen", IDM_CIE_SHOWUNMEASUREDTARG
         MENUITEM "Messungen anzeigen",          IDM_CIE_SHOWMEASUREMENTS
         MENUITEM "Referenzmessung anzeigen",    IDM_LUM_GRAPH_DATAREF
         MENUITEM SEPARATOR
@@ -3300,6 +3301,8 @@ BEGIN
     IDM_LOAD_CALIBRATION_FILE "Neue Kalibrierdatei auswählen"
     IDM_CIE_SHOWSATURATIONSCALETARG 
                             "Ziel der Sättigungsskala anzeigen\nAnzeige Sättigungsziel"
+    IDM_CIE_SHOWUNMEASUREDTARG 
+                            "Zielwerte noch nicht gemessener Patches anzeigen\nZielwerte ungemessener Patches anzeigen"
     IDM_MEASURE_SAT_CC24    "Messung Color Checker Pattern"
 END
 

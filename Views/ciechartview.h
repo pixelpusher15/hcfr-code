@@ -123,6 +123,7 @@ class CCIEChartGrapher
 	BOOL m_doShowSaturationScaleTarg;
 	BOOL m_doShowCCScale;
 	BOOL m_doShowCCScaleTarg;
+	BOOL m_doShowUnmeasuredTarg;	// targets of patches with no reading yet (saturation sweeps, color checker, patch lists)
 	BOOL m_doShowMeasurements;
 	BOOL m_bCIEuv;
 	BOOL m_bCIEab;
@@ -248,6 +249,7 @@ protected:
 	int		m_chartEdit;
 	double	m_chartdE10;
 	unsigned int	m_chartGridPasses;	// CMainView::m_nGridPasses at the last full render
+	BOOL			m_chartUnmeasuredTarg;	// m_Grapher.m_doShowUnmeasuredTarg at the last full render (not in the user-info word)
 	BOOL	m_chartSelValid;
 	ColorXYZ	m_chartSel;
 	// CMeasure::SweepShownGeneration at the last full DrawChart: a sweep that
@@ -328,6 +330,7 @@ protected:
 	afx_msg void OnCieShowGrayScale();
 	afx_msg void OnCieShowSaturationScale();
 	afx_msg void OnCieShowSaturationScaleTarg();
+	afx_msg void OnCieShowUnmeasuredTarg();
 	afx_msg void OnCieShowCCScale();
 	afx_msg void OnCieShowdE10();
 	afx_msg void OnCieShowCCScaleTarg();
@@ -338,6 +341,7 @@ protected:
 	afx_msg void OnUpdateCieShowGrayScale(CCmdUI* pCmdUI);
 	afx_msg void OnUpdateCieShowSaturationScale(CCmdUI* pCmdUI);
 	afx_msg void OnUpdateCieShowSaturationScaleTarg(CCmdUI* pCmdUI);
+	afx_msg void OnUpdateCieShowUnmeasuredTarg(CCmdUI* pCmdUI);
 	afx_msg void OnUpdateCieShowCCScale(CCmdUI* pCmdUI);
 	afx_msg void OnUpdateCieShowdE10(CCmdUI* pCmdUI);
 	afx_msg void OnUpdateCieShowCCScaleTarg(CCmdUI* pCmdUI);

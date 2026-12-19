@@ -1857,6 +1857,7 @@ BEGIN
         MENUITEM "Display saturations targets", IDM_CIE_SHOWSATURATIONSCALETARG
         MENUITEM "Display color checker measures", IDM_CIE_SHOWCCSCALE
         MENUITEM "Display color checker targets", IDM_CIE_SHOWCCSCALETARG
+        MENUITEM "Display targets of unmeasured patches", IDM_CIE_SHOWUNMEASUREDTARG
         MENUITEM "Display free measures",       IDM_CIE_SHOWMEASUREMENTS
         MENUITEM "Display reference measure",   IDM_LUM_GRAPH_DATAREF
         MENUITEM SEPARATOR
@@ -3281,6 +3282,8 @@ BEGIN
     IDM_LOAD_CALIBRATION_FILE "Select new calibration file"
     IDM_CIE_SHOWSATURATIONSCALETARG 
                             "Show saturation scale targets\nDisplay saturation targets"
+    IDM_CIE_SHOWUNMEASUREDTARG 
+                            "Show the targets of patches that have not been measured yet\nDisplay targets of unmeasured patches"
     IDM_MEASURE_SAT_CC24    "Measure color checker patterns\nMeasure color checker patterns"
 END
 
