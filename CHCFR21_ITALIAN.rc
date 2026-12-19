@@ -2315,6 +2315,7 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Preferenze...",              IDM_GENERAL_CONFIG
         MENUITEM "&Lingua...",                  IDM_LANGUAGE
+        MENUITEM "&Ripristina le preferenze di default", IDC_INIT_BUTTON
     END
     POPUP "&Aiuto"
     BEGIN
