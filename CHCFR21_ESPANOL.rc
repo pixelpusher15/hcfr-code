@@ -1980,6 +1980,7 @@ BEGIN
         MENUITEM "Mostrar los objetivos de saturación", IDM_CIE_SHOWSATURATIONSCALETARG
         MENUITEM "Mostrar las medidas del color checker", IDM_CIE_SHOWCCSCALE
         MENUITEM "Mostrar los objetivos del color checker", IDM_CIE_SHOWCCSCALETARG
+        MENUITEM "Mostrar los objetivos de los parches no medidos", IDM_CIE_SHOWUNMEASUREDTARG
         MENUITEM "Mostrar las medidas libres",       IDM_CIE_SHOWMEASUREMENTS
         MENUITEM "Mostrar la medida de referencia",   IDM_LUM_GRAPH_DATAREF
         MENUITEM SEPARATOR
@@ -3399,6 +3400,8 @@ BEGIN
     IDM_LOAD_CALIBRATION_FILE "Seleccionar un archivo de calibración nuevo"
     IDM_CIE_SHOWSATURATIONSCALETARG 
                             "Muestra los objetivos de la escala de saturación\nMostrar los objetivos de saturación"
+    IDM_CIE_SHOWUNMEASUREDTARG 
+                            "Muestra los objetivos de los parches aún no medidos\nMostrar los objetivos de los parches no medidos"
     IDM_MEASURE_SAT_CC24    "Medir los patrones del color checker\nMedir los patrones del color checker"
 END
 
