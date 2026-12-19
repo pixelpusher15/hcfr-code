@@ -3883,6 +3883,7 @@ BEGIN
     IDS_UNKNOWNGENERATOR1   "Clase de generador desconocida\nSe usará la visualización de imágenes."
     IDS_UNKNOWNGENERATOR2   "Clase de generador desconocida."
     IDS_INVALIDFILEFORMAT   "Formato de archivo no válido..."
+    IDS_THC_NOT_A_MEASUREMENT "Este es un archivo de corrección del medidor, no un archivo de medidas.\nPara usarlo, elija 'Cargar un archivo de corrección...' en el menú, o selecciónelo al crear un nuevo archivo de medidas."
     IDS_PRESERVESENSORDATA  "¿Conservar los datos del sensor? \n(Si no, se conservan los valores XYZ)"
     IDS_SAVECALDATA         "¿Guardar los datos?"
     IDS_CONFIRMSENSORCHANGE "Atención: los parámetros actuales del sensor se perderán...\n¿Seguro que desea cambiar de sensor?"

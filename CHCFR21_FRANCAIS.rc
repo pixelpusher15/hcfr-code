@@ -4007,6 +4007,7 @@ BEGIN
     IDS_UNKNOWNGENERATOR1   "Classe générateur inconnue\nUtilise l'affichage de mires."
     IDS_UNKNOWNGENERATOR2   "Classe générateur inconnue."
     IDS_INVALIDFILEFORMAT   "Format de fichier invalide..."
+    IDS_THC_NOT_A_MEASUREMENT "Ceci est un fichier de correction du colorimètre, pas un fichier de mesures.\nPour l'utiliser, choisissez 'Charger fichier de correction du colorimètre...' dans le menu, ou sélectionnez-le à la création d'un nouveau fichier de mesures."
     IDS_PRESERVESENSORDATA  "Préserver les données capteur ? \n(Si non, préserve les valeurs XYZ)"
     IDS_SAVECALDATA         "Sauver les données d'étalonnage ?"
     IDS_CONFIRMSENSORCHANGE "Attention les paramètres actuels du capteur seront perdus...\nVoulez-vous vraiment changer de capteur ?"

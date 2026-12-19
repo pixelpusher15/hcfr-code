@@ -3961,6 +3961,7 @@ BEGIN
     IDS_UNKNOWNGENERATOR1   "Generatore sconosciuto\nUsare le immagini del display."
     IDS_UNKNOWNGENERATOR2   "Generatore sconosciuto."
     IDS_INVALIDFILEFORMAT   "Formato di file non valido..."
+    IDS_THC_NOT_A_MEASUREMENT "Questo è un file di correzione del sensore, non un file di misure.\nPer usarlo, scegliere 'Apri il file di correzione del sensore...' dal menu, oppure selezionarlo quando si crea un nuovo file di misure."
     IDS_PRESERVESENSORDATA  "Conservare i dati del sensore ? \n(Se no, mantenere i valori XYZ)"
     IDS_SAVECALDATA         "Salvare i dati ?"
     IDS_CONFIRMSENSORCHANGE "Warning: i parametri attuali del sensore saranno persi...\nVuoi davvero cambiare il sensore attuale ?"

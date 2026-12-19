@@ -3765,6 +3765,7 @@ BEGIN
     IDS_UNKNOWNGENERATOR1   "Unknown generator class\nUse display images."
     IDS_UNKNOWNGENERATOR2   "Unknown generator class."
     IDS_INVALIDFILEFORMAT   "Invalid file format..."
+    IDS_THC_NOT_A_MEASUREMENT "This is a meter correction file, not a measurement file.\nTo use it, choose 'Load meter correction file...' in the menu, or select it when creating a new measurement file."
     IDS_PRESERVESENSORDATA  "Keep sensor data ? \n(If no, keep XYZ values)"
     IDS_SAVECALDATA         "Save data ?"
     IDS_CONFIRMSENSORCHANGE "Warning: actual sensor parameters will be lost...\nDo you really want to change current sensor ?"

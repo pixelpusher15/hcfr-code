@@ -454,7 +454,14 @@ BOOL CColorHCFRApp::InitInstance()
 	if(cmdInfo.m_nShellCommand != CCommandLineInfo::FileNew)
 		// Dispatch commands specified on the command line
 		if (!ProcessShellCommand(cmdInfo))			// disabled to avoid default doc creation
-			return FALSE;
+		{
+			// A file named on the command line that could not be opened has already said why
+			// in a message box. Stay up with no document, as File > Open does, instead of
+			// exiting - which looked like a crash. Any other failed shell command still ends
+			// the run.
+			if (cmdInfo.m_nShellCommand != CCommandLineInfo::FileOpen)
+				return FALSE;
+		}
 
 	EnableShellOpen ();
 	RegisterShellFileTypes ();
