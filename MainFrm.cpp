@@ -86,6 +86,7 @@ BEGIN_MESSAGE_MAP(CMainFrame, CNewMDIFrameWnd)
 	ON_COMMAND(IDM_HELP_INSTALL, OnHelpInstall)
 	ON_COMMAND(IDM_HELP_SUPPORT, OnHelpSupport)
 	ON_COMMAND(IDM_LANGUAGE, OnLanguage)
+	ON_COMMAND(IDC_INIT_BUTTON, OnInitDefaults)
 	ON_COMMAND(IDM_UPDATE_SOFT, OnUpdateSoft)
 	ON_COMMAND(IDM_REFRESH_LUX, OnRefreshLux)
 	ON_COMMAND(IDM_VIEW_LUMINANCE, OnViewLuminance)
@@ -1338,7 +1339,75 @@ void CMainFrame::OnHelpSupport()
 	ShellExecute(NULL,"open","http://www.avsforum.com/forum/139-display-calibration/1393853-hcfr-open-source-projector-display-calibration-software.html",NULL,NULL,SW_SHOWNORMAL);
 }
 
-void CMainFrame::OnLanguage() 
+// "Reset to default prefs". A frame command, so it is there with no measurement file open and
+// whichever view is active. The preferences live in the INI under %APPDATA%\color
+// (CColorHCFRConfig::m_iniFileName): that file is deleted, the defaults are loaded and written
+// back. Kept across the reset: the language, and the Dolby Vision found-records of generators a
+// session left engaged (MuriDvFound_<device> in [GDIGenerator], GDIGenerator.cpp) - those say what
+// to put back on a device, they are not preferences.
+void CMainFrame::OnInitDefaults()
+{
+	int rv = GetColorApp()->InMeasureMessageBox("This will reset your preferences to their default values.\nAre you sure?", "Reset prefs", MB_YESNO);
+	if (rv != IDYES)
+		return;
+
+	CString strlang = GetConfig()->strLang;
+
+	CStringArray dvKeys, dvValues;
+	{
+		CString keys;
+		const DWORD n = GetPrivateProfileStringA("GDIGenerator", NULL, "", keys.GetBuffer(65536), 65536, GetConfig()->m_iniFileName);
+		LPCSTR p = keys;
+		for (DWORD off = 0; off < n && p[off]; off += (DWORD)strlen(p + off) + 1)
+		{
+			CString k(p + off);
+			if (k.Left(12) != "MuriDvFound_")
+				continue;
+			dvKeys.Add(k);
+			dvValues.Add(GetConfig()->GetProfileString("GDIGenerator", k, ""));
+		}
+		keys.ReleaseBuffer(0);
+	}
+
+	DeleteFile(GetConfig()->m_iniFileName);
+	GetConfig()->InitDefaults();
+	GetConfig()->LoadSettings();
+	GetConfig()->ApplySettings(TRUE);
+	GetConfig()->WriteProfileString ( "Options", "Language", strlang );
+	GetConfig()->WriteProfileInt("GDIGenerator","DisplayMode", DISPLAY_DEFAULT_MODE);
+	for (int i = 0; i < dvKeys.GetSize(); i++)
+		GetConfig()->WriteProfileString("GDIGenerator", dvKeys[i], dvValues[i]);
+
+	// every open measurement file takes the defaults
+	CPtrArray docs;
+	POSITION posT = AfxGetApp()->GetFirstDocTemplatePosition();
+	while (posT)
+	{
+		CDocTemplate * pTemplate = AfxGetApp()->GetNextDocTemplate(posT);
+		POSITION posD = pTemplate->GetFirstDocPosition();
+		while (posD)
+		{
+			CDocument * pDoc = pTemplate->GetNextDoc(posD);
+			if (pDoc && pDoc->IsKindOf(RUNTIME_CLASS(CDataSetDoc)))
+				docs.Add(pDoc);
+		}
+	}
+	for (int i = 0; i < docs.GetSize(); i++)
+		if (((CDataSetDoc *)docs[i])->GetGenerator())
+			((CDataSetDoc *)docs[i])->GetGenerator()->SetPropertiesSheetValues();
+
+	GetConfig()->SaveSettings();
+	GetConfig()->m_bSave = TRUE;
+
+	for (int i = 0; i < docs.GetSize(); i++)
+	{
+		((CDataSetDoc *)docs[i])->SetModifiedFlag(TRUE);
+		((CDataSetDoc *)docs[i])->UpdateAllViews ( NULL, UPD_EVERYTHING );
+	}
+	SendMessage(WM_SYSCOLORCHANGE);
+}
+
+void CMainFrame::OnLanguage()
 {
 	char			szBuf [ 256 ];
 	CString			strLang, strPath, strSearch;
