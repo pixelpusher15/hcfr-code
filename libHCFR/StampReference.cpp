@@ -213,3 +213,81 @@ CColor WhiteBalanceReference ( const CColor & white, double readingY, double yWh
 	ref.SetxyYValue ( ColorxyY ( w[0], w[1], ( yWhite > 0.0 ) ? readingY / yWhite : readingY ) );
 	return ref;
 }
+
+// The four video code grids as ( b10bit, is16_235 ) and their steps.
+static const struct { bool b10; bool lim; double steps; } kStampGrids[4] =
+{
+	{ false, true,  219.0 },
+	{ false, false, 255.0 },
+	{ true,  true,  876.0 },
+	{ true,  false, 1023.0 }
+};
+
+// True when p (a 0..1 proportion) is within kStampGridMatch of a point of the
+// grid with this many steps.
+static bool StampGridHolds ( double p, double steps )
+{
+	return fabs ( p - floor ( p * steps + 0.5 ) / steps ) <= kStampGridMatch;
+}
+
+StampReferenceGridResult StampReferenceGrid ( const CColorWireSetup * pSetup, const double * pStimulus,
+											  bool currentB10bit, bool currentIs16_235, bool stimulusUnquantized )
+{
+	StampReferenceGridResult current;
+	current.b10bit = currentB10bit;
+	current.is16_235 = currentIs16_235;
+	current.fromStamp = false;
+
+	if ( pSetup == NULL || pStimulus == NULL || ! pSetup->realDrive )
+		return current;							// not a patch HCFR displayed
+	if ( ! ( pSetup->wireBits == 8 || pSetup->wireBits == 10 ) )
+		return current;
+	if ( ! ( pSetup->encodingRange == WIRE_RANGE_FULL || pSetup->encodingRange == WIRE_RANGE_LIMITED ) )
+		return current;
+	if ( pSetup->wireCode[0] < 0 || pSetup->wireCode[1] < 0 || pSetup->wireCode[2] < 0 )
+		return current;							// the stamp does not say what was sent
+	double drive[3];
+	if ( ! StampDriveProportions ( *pSetup, pStimulus, drive ) )
+		return current;
+	double p[3];
+	for ( int ch = 0; ch < 3; ch++ )
+	{
+		p[ch] = pStimulus[ch] / 100.0;
+		if ( ! _finite ( p[ch] ) )
+			return current;
+	}
+
+	StampReferenceGridResult stamp;
+	stamp.b10bit = ( pSetup->wireBits == 10 );
+	stamp.is16_235 = ( pSetup->encodingRange == WIRE_RANGE_LIMITED );
+	stamp.fromStamp = true;
+
+	// The wire carried exactly the stimulus.
+	if ( fabs ( drive[0] - p[0] ) <= kStampGridMatch && fabs ( drive[1] - p[1] ) <= kStampGridMatch
+		 && fabs ( drive[2] - p[2] ) <= kStampGridMatch )
+		return stamp;
+	if ( stimulusUnquantized )
+		return stamp;
+	// The stimulus sits on another grid: the patch was quantized there and
+	// re-rounded by the generator.
+	for ( int k = 0; k < 4; k++ )
+	{
+		if ( kStampGrids[k].b10 == stamp.b10bit && kStampGrids[k].lim == stamp.is16_235 )
+			continue;
+		if ( StampGridHolds ( p[0], kStampGrids[k].steps ) && StampGridHolds ( p[1], kStampGrids[k].steps )
+			 && StampGridHolds ( p[2], kStampGrids[k].steps ) )
+			return current;
+	}
+	return stamp;								// never quantized before the generator
+}
+
+StampReferenceGridResult ReadingReferenceGrid ( const CColor * pReading, bool currentB10bit, bool currentIs16_235,
+												bool stimulusUnquantized )
+{
+	if ( pReading == NULL || ! pReading->isValid () || ! pReading->HasWireSetup () || ! pReading->HasStimulusValue () )
+		return StampReferenceGrid ( NULL, NULL, currentB10bit, currentIs16_235, stimulusUnquantized );
+	const CColorWireSetup setup = pReading->GetWireSetup ();
+	const ColorRGBDisplay s = pReading->GetStimulusValue ();
+	const double stimulus[3] = { s[0], s[1], s[2] };
+	return StampReferenceGrid ( & setup, stimulus, currentB10bit, currentIs16_235, stimulusUnquantized );
+}

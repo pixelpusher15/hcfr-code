@@ -844,6 +844,21 @@ public:
 	FreeMeasureReference GetFreeMeasureReference ( const CColor & aReading ) const;
 	CColor GetRefSat(int i, double sat_percent, bool special, double stimLevel = -1.0) const;	// stimLevel < 0 => active level
 	void GetRefCC24Sat(int i, CColor &color) const;
+	// The references above on an explicit video code grid (b10, lim). The public
+	// forms resolve the grid: GetRefSat, GetRefCC24Sat and GetRefProfileSat from
+	// the stamp of the stored reading their arguments name (ReadingReferenceGrid,
+	// StampReference.h); GetRefPrimary and GetRefSecondary, whose callers judge
+	// more than one reading by them, from the current setting.
+	CColor GetRefSatOnGrid(int i, double sat_ratio, bool special, double stimLevel, bool b10, bool lim) const;
+	CColor GetRefPrimaryOnGrid(int i, bool b10, bool lim) const;
+	CColor GetRefSecondaryOnGrid(int i, bool b10, bool lim) const;
+	// The stored reading a reference call names, NULL for none.
+	// SatRatioReading: slot j of hue's sweep at stimLevel when sat_ratio is
+	// exactly j / ( GetSaturationSize() - 1 ) - the active level's live array,
+	// another level's store entry. CC24ShownReading: the reading GetCC24Sat
+	// shows for slot i.
+	const CColor * SatRatioReading(int hue, double sat_ratio, double stimLevel) const;
+	const CColor * CC24ShownReading(int i) const;
 
 	BOOL IsModified() { return m_isModified; }
 	void AbortMeasure() { m_bAbortSweep = TRUE; }
