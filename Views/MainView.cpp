@@ -4060,6 +4060,11 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 						RefLuma [ 4 ] = GetDocument()->GetMeasure()->GetRefSecondary(1).GetLuminance();
 						RefLuma [ 5 ] = GetDocument()->GetMeasure()->GetRefSecondary(2).GetLuminance();
 						RefLuma [ 6 ] = 1.0;
+						// The column's own reading (aMeasure) is judged on its stamped grid.
+						if ( nCol >= 1 && nCol <= 3 )
+							RefLuma [ nCol - 1 ] = GetDocument()->GetMeasure()->GetRefPrimary(nCol - 1, aMeasure).GetLuminance();
+						else if ( nCol >= 4 && nCol <= 6 )
+							RefLuma [ nCol - 1 ] = GetDocument()->GetMeasure()->GetRefSecondary(nCol - 4, aMeasure).GetLuminance();
 						break ;
 					// The six saturation sweeps differ only in the GetRefSat hue
 					// index (displayMode 5..10 -> hue 0..5); one arm keeps the HDR
@@ -4954,7 +4959,7 @@ void CMainView::UpdateGrid()
 					 {
 						const PrimaryPageColumnRead pageRead = PrimaryPageColumnSource ( j, pageChoice[0], pageChoice[1] );
 						aColor = ( pageRead == PRIMARY_PAGE_DEDICATED ) ? GetDocument()->GetMeasure()->GetPrimary(j) : pageSet[0].entries[j].reading;
-						refColor = ( pageRead == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor : GetDocument()->GetMeasure()->GetRefPrimary(j);
+						refColor = ( pageRead == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor : GetDocument()->GetMeasure()->GetRefPrimary(j, aColor);
 						if ( pDataRef )
 							refDocColor = pDataRef->GetMeasure()->GetPrimary(j);
 					 }
@@ -4962,7 +4967,7 @@ void CMainView::UpdateGrid()
 					 {
 						const PrimaryPageColumnRead pageRead = PrimaryPageColumnSource ( j, pageChoice[0], pageChoice[1] );
 						aColor = ( pageRead == PRIMARY_PAGE_DEDICATED ) ? GetDocument()->GetMeasure()->GetSecondary(j-3) : pageSet[1].entries[j].reading;
-						refColor = ( pageRead == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor : GetDocument()->GetMeasure()->GetRefSecondary(j-3);
+						refColor = ( pageRead == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor : GetDocument()->GetMeasure()->GetRefSecondary(j-3, aColor);
 						if ( pDataRef )
 							refDocColor = pDataRef->GetMeasure()->GetSecondary(j-3);
 					 }

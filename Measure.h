@@ -834,6 +834,17 @@ public:
 
 	CColor GetRefPrimary(int i) const;
 	CColor GetRefSecondary(int i) const;
+	// The reference of primary i (secondary i) for ONE stored reading, the one
+	// the caller judges or draws: quantized on the grid that reading's stamp
+	// proves (PrimaryReadingGrid), else on the current setting. The forms above,
+	// with no reading, keep the current setting.
+	CColor GetRefPrimary(int i, const CColor & reading) const;
+	CColor GetRefSecondary(int i, const CColor & reading) const;
+	// The grid for the reading of patch idx (0..5: R, G, B, Y, C, M):
+	// ReadingReferenceGrid (StampReference.h), with the stimulus taken as sent
+	// unquantized when it is exactly the primaries run's own patch
+	// (BuildPrimarySecondaryColors).
+	StampReferenceGridResult PrimaryReadingGrid(int idx, const CColor & reading) const;
 	// The free-measures rule (StampReference.h, MatchFreeMeasureReading) for
 	// one reading under the current settings: none when its stamp says it was
 	// not displayed (FREE_STAMP_NOT_DISPLAYED); else the reference of its own
@@ -847,8 +858,8 @@ public:
 	// The references above on an explicit video code grid (b10, lim). The public
 	// forms resolve the grid: GetRefSat, GetRefCC24Sat and GetRefProfileSat from
 	// the stamp of the stored reading their arguments name (ReadingReferenceGrid,
-	// StampReference.h); GetRefPrimary and GetRefSecondary, whose callers judge
-	// more than one reading by them, from the current setting.
+	// StampReference.h); GetRefPrimary and GetRefSecondary from the reading the
+	// caller passes, and from the current setting when it passes none.
 	CColor GetRefSatOnGrid(int i, double sat_ratio, bool special, double stimLevel, bool b10, bool lim) const;
 	CColor GetRefPrimaryOnGrid(int i, bool b10, bool lim) const;
 	CColor GetRefSecondaryOnGrid(int i, bool b10, bool lim) const;

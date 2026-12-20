@@ -798,7 +798,7 @@ void C3DColorView::BuildScene()
 		if ( i < 3 )
 		{
 			c    = pMeasure->GetPrimary( i );
-			refC = pMeasure->GetRefPrimary( i );
+			refC = pMeasure->GetRefPrimary( i, c );
 			lbl  = primName[i].c_str();
 			src  = SRC_PRIMARY;
 			srcA = i;
@@ -806,7 +806,7 @@ void C3DColorView::BuildScene()
 		else if ( i < 6 )
 		{
 			c    = pMeasure->GetSecondary( i - 3 );
-			refC = pMeasure->GetRefSecondary( i - 3 );
+			refC = pMeasure->GetRefSecondary( i - 3, c );
 			lbl  = secName[i - 3].c_str();
 			src  = SRC_SECONDARY;
 			srcA = i - 3;

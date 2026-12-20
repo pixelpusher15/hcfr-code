@@ -212,32 +212,32 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 			else if ( m_displayMode == 1 && (minCol == 1 || m_pRefColor->GetDeltaxy ( m_pDocument->GetMeasure()->GetRefPrimary(0), cRef ) < 0.05))
 			{
 				m_bLumaMode = TRUE;
-				aReference = m_pDocument->GetMeasure()->GetRefPrimary(0);
+				aReference = m_pDocument->GetMeasure()->GetRefPrimary(0, *m_pRefColor);
 			}
 			else if ( m_displayMode == 1 && (minCol == 2 || m_pRefColor->GetDeltaxy ( m_pDocument->GetMeasure()->GetRefPrimary(1), cRef ) < 0.05))
 			{
 				m_bLumaMode = TRUE;
-				aReference = m_pDocument->GetMeasure()->GetRefPrimary(1);
+				aReference = m_pDocument->GetMeasure()->GetRefPrimary(1, *m_pRefColor);
 			}
 			else if ( m_displayMode == 1 && (minCol == 3 || m_pRefColor->GetDeltaxy ( m_pDocument->GetMeasure()->GetRefPrimary(2), cRef ) < 0.05))
 			{
 				m_bLumaMode = TRUE;
-				aReference = m_pDocument->GetMeasure()->GetRefPrimary(2);
+				aReference = m_pDocument->GetMeasure()->GetRefPrimary(2, *m_pRefColor);
 			}
 			else if ( m_displayMode == 1 && (minCol == 4 || m_pRefColor->GetDeltaxy ( m_pDocument->GetMeasure()->GetRefSecondary(0), cRef ) < 0.05))
 			{
 				m_bLumaMode = TRUE;
-				aReference = m_pDocument->GetMeasure()->GetRefSecondary(0);
+				aReference = m_pDocument->GetMeasure()->GetRefSecondary(0, *m_pRefColor);
 			}
 			else if ( m_displayMode == 1 && (minCol == 5 || m_pRefColor->GetDeltaxy ( m_pDocument->GetMeasure()->GetRefSecondary(1), cRef ) < 0.05))
 			{
 				m_bLumaMode = TRUE;
-				aReference = m_pDocument->GetMeasure()->GetRefSecondary(1);
+				aReference = m_pDocument->GetMeasure()->GetRefSecondary(1, *m_pRefColor);
 			}
 			else if ( m_displayMode == 1 && (minCol == 6 || m_pRefColor->GetDeltaxy ( m_pDocument->GetMeasure()->GetRefSecondary(2), cRef ) < 0.05))
 			{
 				m_bLumaMode = TRUE;
-				aReference = m_pDocument->GetMeasure()->GetRefSecondary(2);
+				aReference = m_pDocument->GetMeasure()->GetRefSecondary(2, *m_pRefColor);
 			}
 			//look for white and disable if detect for primaries/secondaries is not selected
 			else if ( m_displayMode == 0 || (m_displayMode == 1 && minCol == 7) || m_displayMode == 3 || m_displayMode == 4 || m_pRefColor->GetDeltaxy ( cRef.GetWhite(), cRef ) < 0.05)
@@ -251,32 +251,32 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 			if ( m_displayMode == 1 && (m_pRefColor->GetDeltaxy ( m_pDocument->GetMeasure()->GetRefPrimary(0), cRef ) < 0.05 && GetConfig()->m_bDetectPrimaries))
 			{
 				m_bLumaMode = TRUE;
-				aReference = m_pDocument->GetMeasure()->GetRefPrimary(0);
+				aReference = m_pDocument->GetMeasure()->GetRefPrimary(0, *m_pRefColor);
 			}
 			else if ( m_displayMode == 1 && (m_pRefColor->GetDeltaxy ( m_pDocument->GetMeasure()->GetRefPrimary(1), cRef ) < 0.05) && GetConfig()->m_bDetectPrimaries)
 			{
 				m_bLumaMode = TRUE;
-				aReference = m_pDocument->GetMeasure()->GetRefPrimary(1);
+				aReference = m_pDocument->GetMeasure()->GetRefPrimary(1, *m_pRefColor);
 			}
 			else if ( m_displayMode == 1 && (m_pRefColor->GetDeltaxy ( m_pDocument->GetMeasure()->GetRefPrimary(2), cRef) < 0.05) && GetConfig()->m_bDetectPrimaries)
 			{
 				m_bLumaMode = TRUE;
-				aReference = m_pDocument->GetMeasure()->GetRefPrimary(2);
+				aReference = m_pDocument->GetMeasure()->GetRefPrimary(2, *m_pRefColor);
 			}
 			else if ( m_displayMode == 1 && (m_pRefColor->GetDeltaxy ( m_pDocument->GetMeasure()->GetRefSecondary(0), cRef ) < 0.05) && GetConfig()->m_bDetectPrimaries)
 			{
 				m_bLumaMode = TRUE;
-				aReference = m_pDocument->GetMeasure()->GetRefSecondary(0);
+				aReference = m_pDocument->GetMeasure()->GetRefSecondary(0, *m_pRefColor);
 			}
 			else if ( m_displayMode == 1 && (m_pRefColor->GetDeltaxy ( m_pDocument->GetMeasure()->GetRefSecondary(1), cRef ) < 0.05) && GetConfig()->m_bDetectPrimaries)
 			{
 				m_bLumaMode = TRUE;
-				aReference = m_pDocument->GetMeasure()->GetRefSecondary(1);
+				aReference = m_pDocument->GetMeasure()->GetRefSecondary(1, *m_pRefColor);
 			}
 			else if ( m_displayMode == 1 && (m_pRefColor->GetDeltaxy ( m_pDocument->GetMeasure()->GetRefSecondary(2), cRef ) < 0.05) && GetConfig()->m_bDetectPrimaries)
 			{
 				m_bLumaMode = TRUE;
-				aReference = m_pDocument->GetMeasure()->GetRefSecondary(2);
+				aReference = m_pDocument->GetMeasure()->GetRefSecondary(2, *m_pRefColor);
 			}
 			else if ( (m_displayMode == 1 || m_displayMode == 0) && m_pRefColor->GetDeltaxy ( GetColorReference().GetWhite(), cRef ) < 0.05 && GetConfig()->m_bDetectPrimaries)
 			{

@@ -9888,7 +9888,7 @@ GridDEFigure CMeasure::GetPrimaryPageDE(int j) const
 	const CColor c = ( read == PRIMARY_PAGE_DEDICATED ) ? ( sec ? GetSecondary ( j - 3 ) : GetPrimary ( j ) )
 														: set[sec ? 1 : 0].entries[j].reading;
 	const CColor ref = ( read == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor
-														   : ( sec ? GetRefSecondary ( j - 3 ) : GetRefPrimary ( j ) );
+														   : ( sec ? GetRefSecondary ( j - 3, c ) : GetRefPrimary ( j, c ) );
 	const int kind = DEItpKindForDisplayMode ( 1, false );
 	const bool bWhiteFree = IsDEWhiteFree ( kind, nCol, true );
 	if ( ! PrimaryPageDEShown ( PrimaryPageColumnSource ( j, choice[0], choice[1], bChosen, bNoWhite ),
@@ -10362,10 +10362,10 @@ static CColor WireModeledPrimaryReference ( const CMeasure & measure, const Colo
 	return out;
 }
 
-// GetRefPrimary and GetRefSecondary quantize on the current grid: their
-// callers judge more than one reading by one answer (the dedicated primary, a
-// patch-list primary on the same page, a free measure matched by
-// chromaticity, the luma weights), so no one reading's stamp names the grid.
+// GetRefPrimary and GetRefSecondary with no reading quantize on the current
+// grid: they serve what belongs to the standard rather than to one reading
+// (the luma weights, detecting a primary, matching a free measure by
+// chromaticity). A caller that judges or draws one stored reading passes it.
 CColor CMeasure::GetRefPrimary(int i) const
 {
 	return GetRefPrimaryOnGrid ( i, GetConfig()->GetUse10bitLevels() != FALSE, GetConfig()->GetRGB16_235() != FALSE );
@@ -10374,6 +10374,39 @@ CColor CMeasure::GetRefPrimary(int i) const
 CColor CMeasure::GetRefSecondary(int i) const
 {
 	return GetRefSecondaryOnGrid ( i, GetConfig()->GetUse10bitLevels() != FALSE, GetConfig()->GetRGB16_235() != FALSE );
+}
+
+// The primaries run does not snap its patches on the configured grid
+// (BuildPrimarySecondaryColors: the fixed HDTVa / HDTVb tables, pure levels,
+// UHDTV3 / UHDTV4 left unquantized), so a reading whose stimulus is exactly
+// that run's patch was quantized by the generator alone, on its stamped wire.
+// Any other reading (a patch-list primary, a free measure kept as a primary)
+// takes the rule's own test. The grid also places HDTVa's 75% white term
+// (WireModeledPrimaryReference): that white is the same run's patch on the
+// same wire.
+StampReferenceGridResult CMeasure::PrimaryReadingGrid(int idx, const CColor & reading) const
+{
+	bool unquantized = false;
+	if ( idx >= 0 && idx < 6 && reading.HasStimulusValue() && reading.HasWireSetup() && reading.GetWireSetup().realDrive )
+	{
+		ColorRGBDisplay run [ 8 ];
+		const_cast<CMeasure *> ( this ) -> BuildPrimarySecondaryColors ( NULL, run );
+		const ColorRGBDisplay s = reading.GetStimulusValue();
+		unquantized = ( s[0] == run[idx][0] && s[1] == run[idx][1] && s[2] == run[idx][2] );
+	}
+	return ReadingReferenceGrid ( & reading, GetConfig()->GetUse10bitLevels() != FALSE, GetConfig()->GetRGB16_235() != FALSE, unquantized );
+}
+
+CColor CMeasure::GetRefPrimary(int i, const CColor & reading) const
+{
+	const StampReferenceGridResult grid = PrimaryReadingGrid ( i, reading );
+	return GetRefPrimaryOnGrid ( i, grid.b10bit, grid.is16_235 );
+}
+
+CColor CMeasure::GetRefSecondary(int i, const CColor & reading) const
+{
+	const StampReferenceGridResult grid = PrimaryReadingGrid ( i + 3, reading );
+	return GetRefSecondaryOnGrid ( i, grid.b10bit, grid.is16_235 );
 }
 
 CColor CMeasure::GetRefPrimaryOnGrid(int i, bool b10, bool lim) const
