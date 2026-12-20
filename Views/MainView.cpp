@@ -4442,6 +4442,77 @@ static void FreeMeasureFamilyTints ( int family, COLORREF * pTint1, COLORREF * p
 	}
 }
 
+// The signal flag for column j of the page (0-based) from the reading it
+// shows: " *" after its label when the reading is judged on a grid it was
+// measured with that is not the current setting (StampSignalCompare). The
+// primaries page's colors and white resolve their grid as their reference
+// does (CMeasure::PrimaryColumnGrid); every other reading takes the general
+// rule. The contrast page (12) has no reference and is never flagged.
+void CMainView::MarkSignalColumn ( int j, const CColor & aColor )
+{
+	int code = 0;
+	if ( m_displayMode != 12 )
+	{
+		const bool cur10 = ( GetConfig()->GetUse10bitLevels() != FALSE );
+		const bool curLim = ( GetConfig()->GetRGB16_235() != FALSE );
+		const StampReferenceGridResult grid = ( m_displayMode == 1 && j < 7 )
+											  ? GetDocument()->GetMeasure()->PrimaryColumnGrid ( j + 1, aColor )
+											  : ReadingReferenceGrid ( & aColor, cur10, curLim, false );
+		if ( ReadingSignalOnGrid ( & aColor, grid, cur10, curLim ) == STAMP_SIGNAL_DIFFERS )
+		{
+			const CColorWireSetup setup = aColor.GetWireSetup ();
+			const StampSignal signal = StampSignalOf ( & setup );
+			code = 1 + ( signal.bits == 10 ? 2 : 0 ) + ( signal.limited ? 1 : 0 );
+		}
+	}
+	if ( j >= 0 && j < (int) m_colSignal.size () )
+		m_colSignal [ j ] = code;
+	if ( j + 1 >= m_pGrayScaleGrid->GetColumnCount () )
+		return;
+	const CString mark ( _T(" *") );
+	const CString label = m_pGrayScaleGrid->GetItemText ( 0, j + 1 );
+	const bool marked = ( label.GetLength () >= mark.GetLength () && label.Right ( mark.GetLength () ) == mark );
+	if ( marked && code == 0 )
+		m_pGrayScaleGrid->SetItemText ( 0, j + 1, label.Left ( label.GetLength () - mark.GetLength () ) );
+	else if ( ! marked && code != 0 )
+		m_pGrayScaleGrid->SetItemText ( 0, j + 1, label + mark );
+}
+
+// The page's note for the flagged columns, as one bracketed chip for the stats
+// bar (the bar shows a bracketed group as one chip and does not split it on
+// commas): how many, and the signal they were measured with when it is the
+// same for all, else a wording that names none. Empty when none is flagged.
+CString CMainView::SignalFlagNote () const
+{
+	int count = 0, code = 0;
+	bool mixed = false;
+	for ( size_t k = 0; k < m_colSignal.size (); k++ )
+	{
+		if ( m_colSignal [ k ] == 0 )
+			continue;
+		if ( count > 0 && m_colSignal [ k ] != code )
+			mixed = true;
+		code = m_colSignal [ k ];
+		count ++;
+	}
+	if ( count == 0 )
+		return CString ();
+	CString note;
+	if ( mixed )
+		note.Format ( IDS_SIGNALFLAG_NOTE_MIXED, count );
+	else
+	{
+		CString range, signal;
+		range.LoadString ( ( ( code - 1 ) & 1 ) ? IDS_SIGNALFLAG_LIMITED : IDS_SIGNALFLAG_FULL );
+		signal.Format ( IDS_SIGNALFLAG_SIGNAL, ( ( code - 1 ) & 2 ) ? 10 : 8, (LPCTSTR) range );
+		if ( count == 1 )
+			note.Format ( IDS_SIGNALFLAG_NOTE_ONE, (LPCTSTR) signal );
+		else
+			note.Format ( IDS_SIGNALFLAG_NOTE_MANY, count, (LPCTSTR) signal );
+	}
+	return CString ( _T(" [") ) + note + _T("]");
+}
+
 void CMainView::UpdateGrid()
 {
 	m_nGridPasses ++;	// see MainView.h: the views that show the grid's figures re-render
@@ -4905,6 +4976,10 @@ void CMainView::UpdateGrid()
 				PatchSetPairing::OfDocument ( bUserCC, GetConfig()->m_CCMode, nCount, pDataRef->GetMeasure()->GetActiveUserPatchSet() ) );
 		}
 
+		// The signal flag: a full pass recomputes every column; an incremental
+		// pass keeps the columns it does not visit, as the caches above.
+		if ( ! bIncrPass || (int) m_colSignal.size () != nCount )
+			m_colSignal.assign ( nCount, 0 );
 		for( int j = jFirst ; j <= jLast ; j ++ )
 		{
             int i = GetDocument() -> GetMeasure () -> GetGrayScaleSize ();
@@ -5258,6 +5333,7 @@ void CMainView::UpdateGrid()
 							 break;
 					 }
 			}
+			MarkSignalColumn ( j, aColor );
 			
 			if ( (isHDR && m_displayMode <=11 && m_displayMode >= 5) )
 			{
@@ -5921,6 +5997,17 @@ void CMainView::UpdateGrid()
 				}
 			}
 			m_grayScaleGroup.SetText ( Msg );
+		}
+		// The signal flag's note (SignalFlagNote), last in the stats bar. A page
+		// whose summary is not rebuilt above still shows the last pass's text, so
+		// the note that pass appended is taken off before the new one goes on.
+		{
+			CString statsText = m_statsBar.GetSegmentedText ();
+			if ( ! m_signalNote.IsEmpty () && statsText.GetLength () >= m_signalNote.GetLength ()
+				 && statsText.Right ( m_signalNote.GetLength () ) == m_signalNote )
+				statsText = statsText.Left ( statsText.GetLength () - m_signalNote.GetLength () );
+			m_signalNote = SignalFlagNote ();
+			m_grayScaleGroup.SetText ( statsText + m_signalNote );
 		}
 	}
 		// sRGB overrides m_GammaOffsetType outright (getL_EOTF mode 99), so the

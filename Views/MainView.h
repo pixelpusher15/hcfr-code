@@ -260,6 +260,15 @@ public:
 	std::vector<double> m_ccDECache, m_ccDLCache, m_ccDCCache, m_ccDHCache;
 	int m_nGridIncrCol;
 	int m_nGridLastRTCol;
+	// The signal flag (StampReference.h, StampSignalCompare), per column of the
+	// page: 0 when the column is not flagged, else 1 + 2 * (10-bit) + (limited)
+	// for the signal its reading was measured with. Kept across incremental
+	// passes like the caches above. m_signalNote is the note the last pass
+	// appended to the stats bar, so the next pass can replace it.
+	std::vector<int> m_colSignal;
+	CString m_signalNote;
+	void MarkSignalColumn ( int j, const CColor & aColor );
+	CString SignalFlagNote () const;
 
 	CBrush *m_pBgBrush;
 	CRect  m_rcButtonPanel;	// solid panel behind the Display dropdown + action buttons
