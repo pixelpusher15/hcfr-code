@@ -705,25 +705,27 @@ bool CExport::SavePDF()
 	double tmWhite = TmDiffuseWhiteNits(NoDataColor, NoDataColor);
 
 	// the measures grid's primaries normalisation (CMeasure::GetPrimaryDENorm)
+	// each reading is judged on its own grid (GetPrimaryReadingDE) from this
+	// prime white
+	const double yPrimeWhiteDE = YWhite;
 	PrimaryDENorm pn = m_pDoc->GetMeasure()->GetPrimaryDENorm(YWhite, 1);
 	YWhite = pn.yWhite;
 	RefWhite = pn.refWhite;
 	// dE ITP in PQ HDR10: no measured white enters (CMeasure::IsDEWhiteFree)
 	const bool bPrimItpFree = m_pDoc->GetMeasure()->IsDEWhiteFree ( DEITP_REF_PRIMARY, 1, true );
-	const double sPrimItp = m_pDoc->GetMeasure()->GetHDRRefScale();
 
 	if (rColor.isValid())
-	 dEr = rColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefPrimary(0, rColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEr = m_pDoc->GetMeasure()->GetPrimaryReadingDE ( 1, rColor, m_pDoc->GetMeasure()->GetRefPrimary(0, rColor), yPrimeWhiteDE, bPrimItpFree, bRef );
 	if (gColor.isValid())
-	 dEg = gColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefPrimary(1, gColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEg = m_pDoc->GetMeasure()->GetPrimaryReadingDE ( 2, gColor, m_pDoc->GetMeasure()->GetRefPrimary(1, gColor), yPrimeWhiteDE, bPrimItpFree, bRef );
 	if (bColor.isValid())
-	 dEb = bColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefPrimary(2, bColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEb = m_pDoc->GetMeasure()->GetPrimaryReadingDE ( 3, bColor, m_pDoc->GetMeasure()->GetRefPrimary(2, bColor), yPrimeWhiteDE, bPrimItpFree, bRef );
 	if (yColor.isValid())
-	 dEy = yColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefSecondary(0, yColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEy = m_pDoc->GetMeasure()->GetPrimaryReadingDE ( 4, yColor, m_pDoc->GetMeasure()->GetRefSecondary(0, yColor), yPrimeWhiteDE, bPrimItpFree, bRef );
 	if (cColor.isValid())
-	 dEc = cColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefSecondary(1, cColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEc = m_pDoc->GetMeasure()->GetPrimaryReadingDE ( 5, cColor, m_pDoc->GetMeasure()->GetRefSecondary(1, cColor), yPrimeWhiteDE, bPrimItpFree, bRef );
 	if (mColor.isValid())
-	 dEm = mColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefSecondary(2, mColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEm = m_pDoc->GetMeasure()->GetPrimaryReadingDE ( 6, mColor, m_pDoc->GetMeasure()->GetRefSecondary(2, mColor), yPrimeWhiteDE, bPrimItpFree, bRef );
 	// dE ITP (formula 7): no figure against a reference not established in
 	// cd/m2 (CMeasure::IsDEFigureShown; GetPrimaryDENorm(..., 1) above).
 	const bool bPrimShowDE = m_pDoc->GetMeasure()->IsDEFigureShown ( DEITP_REF_PRIMARY, 1, true );
@@ -1311,25 +1313,27 @@ bool CExport::SavePDF()
 		RefWhite = 1.0;
 
 		// the measures grid's primaries normalisation (CMeasure::GetPrimaryDENorm)
+		// each reading is judged on its own grid (GetPrimaryReadingDE) from this
+		// prime white
+		const double yPrimeWhiteRefDocDE = YWhite;
 		PrimaryDENorm pn = pDataRef->GetMeasure()->GetPrimaryDENorm(YWhite, 1);
 		YWhite = pn.yWhite;
 		RefWhite = pn.refWhite;
 		// dE ITP in PQ HDR10: no measured white enters (CMeasure::IsDEWhiteFree)
 		const bool bPrimItpFree = pDataRef->GetMeasure()->IsDEWhiteFree ( DEITP_REF_PRIMARY, 1, true );
-		const double sPrimItp = pDataRef->GetMeasure()->GetHDRRefScale();
 
 		if (rColor.isValid())
-		 dEr = rColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), pDataRef->GetMeasure()->GetRefPrimary(0, rColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		 dEr = pDataRef->GetMeasure()->GetPrimaryReadingDE ( 1, rColor, pDataRef->GetMeasure()->GetRefPrimary(0, rColor), yPrimeWhiteRefDocDE, bPrimItpFree, bRef );
 		if (gColor.isValid())
-		 dEg = gColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), pDataRef->GetMeasure()->GetRefPrimary(1, gColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		 dEg = pDataRef->GetMeasure()->GetPrimaryReadingDE ( 2, gColor, pDataRef->GetMeasure()->GetRefPrimary(1, gColor), yPrimeWhiteRefDocDE, bPrimItpFree, bRef );
 		if (bColor.isValid())
-		 dEb = bColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), pDataRef->GetMeasure()->GetRefPrimary(2, bColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		 dEb = pDataRef->GetMeasure()->GetPrimaryReadingDE ( 3, bColor, pDataRef->GetMeasure()->GetRefPrimary(2, bColor), yPrimeWhiteRefDocDE, bPrimItpFree, bRef );
 		if (yColor.isValid())
-		 dEy = yColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), pDataRef->GetMeasure()->GetRefSecondary(0, yColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		 dEy = pDataRef->GetMeasure()->GetPrimaryReadingDE ( 4, yColor, pDataRef->GetMeasure()->GetRefSecondary(0, yColor), yPrimeWhiteRefDocDE, bPrimItpFree, bRef );
 		if (cColor.isValid())
-		 dEc = cColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), pDataRef->GetMeasure()->GetRefSecondary(1, cColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		 dEc = pDataRef->GetMeasure()->GetPrimaryReadingDE ( 5, cColor, pDataRef->GetMeasure()->GetRefSecondary(1, cColor), yPrimeWhiteRefDocDE, bPrimItpFree, bRef );
 		if (mColor.isValid())
-		 dEm = mColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), pDataRef->GetMeasure()->GetRefSecondary(2, mColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		 dEm = pDataRef->GetMeasure()->GetPrimaryReadingDE ( 6, mColor, pDataRef->GetMeasure()->GetRefSecondary(2, mColor), yPrimeWhiteRefDocDE, bPrimItpFree, bRef );
 	
 		// dE ITP (formula 7): no figure against a reference not established in
 		// cd/m2 (CMeasure::IsDEFigureShown; GetPrimaryDENorm(..., 1) above).
@@ -2202,24 +2206,26 @@ bool CExport::SavePrimariesSheet()
 	CColorReference  bRef = ((GetColorReference().m_standard == UHDTV3 || GetColorReference().m_standard == UHDTV4)?ContainerTransportReference(GetColorReference()):(GetColorReference().m_standard == HDTVa || GetColorReference().m_standard == HDTVb)?CColorReference(HDTV):GetColorReference());
 
 	// the measures grid's primaries normalisation (CMeasure::GetPrimaryDENorm)
+	// each reading is judged on its own grid (GetPrimaryReadingDE) from this
+	// prime white
+	const double yPrimeWhiteDE = YWhite;
 	PrimaryDENorm pn = m_pDoc->GetMeasure()->GetPrimaryDENorm(YWhite, 1);
 	YWhite = pn.yWhite;
 	RefWhite = pn.refWhite;
 	// dE ITP in PQ HDR10: no measured white enters (CMeasure::IsDEWhiteFree)
 	const bool bPrimItpFree = m_pDoc->GetMeasure()->IsDEWhiteFree ( DEITP_REF_PRIMARY, 1, true );
-	const double sPrimItp = m_pDoc->GetMeasure()->GetHDRRefScale();
 	if (rColor.isValid())
-	 dEr = rColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefPrimary(0, rColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEr = m_pDoc->GetMeasure()->GetPrimaryReadingDE ( 1, rColor, m_pDoc->GetMeasure()->GetRefPrimary(0, rColor), yPrimeWhiteDE, bPrimItpFree, bRef );
 	if (gColor.isValid())
-	 dEg = gColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefPrimary(1, gColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEg = m_pDoc->GetMeasure()->GetPrimaryReadingDE ( 2, gColor, m_pDoc->GetMeasure()->GetRefPrimary(1, gColor), yPrimeWhiteDE, bPrimItpFree, bRef );
 	if (bColor.isValid())
-	 dEb = bColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefPrimary(2, bColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEb = m_pDoc->GetMeasure()->GetPrimaryReadingDE ( 3, bColor, m_pDoc->GetMeasure()->GetRefPrimary(2, bColor), yPrimeWhiteDE, bPrimItpFree, bRef );
 	if (yColor.isValid())
-	 dEy = yColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefSecondary(0, yColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEy = m_pDoc->GetMeasure()->GetPrimaryReadingDE ( 4, yColor, m_pDoc->GetMeasure()->GetRefSecondary(0, yColor), yPrimeWhiteDE, bPrimItpFree, bRef );
 	if (cColor.isValid())
-	 dEc = cColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefSecondary(1, cColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEc = m_pDoc->GetMeasure()->GetPrimaryReadingDE ( 5, cColor, m_pDoc->GetMeasure()->GetRefSecondary(1, cColor), yPrimeWhiteDE, bPrimItpFree, bRef );
 	if (mColor.isValid())
-	 dEm = mColor.GetDeltaE(DEItpSpendYWhite ( bPrimItpFree, sPrimItp, YWhite ), m_pDoc->GetMeasure()->GetRefSecondary(2, mColor), DEItpSpendYWhiteRef ( bPrimItpFree, sPrimItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+	 dEm = m_pDoc->GetMeasure()->GetPrimaryReadingDE ( 6, mColor, m_pDoc->GetMeasure()->GetRefSecondary(2, mColor), yPrimeWhiteDE, bPrimItpFree, bRef );
 
 	CString SheetOrSeparator="PrimariesSheet";
 	CString aFileName;

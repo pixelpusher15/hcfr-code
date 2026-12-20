@@ -46,6 +46,11 @@ class CAsyncMeasurer;
 // Pass noDataColor for White/Black at the sites that do not have a measured
 // White/Black (mode-5 PQ ignores them anyway).
 double TmDiffuseWhiteNits(const CColor & White, const CColor & Black);
+// The same on a given video grid (10-bit, limited range). The two-argument
+// form is this on the current setting. A site that anchors ONE stored reading
+// passes the grid that reading's reference uses: the anchor models the white
+// patch of the same run on the same wire.
+double TmDiffuseWhiteNits(const CColor & White, const CColor & Black, bool b10bit, bool is16_235);
 
 // The complete saturation / color-checker dE normalisation, so that every
 // consumer asks CMeasure for it instead of re-deriving it. See
@@ -658,6 +663,20 @@ public:
 	// list point white, GetListPointDENorm); otherwise exactly as before.
 	ColorDENorm GetColorDENorm(int displayMode, double whiteYOverride = 0.0) const;	// the whole sat/CC dE normalisation, shared by every consumer
 	PrimaryDENorm GetPrimaryDENorm(double yPrimeWhite, int nCol) const;	// the primaries page's dE normalisation; nCol 1..8, 7 = white
+	// The same on a given video grid (the diffuse white is evaluated there), and
+	// for ONE stored reading of column nCol on the grid its reference uses
+	// (PrimaryColumnGrid). The form above is the current setting.
+	PrimaryDENorm GetPrimaryDENormOnGrid(double yPrimeWhite, int nCol, bool b10bit, bool is16_235) const;
+	PrimaryDENorm GetPrimaryDENorm(double yPrimeWhite, int nCol, const CColor & reading) const;
+	// GetHDRRefScale on the grid of ONE stored reading of column nCol
+	// (PrimaryColumnGrid): the scale its primaries reference carries, and the
+	// one dE ITP's white-free spend pairs with it.
+	double GetPrimaryHDRRefScale(int nCol, const CColor & reading) const;
+	// The primaries page's dE of ONE reading of column nCol (1..6) against its
+	// reference, from the prime white yPrimeWhite: GetPrimaryDENorm and
+	// GetPrimaryHDRRefScale for that reading, dE ITP's white-free spend, the
+	// configured formula.
+	double GetPrimaryReadingDE(int nCol, const CColor & reading, const CColor & ref, double yPrimeWhite, bool itpWhiteFree, const CColorReference & bRef) const;
 	// GetPrimaryDENorm's test: the primaries of this standard (or the white
 	// column, nCol 7) are judged against the diffuse white in PQ.
 	bool IsPrimaryDiffuseAnchored(int nCol) const;
@@ -708,8 +727,11 @@ public:
 	// GetRefCC24Sat). The page's white, its HDR10 substitution, the list point
 	// white and the rows the page blanks are the grid's.
 	GridLumaRows GetGridColorLumaRows(int displayMode, int nCol, const CColor & reading, double refLuma) const;
-	// The same from the page's part asked for once (GetGridLumaPage).
-	GridLumaPage GetGridLumaPage(int displayMode, int nCol) const;
+	// The same from the page's part asked for once (GetGridLumaPage). On the
+	// primaries page (displayMode 1) a reading given as pReading places the
+	// PQ diffuse white on the grid its reference uses (PrimaryColumnGrid);
+	// with none, the current setting.
+	GridLumaPage GetGridLumaPage(int displayMode, int nCol, const CColor * pReading = NULL) const;
 	GridLumaRows GetGridColorLumaRows(const GridLumaPage & page, int displayMode, int nCol, const CColor & reading, double refLuma) const;
 	// The gray pages' "Y target" row: displayMode 0, 3 (near black), 4 (near
 	// white), column nCol; gammaOffset the offset UpdateGrid's
@@ -794,6 +816,7 @@ public:
 	CColor GetGrayScaleBlack() const;
 	CColor GetPrimeWhite() const; //white reference for pseudo-color spaces
 	double GetHDRRefScale() const; //HDR-10 refs: 1=10000nits -> diffuse-white-relative
+	double GetHDRRefScaleOnGrid(bool b10bit, bool is16_235) const; // the same, diffuse white on the given grid
 	void SetOnOffBlack(const CColor & aColor) { m_OnOffBlack=aColor; m_isModified=TRUE; }
 	void SetOnOffWhite(const CColor & aColor) { m_OnOffWhite=aColor; m_bOnOffWhiteMeasured=aColor.isValid(); m_isModified=TRUE; }
 	void SetPrimeWhite(const CColor & aColor) { m_PrimeWhite=aColor; m_bPrimeWhiteMeasured=aColor.isValid(); m_isModified=TRUE; }
@@ -840,11 +863,14 @@ public:
 	// with no reading, keep the current setting.
 	CColor GetRefPrimary(int i, const CColor & reading) const;
 	CColor GetRefSecondary(int i, const CColor & reading) const;
-	// The grid for the reading of patch idx (0..5: R, G, B, Y, C, M):
-	// ReadingReferenceGrid (StampReference.h), with the stimulus taken as sent
-	// unquantized when it is exactly the primaries run's own patch
+	// The grid for the reading of patch idx (0..5: R, G, B, Y, C, M; 6 the
+	// white): ReadingReferenceGrid (StampReference.h), with the stimulus taken
+	// as sent unquantized when it is exactly the primaries run's own patch
 	// (BuildPrimarySecondaryColors).
 	StampReferenceGridResult PrimaryReadingGrid(int idx, const CColor & reading) const;
+	// The same by primaries page column (1..7, 7 the white); any other column
+	// takes the current setting.
+	StampReferenceGridResult PrimaryColumnGrid(int nCol, const CColor & reading) const;
 	// The free-measures rule (StampReference.h, MatchFreeMeasureReading) for
 	// one reading under the current settings: none when its stamp says it was
 	// not displayed (FREE_STAMP_NOT_DISPLAYED); else the reference of its own

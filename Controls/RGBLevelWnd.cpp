@@ -650,7 +650,7 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 		if ( isHDR && m_displayMode == 1 )
 		{
 			// the measures grid's primaries normalisation, from the same prime white
-			PrimaryDENorm pn = m_pDocument->GetMeasure()->GetPrimaryDENorm(YWhite, minCol);
+			PrimaryDENorm pn = m_pDocument->GetMeasure()->GetPrimaryDENorm(YWhite, minCol, *m_pRefColor);
 			YWhite = pn.yWhite;
 			RefWhite = pn.refWhite;
 		}
@@ -703,7 +703,11 @@ void CRGBLevelWnd::Refresh(int minCol, int m_displayMode, int nSize)
 		const bool bItpWhiteFree = m_pDocument->GetMeasure()->IsDEWhiteFree ( DEItpKindForDisplayMode ( m_displayMode, ! m_bLumaMode ), minCol, true );
 		// the grid's gray-world weight: none in PQ
 		bDEComputed = dERef.isValid();
-		m_dEValue = dERef.isValid()?float(m_pRefColor->GetDeltaE(DEItpSpendYWhite ( bItpWhiteFree, m_pDocument->GetMeasure()->GetHDRRefScale(), YWhite ), dERef, DEItpSpendYWhiteRef ( bItpWhiteFree, m_pDocument->GetMeasure()->GetHDRRefScale(), RefWhite ), cRef, GetConfig()->m_dE_form, !m_bLumaMode, GetConfig()->m_GammaOffsetType == 5 ? 3 : GetConfig()->gw_Weight )):0 ;
+		// the primaries page pairs the spend with the reading's grid, as its
+		// reference and whites above
+		const double sItp = ( isHDR && m_displayMode == 1 ) ? m_pDocument->GetMeasure()->GetPrimaryHDRRefScale ( minCol, *m_pRefColor )
+														  : m_pDocument->GetMeasure()->GetHDRRefScale();
+		m_dEValue = dERef.isValid()?float(m_pRefColor->GetDeltaE(DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), dERef, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), cRef, GetConfig()->m_dE_form, !m_bLumaMode, GetConfig()->m_GammaOffsetType == 5 ? 3 : GetConfig()->gw_Weight )):0 ;
     } //have valid m_prefcolor
 	else
 	{
