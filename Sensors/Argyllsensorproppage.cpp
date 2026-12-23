@@ -272,11 +272,25 @@ BOOL CArgyllSensorPropPage::OnInitDialog()
     CWnd* fieldLabels[5];
     for (int i = 0; i < 5; ++i) fieldLabels[i] = FindRowLabel(GetDlgItem(fieldIds[i]));
 
+    // A meter with a correction page (MeterCorrectionPage.h) chooses its Display Type
+    // there, with the corrections it decides between: the row is hidden here and the
+    // rows below it move up.
+    const bool correctionPage = ( m_pSensor != NULL && m_pSensor->HasCorrectionStep() );
     int rowY[]   = { 16, 32, 48, 64, 80 };
     int fieldW[] = { 210, 210, 210, 210, 110 };
+    if (correctionPage)
+    {
+        for (int i = 2; i < 5; ++i) rowY[i] -= 16;
+        if (fieldLabels[1] != NULL) fieldLabels[1]->ShowWindow(SW_HIDE);
+        fieldLabels[1] = NULL;
+        CWnd* pDt = GetDlgItem(IDC_ARGYLLSENSOR_DISPLAYTYPE_COMBO);
+        if (pDt != NULL) pDt->ShowWindow(SW_HIDE);
+    }
     for (int i = 0; i < 5; ++i)
     {
         CWnd* c = GetDlgItem(fieldIds[i]);
+        if (correctionPage && fieldIds[i] == IDC_ARGYLLSENSOR_DISPLAYTYPE_COMBO)
+            c = NULL;
         if (c != NULL)
         {
             CPoint p = M.at(COL, rowY[i]);
@@ -293,7 +307,7 @@ BOOL CArgyllSensorPropPage::OnInitDialog()
     // Checkboxes: Disable-AIO (top) then Use-Hi-Res (below), each auto-sized.
     int chkWpx = M.w(212);
     int chkTextPx = chkWpx - glyphPx;
-    CPoint aioPt = M.at(COL, 96);
+    CPoint aioPt = M.at(COL, correctionPage ? 80 : 96);
     if (!::IsWindow(m_AdaptCheckBox.GetSafeHwnd()))   // recreate (page reused across opens)
     {
         if (m_AdaptCheckBox.GetSafeHwnd() != NULL) m_AdaptCheckBox.Detach();
@@ -368,9 +382,11 @@ BOOL CArgyllSensorPropPage::OnInitDialog()
     // of hidden in that state, since loading a new sample needs a live meter.
     // Programmatic so no .rc template is needed.
     // Placed directly under the calibration group; the Debug checkbox follows it.
+    // Not on a meter with a correction page, which has its own choice for the
+    // spectral correction (and its None removes one).
     int rowBottom = calBottom;   // bottom of the last laid-out row
-    if ( m_pSensor != NULL && ( m_pSensor->MeterSupportsSpectralSamples()
-                             || m_pSensor->HasSpectralCorrection() ) )
+    if ( m_pSensor != NULL && !correctionPage
+      && ( m_pSensor->MeterSupportsSpectralSamples() || m_pSensor->HasSpectralCorrection() ) )
     {
         // NOTE: the mapper M.at() takes design-unit coordinates. calBottom is
         // already a raw screen Y (built from M.ht() offsets), so only the X is

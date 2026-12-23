@@ -164,6 +164,33 @@ BEGIN
     LTEXT           "Usuarios de i1D3/munki y Spyder 4",IDC_STATIC,186,18,95,8
 END
 
+IDD_METER_CORRECTION_PAGE DIALOGEX 0, 0, 316, 228
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Corrección"
+FONT 8, "MS Sans Serif", 0, 0, 0x0
+BEGIN
+    LTEXT           "",IDC_MCP_METER_TEXT,6,4,304,8,SS_NOPREFIX
+    GROUPBOX        "Corrección",IDC_STATIC,6,15,304,112
+    CONTROL         "Ninguna",IDC_MCP_RADIO_NONE,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,12,27,94,10
+    CONTROL         "Corrección espectral",IDC_MCP_RADIO_SPECTRAL,"Button",BS_AUTORADIOBUTTON,12,42,94,10
+    CONTROL         "Archivo de corrección (.thc)",IDC_MCP_RADIO_THC,"Button",BS_AUTORADIOBUTTON,12,57,94,10
+    COMBOBOX        IDC_MCP_SPECTRAL_COMBO,108,40,148,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP
+    PUSHBUTTON      "Examinar...",IDC_MCP_SPECTRAL_BROWSE,260,40,44,13
+    COMBOBOX        IDC_MCP_THC_COMBO,108,55,148,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "Examinar...",IDC_MCP_THC_BROWSE,260,55,44,13
+    LTEXT           "",IDC_MCP_PRE_NOTE,20,71,284,32
+    LTEXT           "Corrección espectral elegida al crear el archivo:",IDC_MCP_PRE_LABEL,20,106,150,16
+    COMBOBOX        IDC_MCP_PRE_COMBO,172,104,132,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    GROUPBOX        "Modo de medida",IDC_MCP_MODE_GROUP,6,130,304,38
+    CONTROL         "Pantalla sin refresco",IDC_MCP_RADIO_NONREFRESH,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,12,142,116,10
+    CONTROL         "Pantalla con refresco",IDC_MCP_RADIO_REFRESH,"Button",BS_AUTORADIOBUTTON,132,142,116,10
+    COMBOBOX        IDC_MCP_DISPTYPE_COMBO,12,140,200,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP
+    LTEXT           "",IDC_MCP_MODE_NOTE,12,155,292,10
+    GROUPBOX        "Vigente",IDC_STATIC,6,171,304,38
+    LTEXT           "",IDC_MCP_INFORCE,12,182,292,24
+    PUSHBUTTON      "Ajustes del medidor...",IDC_MCP_METER_SETTINGS,6,212,80,14
+END
+
 IDD_SELECT_GENERATOR_PROPPAGE DIALOGEX 0, 0, 183, 94
 STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
 CAPTION "Selección de generador"
@@ -3883,6 +3910,31 @@ BEGIN
     IDS_UNKNOWNGENERATOR1   "Clase de generador desconocida\nSe usará la visualización de imágenes."
     IDS_UNKNOWNGENERATOR2   "Clase de generador desconocida."
     IDS_INVALIDFILEFORMAT   "Formato de archivo no válido..."
+    IDS_MCP_METER_FMT           "Medidor: %s  -  Observador: %s"
+    IDS_MCP_SET_BY_FILE         "Fijado por la corrección espectral."
+    IDS_MCP_FILE_NO_MODE        "Este archivo no indica un modo; elija el de su pantalla."
+    IDS_MCP_BROWSED_FMT         "%s (archivo)"
+    IDS_MCP_CCMX_FMT            "%s (ccmx)"
+    IDS_MCP_IN_USE_FMT          "%s (en uso)"
+    IDS_MCP_IN_USE_THC          "Corrección en uso"
+    IDS_MCP_INFORCE_NONE        "Sin corrección: la calibración propia del medidor."
+    IDS_MCP_INFORCE_DISPTYPE_FMT "Sin corrección: la calibración propia del medidor para %s."
+    IDS_MCP_INFORCE_SPECTRAL_FMT "Corrección espectral %s."
+    IDS_MCP_INFORCE_SPECTRAL_DRIVER_FMT "Corrección espectral %s, aplicada por el medidor."
+    IDS_MCP_INFORCE_SELECT_SPECTRAL "Elija una corrección espectral, o Ninguna."
+    IDS_MCP_INFORCE_SELECT_THC  "Elija un archivo de corrección, o Ninguna."
+    IDS_MCP_INFORCE_THC_UNREADABLE_FMT "No se puede leer %s. Elija otro archivo, o Ninguna."
+    IDS_MCP_INFORCE_THC_FMT     "%s. No se usa ninguna corrección espectral con él."
+    IDS_MCP_INFORCE_THC_ALONE_FMT "%s solo."
+    IDS_MCP_INFORCE_THC_COMPOSED_FMT "%s con la corrección espectral %s, la combinación con la que se creó el archivo."
+    IDS_MCP_INFORCE_THC_SPECTRAL_FMT "%s, una corrección espectral guardada como archivo de corrección."
+    IDS_MCP_MODE_NONREFRESH     "Modo sin refresco."
+    IDS_MCP_MODE_REFRESH        "Modo con refresco."
+    IDS_MCP_PRE_NOTE            "Este archivo se creó con una versión de HCFR anterior a 4.3 y no registra si se eligió una corrección espectral en su momento. Si fue así, elíjala aquí y el archivo se usa junto con ella, tal como se creó."
+    IDS_MCP_PRE_REFUSED         "Este archivo se creó con una versión de HCFR anterior a 4.3 y no registra si se eligió una corrección espectral en su momento. Este medidor aplica él mismo las correcciones espectrales y no admite un archivo de corrección sobre ellas, así que el archivo se usa solo."
+    IDS_MCP_THC_FILTER          "Archivo de corrección del medidor (*.thc)|*.thc||"
+    IDS_MCP_METER_PAGE_NOTE     "Aquí solo se elige el medidor. Si el medidor tiene correcciones para elegir, la página siguiente las muestra; si no, esta es la última página."
+    IDS_MCP_DISPTYPE_GROUP      "Tipo de pantalla"
     IDS_THC_NOT_A_MEASUREMENT "Este es un archivo de corrección del medidor, no un archivo de medidas.\nPara usarlo, elija 'Cargar un archivo de corrección...' en el menú, o selecciónelo al crear un nuevo archivo de medidas."
     IDS_PRESERVESENSORDATA  "¿Conservar los datos del sensor? \n(Si no, se conservan los valores XYZ)"
     IDS_SAVECALDATA         "¿Guardar los datos?"

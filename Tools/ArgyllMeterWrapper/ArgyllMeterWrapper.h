@@ -201,6 +201,13 @@ public:
     bool deriveDisplayTypeCalibration(int displayTypeIndex, int& baseIndex, Matrix& nativeCal, Matrix& currentCal, std::string& why);
     // True when list entry `index` carries a ccss or a ccmx (public inst_disptypesel flags).
     bool isDisplayTypeCorrected(int index);
+    // The public inst_disptypesel fields of list entry `index` (flags, refr, cbid,
+    // cc_cbid) and, for an installed ccss or ccmx, the file's path ("" otherwise).
+    // False when the entry is not in the list. Starts no meter.
+    bool getDisplayTypeInfo(int index, unsigned int& flags, int& refr, int& cbid, int& ccCbid, std::string& path);
+    // Has the driver build its Display Type list again (get_disptypesel's recreate),
+    // so a ccss or ccmx installed since the list was built is listed.
+    void refreshDisplayTypeList();
 
 private:
     void checkMeterIsInitialized();

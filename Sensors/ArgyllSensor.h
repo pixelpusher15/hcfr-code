@@ -33,9 +33,41 @@
 
 #include "OneDeviceSensor.h"
 #include "Argyllsensorproppage.h"
+#include "MeterCorrectionPage.h"
 #include "ArgyllMeterWrapper.h"
 
 #include "../Tools/ArgyllMeterWrapper/SpectralSample.h"
+#include "libHCFR/MeterCorrectionStep.h"
+
+#include <vector>
+#include <string>
+
+// What the meter correction page (MeterCorrectionPage.h) asks the sensor to put in
+// force: one of the three choices, and the Display Type the meter measures on.
+struct ArgyllCorrectionChoice
+{
+    int     choice;         // MeterCorrectionStep::CHOICE_*
+    // The correction the sensor has stays as it is (the sensor sheet, when the
+    // choice on the page is the one it opened with); only plainEntry can change.
+    bool    keep;
+    // A spectral correction is applied: CHOICE_SPECTRAL; with CHOICE_THC, the one a
+    // file from before 4.3 was made over.
+    bool    spectral;
+    int     spectralEntry;  // its installed Display Type entry, or -1: spectralFile
+    CString spectralFile;   // a .ccss or correlation .csv applied as a file
+    // The Display Type measured on when no installed entry is selected: the entry of
+    // the measurement mode, or the built-in entry chosen; -1 leaves it as it is.
+    int     plainEntry;
+    CString thcFile;        // CHOICE_THC: the file to load
+};
+
+// One Display Type list entry as the page shows it.
+struct ArgyllDisplayTypeEntry
+{
+    MeterCorrectionStep::Entry fields;
+    std::string text;
+    std::string path;       // an installed ccss or ccmx: its file ("" otherwise)
+};
 
 // The seven per-sensor device settings an Init starts the meter with, as one value:
 // the page, the commit, its revert, the sheet's snapshot and the INI all go through
@@ -71,6 +103,7 @@ public:
 
 protected:
     CArgyllSensorPropPage m_ArgyllSensorPropertiesPage;
+    CMeterCorrectionPage m_correctionPage;
     static bool m_debugMode;
 
 public:
@@ -224,7 +257,32 @@ public:
     virtual bool getAvgEnabled() const;
     virtual bool isRefresh() const;
 
+    // The meter correction page (the new-document wizard's Correction step and a
+    // tab of this sensor's sheet). Every Argyll meter has one.
+    virtual bool HasCorrectionStep() const { return m_meter != NULL; }
+    CMeterCorrectionPage& CorrectionPage() { return m_correctionPage; }
+    std::string MeterNameText() const;
+    bool MatricesExposed() const;
+    // The meter's Display Type list; false (and empty) with no meter or no list.
+    bool GetDisplayTypeEntries(std::vector<ArgyllDisplayTypeEntry>& entries);
+    // Lists the installed ccss and ccmx files again, on a meter whose matrices are
+    // exposed only: there a Display Type correction is anchored to its entry's text
+    // (ApplyCorrectionStep), so an index that moves is found again. On any other
+    // meter the list is left as the driver built it (see the .cpp).
+    void RefreshDisplayTypeList();
+    // A spectral correction file read before it is applied: its display name and
+    // the measurement mode it states (MeterCorrectionStep::MODE_*). False, with the
+    // reason, when it cannot be read.
+    static bool PeekSpectralFile(const CString& path, CString& display, int& statedMode, CString& why);
+    // Puts the page's choice in force (see the .cpp). False when it could not be
+    // done; the user has been told why.
+    bool ApplyCorrectionChoice(const ArgyllCorrectionChoice& c);
+    // The device page alone, in its own sheet (the wizard's "Meter settings..."):
+    // IDOK commits it as the sensor sheet's OK does.
+    void ConfigureDeviceSettings(CWnd* pParent);
+
 private:
+    bool ApplyCorrectionChoiceBody(const ArgyllCorrectionChoice& c);
     virtual CColor MeasureColorInternal(const ColorRGBDisplay& aRGBValue, int displaymode = 0);
     // After Init, for a meter whose calibration matrices are exposed: derives a
     // ccss/ccmx Display Type entry (leaving the driver on its base entry) or

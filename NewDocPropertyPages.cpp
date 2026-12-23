@@ -24,6 +24,7 @@
 #include "resource.h"
 #include "ColorHCFR.h"
 #include "NewDocPropertyPages.h"
+#include "NewDocWizard.h"
 #include "RadioExchange.h"
 #include "ArgyllMeterWrapper.h"
 
@@ -119,6 +120,7 @@ CSensorSelectionPropPage::CSensorSelectionPropPage() : CPropertyPageWithHelp(CSe
 	m_sensorChoice = GetConfig()->GetProfileString("Defaults","Sensor","");
 	m_trainingFileName = GetConfig()->GetProfileString("Defaults","Training FileName","");
 	m_sensorTrainingMode = GetConfig()->GetProfileInt("Defaults","Training Mode",1);
+	m_bInWizard = FALSE;
 }
 
 CSensorSelectionPropPage::~CSensorSelectionPropPage()
@@ -213,7 +215,53 @@ void CSensorSelectionPropPage::AddSensor(LPCTSTR name, int id)
 BOOL CSensorSelectionPropPage::OnInitDialog()
 {
     BOOL result = CPropertyPageWithHelp::OnInitDialog();
+	if ( m_bInWizard )
+	{
+		// Below the meter list, where the correction controls are for the other
+		// sensors; shown instead of them (UpdateWizardStep).
+		CRect rc ( 20, 45, 296, 75 );
+		MapDialogRect ( & rc );
+		CString	str;
+		str.LoadString ( IDS_MCP_METER_PAGE_NOTE );
+		m_wizardNote.Create ( str, WS_CHILD | SS_LEFT, rc, this, IDC_SENSOR_WIZARD_NOTE );
+		m_wizardNote.SetFont ( GetFont () );
+	}
     return result;
+}
+
+// The wizard: whether a Correction step follows the selected meter, and the page
+// to match - the meter list alone and Next, or the correction file controls and
+// Finish as before.
+void CSensorSelectionPropPage::UpdateWizardStep()
+{
+	CNewDocWizard *	pWizard = (CNewDocWizard *) GetParent ();
+	const bool		bStep = pWizard -> CandidateHasCorrectionStep ( m_currentID );
+	pWizard -> SetWizardButtons ( PSWIZB_BACK | ( bStep ? PSWIZB_NEXT : PSWIZB_FINISH ) );
+
+	CWnd *	pCombo = GetDlgItem ( IDC_SENSORCHOICE_COMBO );
+	CRect	rcCombo;
+	pCombo -> GetWindowRect ( & rcCombo );
+	for ( CWnd * pChild = GetWindow ( GW_CHILD ); pChild != NULL; pChild = pChild -> GetNextWindow () )
+	{
+		if ( pChild == pCombo || pChild -> GetSafeHwnd () == m_wizardNote.GetSafeHwnd () )
+			continue;
+		CRect	rc;
+		pChild -> GetWindowRect ( & rc );
+		if ( rc.bottom <= rcCombo.top )
+			continue;	// the list's own label
+		pChild -> ShowWindow ( bStep ? SW_HIDE : SW_SHOW );
+	}
+	if ( ::IsWindow ( m_wizardNote.GetSafeHwnd () ) )
+		m_wizardNote.ShowWindow ( bStep ? SW_SHOW : SW_HIDE );
+}
+
+LRESULT CSensorSelectionPropPage::OnWizardNext()
+{
+	UpdateData(TRUE);	// To update values
+	CNewDocWizard *	pWizard = (CNewDocWizard *) GetParent ();
+	if ( ! pWizard -> CandidateHasCorrectionStep ( m_currentID ) )
+		return -1;
+	return CPropertyPageWithHelp::OnWizardNext();
 }
 
 
@@ -374,5 +422,8 @@ void CSensorSelectionPropPage::OnSelchangeSensorchoiceCombo()
 		m_trainingFileCombo.SetCurSel ( -1 );
 		m_trainingFileCombo.EnableWindow ( FALSE );
 	}
+
+	if ( m_bInWizard )
+		UpdateWizardStep ();
 }
 

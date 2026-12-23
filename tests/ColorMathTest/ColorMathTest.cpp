@@ -16071,6 +16071,258 @@ static void RunT72()
     T72Stamp::CheckWhiteBalance();
 }
 
+//////////////////////////////////////////////////////////////////////////
+// T93 - the meter correction page's rules (libHCFR/MeterCorrectionStep.h).
+// Pure assertion; no golden file; every expectation is an exact int or bool.
+//   (a) Classify: the i1d3 list (two plain entries, refresh 0/1) is the split
+//       kind; Spyder4/5 (six plain entries) and SpyderX (matrix entries) keep
+//       one list; DTP94 (three plain) keeps one list; an empty list is none.
+//       A ccss states its own refresh flag (-1: none); a ccmx states the mode
+//       of its base entry (cbid == cc_cbid), none without one.
+//   (b) Evaluate: only the chosen correction's list is enabled; a spectral
+//       correction that states a mode sets it, one that states none leaves the
+//       user's mode; a pre-4.3 file offers the compose list only on a meter
+//       whose matrices HCFR applies, and refuses it elsewhere; the In force
+//       message for every choice; Finish only when the choice is complete.
+// The driver tables restated are Tools/spectro/i1d3.c i1d3_disptypesel,
+// spyd2.c spyd4_disptypesel, spydX.c, dtp92.c dtp94_disptypesel.
+//////////////////////////////////////////////////////////////////////////
+#include "../../libHCFR/MeterCorrectionStep.h"
+
+namespace T93Step
+{
+    using namespace MeterCorrectionStep;
+
+    static Entry E(unsigned int flags, int refr, int cbid, int ccCbid)
+    {
+        Entry e; e.flags = flags; e.refr = refr; e.cbid = cbid; e.ccCbid = ccCbid;
+        return e;
+    }
+
+    static void ExpectInt(const char* what, int got, int want)
+    {
+        if ( got != want )
+            Fail("T93 %s: got %d, want %d", what, got, want);
+    }
+
+    static void CheckClassify()
+    {
+        // i1d3: Non-Refresh (cbid 1, refr 0), Refresh (cbid 2, refr 1), then installed
+        // files: a ccss stating non-refresh, a ccss stating refresh, a ccss stating
+        // nothing, a ccmx on base 1, a ccmx on base 2, a ccmx whose base is absent.
+        std::vector<Entry> d3;
+        d3.push_back(E(0x1000u, 0, 1, 0));
+        d3.push_back(E(0, 1, 2, 0));
+        d3.push_back(E(kFlagCcss | 0x40u, 0, 0, 0));
+        d3.push_back(E(kFlagCcss | 0x40u, 1, 0, 0));
+        d3.push_back(E(kFlagCcss | 0x40u, -1, 0, 0));
+        d3.push_back(E(kFlagCcmx | 0x40u, -1, 0, 1));
+        d3.push_back(E(kFlagCcmx | 0x40u, -1, 0, 2));
+        d3.push_back(E(kFlagCcmx | 0x40u, -1, 0, 9));
+        Classified c = Classify(d3);
+        ExpectInt("(a) i1d3 kind", c.kind, KIND_SPLIT);
+        ExpectInt("(a) i1d3 non-refresh index", c.nonRefreshIndex, 0);
+        ExpectInt("(a) i1d3 refresh index", c.refreshIndex, 1);
+        const int roles[8] = { ROLE_PLAIN, ROLE_PLAIN, ROLE_CCSS, ROLE_CCSS, ROLE_CCSS, ROLE_CCMX, ROLE_CCMX, ROLE_CCMX };
+        const int modes[8] = { 0, 1, 0, 1, MODE_UNSTATED, 0, 1, MODE_UNSTATED };
+        for ( int i = 0; i < 8; ++i )
+        {
+            char what[64];
+            sprintf(what, "(a) i1d3 entry %d role", i);
+            ExpectInt(what, c.role[i], roles[i]);
+            sprintf(what, "(a) i1d3 entry %d stated mode", i);
+            ExpectInt(what, c.statedMode[i], modes[i]);
+        }
+
+        // Spyder4/5: six built-ins, none flagged (refr 0,1,0,0,0,0), plus a ccss.
+        std::vector<Entry> s4;
+        s4.push_back(E(0x1000u, 0, 1, 0));
+        s4.push_back(E(0, 1, 2, 0));
+        for ( int i = 0; i < 4; ++i )
+            s4.push_back(E(0, 0, 3 + i, 0));
+        s4.push_back(E(kFlagCcss | 0x40u, 0, 0, 0));
+        c = Classify(s4);
+        ExpectInt("(a) Spyder4 kind", c.kind, KIND_SINGLE);
+        ExpectInt("(a) Spyder4 non-refresh index", c.nonRefreshIndex, -1);
+        ExpectInt("(a) Spyder4 refresh index", c.refreshIndex, -1);
+        ExpectInt("(a) Spyder4 ccss role", c.role[6], ROLE_CCSS);
+
+        // SpyderX: two matrix entries (a pair by refresh, but factory calibrations).
+        std::vector<Entry> sx;
+        sx.push_back(E(kFlagMtx | 0x1000u, 0, 1, 0));
+        sx.push_back(E(kFlagMtx, 1, 2, 0));
+        c = Classify(sx);
+        ExpectInt("(a) SpyderX kind", c.kind, KIND_SINGLE);
+        ExpectInt("(a) SpyderX role", c.role[0], ROLE_FACTORY);
+
+        // DTP94: LCD, CRT, Generic.
+        std::vector<Entry> dtp;
+        dtp.push_back(E(0x1000u, 0, 1, 0));
+        dtp.push_back(E(0, 1, 2, 0));
+        dtp.push_back(E(0, 0, 3, 0));
+        ExpectInt("(a) DTP94 kind", Classify(dtp).kind, KIND_SINGLE);
+
+        // Two plain entries that are both non-refresh are not a mode pair.
+        std::vector<Entry> two;
+        two.push_back(E(0x1000u, 0, 1, 0));
+        two.push_back(E(0, 0, 2, 0));
+        ExpectInt("(a) two non-refresh kind", Classify(two).kind, KIND_SINGLE);
+
+        // No list (a spectrometer, an i1d3 with its diffuser over the sensor).
+        std::vector<Entry> none;
+        ExpectInt("(a) empty kind", Classify(none).kind, KIND_NONE);
+
+        ExpectInt("(a) refr -1", StatedModeOfRefr(-1), MODE_UNSTATED);
+        ExpectInt("(a) refr 0", StatedModeOfRefr(0), MODE_NONREFRESH);
+        ExpectInt("(a) refr 1", StatedModeOfRefr(1), MODE_REFRESH);
+    }
+
+    // An i1d3 (split, takes samples, matrices exposed), no correction, user mode 0.
+    static Inputs D3()
+    {
+        Inputs in;
+        in.kind = KIND_SPLIT;
+        in.meterAvailable = true;
+        in.holdsSamples = true;
+        in.matricesExposed = true;
+        in.choice = CHOICE_NONE;
+        in.spectralSelected = false;
+        in.spectralIsEntry = false;
+        in.spectralStatedMode = MODE_UNSTATED;
+        in.userMode = MODE_NONREFRESH;
+        in.thcState = THC_NOT_SELECTED;
+        in.thcBasisUnknown = false;
+        in.thcIsBodner = false;
+        in.thcIsSpectral = false;
+        in.preSelected = false;
+        in.preIsEntry = false;
+        in.preStatedMode = MODE_UNSTATED;
+        return in;
+    }
+
+    static void ExpectOut(const char* what, const Outputs& o, bool specList, bool thcList, int pre,
+                          bool modeEnabled, int mode, int note, int msg, bool finish)
+    {
+        char w[128];
+        sprintf(w, "(b) %s spectral list", what);  ExpectInt(w, o.spectralListEnabled, specList);
+        sprintf(w, "(b) %s thc list", what);       ExpectInt(w, o.thcListEnabled, thcList);
+        sprintf(w, "(b) %s pre-4.3 list", what);   ExpectInt(w, o.preState, pre);
+        sprintf(w, "(b) %s mode enabled", what);   ExpectInt(w, o.modeEnabled, modeEnabled);
+        sprintf(w, "(b) %s mode", what);           ExpectInt(w, o.effectiveMode, mode);
+        sprintf(w, "(b) %s mode note", what);      ExpectInt(w, o.modeNote, note);
+        sprintf(w, "(b) %s message", what);        ExpectInt(w, o.message, msg);
+        sprintf(w, "(b) %s finish", what);         ExpectInt(w, o.finishAllowed, finish);
+        sprintf(w, "(b) %s none radio", what);     ExpectInt(w, o.noneEnabled, true);
+    }
+
+    static void CheckEvaluate()
+    {
+        // A: no correction, the mode is the user's (here refresh).
+        Inputs in = D3();
+        in.userMode = MODE_REFRESH;
+        ExpectOut("A none", Evaluate(in), false, false, PRE_HIDDEN, true, MODE_REFRESH, NOTE_NONE, MSG_NONE, true);
+
+        // The spectral choice with nothing selected: Finish waits.
+        in = D3();
+        in.choice = CHOICE_SPECTRAL;
+        ExpectOut("spectral unselected", Evaluate(in), true, false, PRE_HIDDEN, true, MODE_NONREFRESH, NOTE_NONE, MSG_SELECT_SPECTRAL, false);
+
+        // B/C: an installed ccss that states its mode sets it, over the user's.
+        in.spectralSelected = true;
+        in.spectralIsEntry = true;
+        in.spectralStatedMode = MODE_REFRESH;
+        ExpectOut("C states refresh", Evaluate(in), true, false, PRE_HIDDEN, false, MODE_REFRESH, NOTE_SET_BY_FILE, MSG_SPECTRAL, true);
+        in.spectralStatedMode = MODE_NONREFRESH;
+        in.userMode = MODE_REFRESH;
+        ExpectOut("B states non-refresh", Evaluate(in), true, false, PRE_HIDDEN, false, MODE_NONREFRESH, NOTE_SET_BY_FILE, MSG_SPECTRAL, true);
+
+        // D: a browsed CSV states none: the user's mode, selectable, with the note.
+        in.spectralIsEntry = false;
+        in.spectralStatedMode = MODE_UNSTATED;
+        ExpectOut("D browsed no mode", Evaluate(in), true, false, PRE_HIDDEN, true, MODE_REFRESH, NOTE_FILE_NO_MODE, MSG_SPECTRAL, true);
+
+        // E: a 4.3 file (basis recorded).
+        in = D3();
+        in.choice = CHOICE_THC;
+        ExpectOut("thc unselected", Evaluate(in), false, true, PRE_HIDDEN, true, MODE_NONREFRESH, NOTE_NONE, MSG_SELECT_THC, false);
+        in.thcState = THC_UNREADABLE;
+        ExpectOut("thc unreadable", Evaluate(in), false, true, PRE_HIDDEN, true, MODE_NONREFRESH, NOTE_NONE, MSG_THC_UNREADABLE, false);
+        in.thcState = THC_READ;
+        ExpectOut("E 4.3 file", Evaluate(in), false, true, PRE_HIDDEN, true, MODE_NONREFRESH, NOTE_NONE, MSG_THC, true);
+
+        // F: a pre-4.3 file: offered, None by default (alone); a selection composes,
+        // and its stated mode sets the mode.
+        in.thcBasisUnknown = true;
+        ExpectOut("F pre-4.3 alone", Evaluate(in), false, true, PRE_OFFERED, true, MODE_NONREFRESH, NOTE_NONE, MSG_THC_ALONE, true);
+        in.preSelected = true;
+        in.preIsEntry = true;
+        in.preStatedMode = MODE_REFRESH;
+        ExpectOut("F pre-4.3 composed", Evaluate(in), false, true, PRE_OFFERED, false, MODE_REFRESH, NOTE_SET_BY_FILE, MSG_THC_COMPOSED, true);
+
+        // A pre-4.3 Bodner or spectral-method file is never composed.
+        in.thcIsBodner = true;
+        ExpectOut("pre-4.3 Bodner", Evaluate(in), false, true, PRE_HIDDEN, true, MODE_NONREFRESH, NOTE_NONE, MSG_THC_ALONE, true);
+        in.thcIsBodner = false;
+        in.thcIsSpectral = true;
+        ExpectOut("spectral-method file", Evaluate(in), false, true, PRE_HIDDEN, true, MODE_NONREFRESH, NOTE_NONE, MSG_THC_SPECTRAL, true);
+
+        // A meter that applies spectral corrections in its driver (Spyder4/5): the
+        // pre-4.3 list is refused and a selection left in it composes nothing.
+        in = D3();
+        in.kind = KIND_SINGLE;
+        in.matricesExposed = false;
+        in.choice = CHOICE_THC;
+        in.thcState = THC_READ;
+        in.thcBasisUnknown = true;
+        in.preSelected = true;
+        in.preIsEntry = true;
+        ExpectOut("Spyder pre-4.3", Evaluate(in), false, true, PRE_REFUSED, true, MODE_UNSTATED, NOTE_NONE, MSG_THC_ALONE, true);
+
+        // Spyder4/5 spectral: an installed entry is the Display Type (list grayed);
+        // a browsed file leaves the built-in list; the meter applies it.
+        in = D3();
+        in.kind = KIND_SINGLE;
+        in.matricesExposed = false;
+        in.choice = CHOICE_SPECTRAL;
+        in.spectralSelected = true;
+        in.spectralIsEntry = true;
+        ExpectOut("Spyder entry", Evaluate(in), true, false, PRE_HIDDEN, false, MODE_UNSTATED, NOTE_SET_BY_FILE, MSG_SPECTRAL_DRIVER, true);
+        in.spectralIsEntry = false;
+        ExpectOut("Spyder browsed", Evaluate(in), true, false, PRE_HIDDEN, true, MODE_UNSTATED, NOTE_NONE, MSG_SPECTRAL_DRIVER, true);
+        in.choice = CHOICE_NONE;
+        ExpectOut("Spyder none", Evaluate(in), false, false, PRE_HIDDEN, true, MODE_UNSTATED, NOTE_NONE, MSG_DISPTYPE, true);
+
+        // A spectrometer: no list, no spectral corrections. The spectral radio is
+        // disabled and a spectral choice left over is none.
+        in = D3();
+        in.kind = KIND_NONE;
+        in.holdsSamples = false;
+        in.matricesExposed = false;
+        in.choice = CHOICE_SPECTRAL;
+        Outputs o = Evaluate(in);
+        ExpectInt("(b) spectro spectral radio", o.spectralRadioEnabled, false);
+        ExpectInt("(b) spectro choice", o.choice, CHOICE_NONE);
+        ExpectOut("spectro", o, false, false, PRE_HIDDEN, false, MODE_UNSTATED, NOTE_NONE, MSG_NONE, true);
+
+        // The meter did not start: none only.
+        in = D3();
+        in.meterAvailable = false;
+        in.choice = CHOICE_THC;
+        o = Evaluate(in);
+        ExpectInt("(b) unavailable spectral radio", o.spectralRadioEnabled, false);
+        ExpectInt("(b) unavailable thc radio", o.thcRadioEnabled, false);
+        ExpectInt("(b) unavailable choice", o.choice, CHOICE_NONE);
+        ExpectOut("unavailable", o, false, false, PRE_HIDDEN, false, MODE_UNSTATED, NOTE_NONE, MSG_UNAVAILABLE, true);
+    }
+}
+
+static void RunT93()
+{
+    printf("T93 the meter correction page's rules...\n");
+    T93Step::CheckClassify();
+    T93Step::CheckEvaluate();
+}
+
 int main(int argc, char* argv[])
 {
     const char* mode = (argc > 1) ? argv[1] : "verify";
@@ -16134,6 +16386,7 @@ int main(int argc, char* argv[])
     RunT65();
     RunT71();
     RunT72();
+    RunT93();
 
     if (g_failures)
     {

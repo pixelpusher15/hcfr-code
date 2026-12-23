@@ -496,6 +496,33 @@ BEGIN
     LTEXT           "D3 / munki et Spyder 4 utilisateurs",IDC_STATIC,184,17,95,8
 END
 
+IDD_METER_CORRECTION_PAGE DIALOGEX 0, 0, 316, 228
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Correction"
+FONT 8, "MS Sans Serif", 0, 0, 0x0
+BEGIN
+    LTEXT           "",IDC_MCP_METER_TEXT,6,4,304,8,SS_NOPREFIX
+    GROUPBOX        "Correction",IDC_STATIC,6,15,304,112
+    CONTROL         "Aucune",IDC_MCP_RADIO_NONE,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,12,27,94,10
+    CONTROL         "Correction spectrale",IDC_MCP_RADIO_SPECTRAL,"Button",BS_AUTORADIOBUTTON,12,42,94,10
+    CONTROL         "Fichier de correction (.thc)",IDC_MCP_RADIO_THC,"Button",BS_AUTORADIOBUTTON,12,57,94,10
+    COMBOBOX        IDC_MCP_SPECTRAL_COMBO,108,40,148,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP
+    PUSHBUTTON      "Parcourir...",IDC_MCP_SPECTRAL_BROWSE,260,40,44,13
+    COMBOBOX        IDC_MCP_THC_COMBO,108,55,148,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "Parcourir...",IDC_MCP_THC_BROWSE,260,55,44,13
+    LTEXT           "",IDC_MCP_PRE_NOTE,20,71,284,32
+    LTEXT           "Correction spectrale choisie à la création du fichier :",IDC_MCP_PRE_LABEL,20,106,150,16
+    COMBOBOX        IDC_MCP_PRE_COMBO,172,104,132,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    GROUPBOX        "Mode de mesure",IDC_MCP_MODE_GROUP,6,130,304,38
+    CONTROL         "Écran sans rafraîchissement",IDC_MCP_RADIO_NONREFRESH,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,12,142,116,10
+    CONTROL         "Écran à rafraîchissement",IDC_MCP_RADIO_REFRESH,"Button",BS_AUTORADIOBUTTON,132,142,116,10
+    COMBOBOX        IDC_MCP_DISPTYPE_COMBO,12,140,200,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP
+    LTEXT           "",IDC_MCP_MODE_NOTE,12,155,292,10
+    GROUPBOX        "En vigueur",IDC_STATIC,6,171,304,38
+    LTEXT           "",IDC_MCP_INFORCE,12,182,292,24
+    PUSHBUTTON      "Réglages du colorimètre...",IDC_MCP_METER_SETTINGS,6,212,80,14
+END
+
 IDD_SELECT_GENERATOR_PROPPAGE DIALOGEX 0, 0, 183, 94
 STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
 CAPTION "Sélection générateur"
@@ -4007,6 +4034,31 @@ BEGIN
     IDS_UNKNOWNGENERATOR1   "Classe générateur inconnue\nUtilise l'affichage de mires."
     IDS_UNKNOWNGENERATOR2   "Classe générateur inconnue."
     IDS_INVALIDFILEFORMAT   "Format de fichier invalide..."
+    IDS_MCP_METER_FMT           "Colorimètre : %s  -  Observateur : %s"
+    IDS_MCP_SET_BY_FILE         "Fixé par la correction spectrale."
+    IDS_MCP_FILE_NO_MODE        "Ce fichier n'indique pas de mode ; choisissez celui de votre écran."
+    IDS_MCP_BROWSED_FMT         "%s (fichier)"
+    IDS_MCP_CCMX_FMT            "%s (ccmx)"
+    IDS_MCP_IN_USE_FMT          "%s (en cours)"
+    IDS_MCP_IN_USE_THC          "Correction en cours"
+    IDS_MCP_INFORCE_NONE        "Aucune correction : l'étalonnage propre du colorimètre."
+    IDS_MCP_INFORCE_DISPTYPE_FMT "Aucune correction : l'étalonnage propre du colorimètre pour %s."
+    IDS_MCP_INFORCE_SPECTRAL_FMT "Correction spectrale %s."
+    IDS_MCP_INFORCE_SPECTRAL_DRIVER_FMT "Correction spectrale %s, appliquée par le colorimètre."
+    IDS_MCP_INFORCE_SELECT_SPECTRAL "Choisissez une correction spectrale, ou Aucune."
+    IDS_MCP_INFORCE_SELECT_THC  "Choisissez un fichier de correction, ou Aucune."
+    IDS_MCP_INFORCE_THC_UNREADABLE_FMT "%s ne peut pas être lu. Choisissez un autre fichier, ou Aucune."
+    IDS_MCP_INFORCE_THC_FMT     "%s. Aucune correction spectrale n'est utilisée avec lui."
+    IDS_MCP_INFORCE_THC_ALONE_FMT "%s seul."
+    IDS_MCP_INFORCE_THC_COMPOSED_FMT "%s avec la correction spectrale %s, la combinaison avec laquelle le fichier a été créé."
+    IDS_MCP_INFORCE_THC_SPECTRAL_FMT "%s, une correction spectrale enregistrée comme fichier de correction."
+    IDS_MCP_MODE_NONREFRESH     "Mode sans rafraîchissement."
+    IDS_MCP_MODE_REFRESH        "Mode à rafraîchissement."
+    IDS_MCP_PRE_NOTE            "Ce fichier a été créé avec une version de HCFR antérieure à 4.3 et n'indique pas si une correction spectrale était choisie à ce moment. Si c'était le cas, choisissez-la ici et le fichier est utilisé avec elle, comme il a été créé."
+    IDS_MCP_PRE_REFUSED         "Ce fichier a été créé avec une version de HCFR antérieure à 4.3 et n'indique pas si une correction spectrale était choisie à ce moment. Ce colorimètre applique lui-même les corrections spectrales et n'accepte pas de fichier de correction par-dessus ; le fichier est donc utilisé seul."
+    IDS_MCP_THC_FILTER          "Fichier de correction du colorimètre (*.thc)|*.thc||"
+    IDS_MCP_METER_PAGE_NOTE     "Seul le colorimètre est choisi ici. S'il propose des corrections, la page suivante les présente ; sinon, c'est la dernière page."
+    IDS_MCP_DISPTYPE_GROUP      "Type d'écran"
     IDS_THC_NOT_A_MEASUREMENT "Ceci est un fichier de correction du colorimètre, pas un fichier de mesures.\nPour l'utiliser, choisissez 'Charger fichier de correction du colorimètre...' dans le menu, ou sélectionnez-le à la création d'un nouveau fichier de mesures."
     IDS_PRESERVESENSORDATA  "Préserver les données capteur ? \n(Si non, préserve les valeurs XYZ)"
     IDS_SAVECALDATA         "Sauver les données d'étalonnage ?"

@@ -87,6 +87,9 @@ protected:
 
 	CPropertyPageWithHelp * m_pDevicePage;
 	CPropertyPageWithHelp * m_pCalibrationPage;
+	// The meter correction page (MeterCorrectionPage.h), added to Configure()'s sheet
+	// after the device page when HasCorrectionStep(). NULL for most sensors.
+	CPropertyPageWithHelp * m_pCorrectionPage;
 
 public:
 	CSensor();
@@ -227,6 +230,10 @@ public:
     // is translated ("Simulierter Sensor"), so a comparison with the English
     // text fails in every other language.
     virtual bool isSimulated() const { return false; }
+    // True when this sensor's corrections (spectral correction, correction file,
+    // measurement mode) are chosen on the meter correction page: the new-document
+    // wizard then shows its Correction step, and Configure() the same page.
+    virtual bool HasCorrectionStep() const { return false; }
     virtual void setAvgEnabled(bool) {}
     virtual bool getAvgEnabled() const { return false; }
 private:

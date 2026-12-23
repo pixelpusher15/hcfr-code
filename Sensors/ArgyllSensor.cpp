@@ -257,8 +257,10 @@ CArgyllSensor::CArgyllSensor() :
     m_meterStartAtInit = 0;
     m_meterStartKnown = false;
     m_ArgyllSensorPropertiesPage.m_pSensor = this;
+    m_correctionPage.m_pSensor = this;
 
     m_pDevicePage = & m_ArgyllSensorPropertiesPage;  // Add Argyll settings page to property sheet
+    m_pCorrectionPage = & m_correctionPage;
 
     m_PropertySheetTitle = IDS_ARGYLLSENSOR_PROPERTIES_TITLE;
 
@@ -307,8 +309,10 @@ CArgyllSensor::CArgyllSensor(ArgyllMeterWrapper* meter) :
     m_meterStartKnown = false;
 
     m_ArgyllSensorPropertiesPage.m_pSensor = this;
+    m_correctionPage.m_pSensor = this;
 
     m_pDevicePage = & m_ArgyllSensorPropertiesPage;  // Add Argyll settings page to property sheet
+    m_pCorrectionPage = & m_correctionPage;
 
     m_PropertySheetTitle = IDS_ARGYLLSENSOR_PROPERTIES_TITLE;
 
@@ -642,6 +646,11 @@ CArgyllSensor::InitResult CArgyllSensor::CommitPageSettings()
     // skips and which reached the INI and every later session.
     if ( m_ArgyllSensorPropertiesPage.m_DisplayType < 0 )
         m_ArgyllSensorPropertiesPage.m_DisplayType = m_DisplayType;
+    // With a correction page the device page shows no Display Type: the correction
+    // page sets it (ApplyCorrectionChoice), and the device page's hidden value is
+    // not a choice to commit over it.
+    if ( HasCorrectionStep() )
+        m_ArgyllSensorPropertiesPage.m_DisplayType = (int)m_DisplayType;
     // An Init in this sheet failed and let go of the meter: there is nothing to
     // commit the device settings to (and the registry keys are per meter name).
     // Settings the user changed since are not kept, the user is told so, and the
@@ -2272,4 +2281,195 @@ bool CArgyllSensor::getAvgEnabled() const
 bool CArgyllSensor::isRefresh() const
 {
     return m_meter->isRefresh();
+}
+
+/////////////////////////////////////////////////////////////////////////////
+// The meter correction page's side (MeterCorrectionPage.cpp)
+/////////////////////////////////////////////////////////////////////////////
+
+// datasetdoc.cpp: the correction file load the menu and the wizard have always used.
+extern bool RefuseMatrixCalOverDriverSpectral(CSensor* pSensor);
+extern BOOL LoadCalibrationFileKeepingSpectral(CSensor* pSensor, CString & fileName);
+
+std::string CArgyllSensor::MeterNameText() const
+{
+    return m_meter != NULL ? m_meter->getMeterName() : std::string();
+}
+
+bool CArgyllSensor::MatricesExposed() const
+{
+    return m_meter != NULL && m_meter->canExposeCalibrationMatrices();
+}
+
+bool CArgyllSensor::GetDisplayTypeEntries(std::vector<ArgyllDisplayTypeEntry>& entries)
+{
+    entries.clear();
+    if ( m_meter == NULL )
+        return false;
+    try
+    {
+        const int n = m_meter->getNumberOfDisplayTypes();
+        for ( int i = 0; i < n; ++i )
+        {
+            ArgyllDisplayTypeEntry e;
+            unsigned int flags = 0;
+            int refr = 0, cbid = 0, ccCbid = 0;
+            if ( !m_meter->getDisplayTypeInfo(i, flags, refr, cbid, ccCbid, e.path) )
+                break;
+            e.fields.flags = flags;
+            e.fields.refr = refr;
+            e.fields.cbid = cbid;
+            e.fields.ccCbid = ccCbid;
+            e.text = DisplayTypeText((UINT)i);
+            entries.push_back(e);
+        }
+    }
+    catch ( std::logic_error & )
+    {
+        entries.clear();
+    }
+    return !entries.empty();
+}
+
+// Only where the Display Type correction is anchored to its entry's text: on a
+// meter whose matrices are not exposed the stored index is used as it is
+// (ApplyCorrectionStep), so a list that grows in the middle would move another
+// document's entry on this shared meter under it.
+void CArgyllSensor::RefreshDisplayTypeList()
+{
+    if ( !MatricesExposed() )
+        return;
+    try
+    {
+        m_meter->refreshDisplayTypeList();
+    }
+    catch ( std::logic_error & )
+    {
+    }
+}
+
+bool CArgyllSensor::PeekSpectralFile(const CString& path, CString& display, int& statedMode, CString& why)
+{
+    SpectralSample ss;
+    bool hashed = false;
+    unsigned long long hash = 0;
+    std::string reason;
+    display.Empty();
+    statedMode = MeterCorrectionStep::MODE_UNSTATED;
+    if ( !ReadPathFile(path, ss, hashed, hash, reason) )
+    {
+        why = reason.c_str();
+        return false;
+    }
+    const char *d = ss.getDisplay();
+    if ( d == NULL || *d == '\0' )
+        d = ss.getDescription();
+    display = ( d != NULL ) ? d : "";
+    statedMode = MeterCorrectionStep::StatedModeOfRefr(ss.getRefreshMode());
+    return true;
+}
+
+// The page's choice, in force on the sensor and the meter. Runs as a change made in
+// the sensor sheet (InSensorSheet): in the sheet the OK's walk accounts for it, and
+// in the wizard the sensor has no readings yet.
+bool CArgyllSensor::ApplyCorrectionChoice(const ArgyllCorrectionChoice& c)
+{
+    if ( m_meter == NULL )
+    {
+        ShowSheetNotice( IDS_ARGYLL_METER_UNAVAILABLE );
+        return false;
+    }
+    const bool wasInSheet = m_inSensorSheet;
+    m_inSensorSheet = true;
+    const bool ok = ApplyCorrectionChoiceBody(c);
+    m_inSensorSheet = wasInSheet;
+    return ok;
+}
+
+// The choices exclude each other, so what was in force goes first (unless the file
+// in use is kept), and nothing below asks whether to replace a correction: the
+// page's In force line has said what will be used. Then:
+//   1. the Display Type: an installed entry that carries the spectral correction,
+//      else the entry of the measurement mode (or the built-in entry chosen). A
+//      change re-inits as a Display Type chosen in the sheet does (CommitPageSettings),
+//      and on a meter whose matrices are exposed Init derives the entry's correction
+//      and makes it the method (SyncSpectralRecordFromMeter);
+//   2. a spectral correction applied as a file (ApplySpectralCorrection);
+//   3. the correction file (.thc), through the load the menu uses. A file from
+//      before 4.3 loaded over the spectral correction of step 1 or 2 is composed on
+//      it (EffectiveSensorMatrix), as HCFR 4.1 made and used such files.
+bool CArgyllSensor::ApplyCorrectionChoiceBody(const ArgyllCorrectionChoice& c)
+{
+    using namespace MeterCorrectionStep;
+    const bool keep = c.keep;
+    const bool spectral = c.spectral && !keep;
+    if ( !keep )
+    {
+        if ( m_spectral.IsPresent() || !m_spectralCorrectionPath.IsEmpty() )
+            ClearSpectralCorrection();
+        SetSensorMatrix(Matrix::IdentityMatrix(3));
+        ClearBodnerMatrices();
+        SetCalibrationMethod(CALIB_HCFR_DEFAULT);
+        SetFitBasis(FIT_BASIS_NATIVE);
+        m_CalibrationFileName.Empty();
+        SetModifiedFlag(TRUE);
+    }
+
+    const int entry = ( spectral && c.spectralEntry >= 0 ) ? c.spectralEntry : -1;
+    const int dt = ( entry >= 0 ) ? entry : c.plainEntry;
+    if ( dt >= 0 && ( (UINT)dt != m_DisplayType || entry >= 0 ) )
+    {
+        m_DisplayType = (UINT)dt;
+        m_ArgyllSensorPropertiesPage.m_DisplayType = dt;
+        SetModifiedFlag(TRUE);
+        m_displayTypeChangedInSheet = true;
+        const InitResult r = InitReporting(FALSE);
+        m_displayTypeChangedInSheet = false;
+        if ( r != INIT_OK )
+        {
+            if ( r == INIT_FAILED_SILENT )
+                ShowSheetNotice( IDS_ARGYLL_METER_UNAVAILABLE );
+            return false;
+        }
+        // The Display Type for new documents, as the sheet's OK has always kept it.
+        GetConfig()->WriteProfileInt(m_meter->getMeterName().c_str(), "DisplayType", m_DisplayType );
+    }
+
+    if ( spectral && entry < 0 )
+    {
+        if ( !ApplySpectralCorrection(c.spectralFile) )
+            return false;
+    }
+
+    if ( c.choice == CHOICE_THC && !keep )
+    {
+        if ( RefuseMatrixCalOverDriverSpectral(this) )
+            return false;
+        CString fileName = c.thcFile;
+        if ( !LoadCalibrationFileKeepingSpectral(this, fileName) )
+            return false;       // the load said why
+        SpectralSupersededByMatrixFit();
+        SetModifiedFlag(TRUE);
+    }
+    return true;
+}
+
+void CArgyllSensor::ConfigureDeviceSettings(CWnd* pParent)
+{
+    if ( m_meter == NULL )
+    {
+        ShowSheetNotice( IDS_ARGYLL_METER_UNAVAILABLE );
+        return;
+    }
+    CString title;
+    title.LoadString(m_PropertySheetTitle);
+    CPropertySheetWithHelp sheet(title, pParent);
+    sheet.m_psh.dwFlags |= PSH_NOAPPLYNOW;
+    sheet.AddPage(&m_ArgyllSensorPropertiesPage);
+    SetPropertiesSheetValues();
+    const bool wasInSheet = m_inSensorSheet;
+    m_inSensorSheet = true;
+    if ( sheet.DoModal() == IDOK )
+        CommitPageSettings();
+    m_inSensorSheet = wasInSheet;
 }

@@ -62,6 +62,7 @@ CSensor::CSensor()
 
 	m_pDevicePage = NULL;
 	m_pCalibrationPage = NULL;
+	m_pCorrectionPage = NULL;
 
 	SetName("Not defined");  // Needs to be set for real sensors
 }
@@ -451,6 +452,8 @@ BOOL CSensor::Configure()
 
 	if ( m_pDevicePage )
 		propertySheet.AddPage ( m_pDevicePage );
+	if ( m_pCorrectionPage && HasCorrectionStep() )
+		propertySheet.AddPage ( m_pCorrectionPage );
 
 	propertySheet.AddPage ( & m_SensorPropertiesPage );
 	propertySheet.SetActivePage(0);

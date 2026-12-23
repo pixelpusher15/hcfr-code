@@ -28,6 +28,9 @@
 #define __NewDocWizard_H__
 
 #include "NewDocPropertyPages.h"
+#include "MeterCorrectionPage.h"
+
+class CSensor;
 
 /////////////////////////////////////////////////////////////////////////////
 // CNewDocWizard
@@ -45,6 +48,15 @@ public:
 public:
 	CGeneratorSelectionPropPage m_Page1;
 	CSensorSelectionPropPage m_Page2;
+	// The meter's corrections: reached by Next from the meter page, only for a
+	// sensor that has a correction step (CSensor::HasCorrectionStep).
+	CMeterCorrectionPage m_Page3;
+
+	// The sensor the meter page's selection makes, held before Finish (see the .cpp).
+	bool CandidateHasCorrectionStep(int sensorId);
+	// The sensor the Correction step put its choice in force on; the caller owns it.
+	CSensor * TakeCandidate();
+	BOOL CorrectionStepFinished() const { return m_Page3.m_finished; }
 
 // Operations
 public:
@@ -57,6 +69,12 @@ public:
 // Implementation
 public:
 	 virtual BOOL OnInitDialog();
+
+private:
+	CSensor * CandidateFor(int sensorId);
+	void DiscardCandidate();
+	CSensor * m_pCandidate;
+	int m_candidateId;
 
 // Generated message map functions
 protected:

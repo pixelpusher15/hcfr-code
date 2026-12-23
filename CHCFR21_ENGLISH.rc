@@ -84,6 +84,33 @@ BEGIN
     LTEXT           "D3/munki and Spyder 4 users",IDC_STATIC,186,18,95,8
 END
 
+IDD_METER_CORRECTION_PAGE DIALOGEX 0, 0, 316, 228
+STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Correction"
+FONT 8, "MS Sans Serif", 0, 0, 0x0
+BEGIN
+    LTEXT           "",IDC_MCP_METER_TEXT,6,4,304,8,SS_NOPREFIX
+    GROUPBOX        "Correction",IDC_STATIC,6,15,304,112
+    CONTROL         "None",IDC_MCP_RADIO_NONE,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,12,27,94,10
+    CONTROL         "Spectral correction",IDC_MCP_RADIO_SPECTRAL,"Button",BS_AUTORADIOBUTTON,12,42,94,10
+    CONTROL         "Correction file (.thc)",IDC_MCP_RADIO_THC,"Button",BS_AUTORADIOBUTTON,12,57,94,10
+    COMBOBOX        IDC_MCP_SPECTRAL_COMBO,108,40,148,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP
+    PUSHBUTTON      "Browse...",IDC_MCP_SPECTRAL_BROWSE,260,40,44,13
+    COMBOBOX        IDC_MCP_THC_COMBO,108,55,148,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "Browse...",IDC_MCP_THC_BROWSE,260,55,44,13
+    LTEXT           "",IDC_MCP_PRE_NOTE,20,71,284,32
+    LTEXT           "Spectral correction selected when the file was made:",IDC_MCP_PRE_LABEL,20,106,150,16
+    COMBOBOX        IDC_MCP_PRE_COMBO,172,104,132,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    GROUPBOX        "Measurement mode",IDC_MCP_MODE_GROUP,6,130,304,38
+    CONTROL         "Non-refresh display",IDC_MCP_RADIO_NONREFRESH,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,12,142,116,10
+    CONTROL         "Refresh display",IDC_MCP_RADIO_REFRESH,"Button",BS_AUTORADIOBUTTON,132,142,116,10
+    COMBOBOX        IDC_MCP_DISPTYPE_COMBO,12,140,200,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP
+    LTEXT           "",IDC_MCP_MODE_NOTE,12,155,292,10
+    GROUPBOX        "In force",IDC_STATIC,6,171,304,38
+    LTEXT           "",IDC_MCP_INFORCE,12,182,292,24
+    PUSHBUTTON      "Meter settings...",IDC_MCP_METER_SETTINGS,6,212,80,14
+END
+
 IDD_SELECT_GENERATOR_PROPPAGE DIALOGEX 0, 0, 183, 94
 STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
 CAPTION "Generator selection"
@@ -3765,6 +3792,31 @@ BEGIN
     IDS_UNKNOWNGENERATOR1   "Unknown generator class\nUse display images."
     IDS_UNKNOWNGENERATOR2   "Unknown generator class."
     IDS_INVALIDFILEFORMAT   "Invalid file format..."
+    IDS_MCP_METER_FMT           "Meter: %s  -  Observer: %s"
+    IDS_MCP_SET_BY_FILE         "Set by the spectral correction."
+    IDS_MCP_FILE_NO_MODE        "This file does not state a mode; select the one for your display."
+    IDS_MCP_BROWSED_FMT         "%s (browsed)"
+    IDS_MCP_CCMX_FMT            "%s (ccmx)"
+    IDS_MCP_IN_USE_FMT          "%s (in use)"
+    IDS_MCP_IN_USE_THC          "Correction in use"
+    IDS_MCP_INFORCE_NONE        "No correction: the meter's own calibration."
+    IDS_MCP_INFORCE_DISPTYPE_FMT "No correction: the meter's own calibration for %s."
+    IDS_MCP_INFORCE_SPECTRAL_FMT "Spectral correction %s."
+    IDS_MCP_INFORCE_SPECTRAL_DRIVER_FMT "Spectral correction %s, applied by the meter."
+    IDS_MCP_INFORCE_SELECT_SPECTRAL "Select a spectral correction, or choose None."
+    IDS_MCP_INFORCE_SELECT_THC  "Select a correction file, or choose None."
+    IDS_MCP_INFORCE_THC_UNREADABLE_FMT "%s cannot be read. Select another file, or choose None."
+    IDS_MCP_INFORCE_THC_FMT     "%s. No spectral correction is used with it."
+    IDS_MCP_INFORCE_THC_ALONE_FMT "%s alone."
+    IDS_MCP_INFORCE_THC_COMPOSED_FMT "%s with spectral correction %s, the combination the file was made with."
+    IDS_MCP_INFORCE_THC_SPECTRAL_FMT "%s, a spectral correction saved as a correction file."
+    IDS_MCP_MODE_NONREFRESH     "Non-refresh mode."
+    IDS_MCP_MODE_REFRESH        "Refresh mode."
+    IDS_MCP_PRE_NOTE            "This file was made with an HCFR version before 4.3 and does not record whether a spectral correction was selected at the time. If one was, select it here and the file is used together with it, as it was made."
+    IDS_MCP_PRE_REFUSED         "This file was made with an HCFR version before 4.3 and does not record whether a spectral correction was selected at the time. This meter applies spectral corrections itself and takes no correction file over one, so the file is used alone."
+    IDS_MCP_THC_FILTER          "Meter correction file (*.thc)|*.thc||"
+    IDS_MCP_METER_PAGE_NOTE     "Only the meter is chosen here. If the meter has corrections to choose from, the next page shows them; otherwise this is the last page."
+    IDS_MCP_DISPTYPE_GROUP      "Display type"
     IDS_THC_NOT_A_MEASUREMENT "This is a meter correction file, not a measurement file.\nTo use it, choose 'Load meter correction file...' in the menu, or select it when creating a new measurement file."
     IDS_PRESERVESENSORDATA  "Keep sensor data ? \n(If no, keep XYZ values)"
     IDS_SAVECALDATA         "Save data ?"
