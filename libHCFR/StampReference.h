@@ -328,4 +328,117 @@ FreeMeasureMatch MatchFreeMeasureReading ( int stampState, int stampKind, const 
 // chromaticity error alone, whatever the gray dE setting says.
 CColor WhiteBalanceReference ( const CColor & white, double readingY, double yWhite );
 
+// ---- The code grid a reference for an existing reading quantizes on ----
+//
+// Several references model the patch's trip over the wire: the target is
+// encoded, snapped to the video code grid (SnapToVideoGrid, Color.h), then
+// decoded. For a reading that already exists that grid is a fact of the
+// reading, not of the current settings: a reading keeps its reference until it
+// is measured again, whatever bit depth or range is selected afterward. So the
+// grid is the stamp's (wireBits 8 or 10, encodingRange full or limited) when
+// the stamp proves the patch went out on it, and the current setting in every
+// other case:
+//   - no reading, an invalid reading, no stamp (4.2 and earlier), no stimulus;
+//   - realDrive false (nothing says what was on the screen);
+//   - wireBits not 8 or 10, encodingRange unknown, or a channel's code missing
+//     (madVR and Chromecast carry no codes; the overlay is YUY2);
+//   - the stimulus was quantized on ANOTHER grid: every channel lies on one of
+//     the four grids other than the stamp's, and the stamp's codes do not
+//     carry the stimulus exactly. The measuring code snaps a patch on the
+//     configured grid before the generator encodes it on its own, so a
+//     generator that encoded on a different grid than the configuration
+//     (a PGenerator at 8 bits while the configuration says 10) re-rounded the
+//     patch; its reference keeps today's grid.
+// The stamp's grid is used when its codes, decoded on the stamp's own
+// encoding (StampDriveProportions), equal the stimulus in every channel - the
+// wire carried exactly the stimulus - or when the stimulus lies on none of the
+// other grids (the measuring code did not quantize it, and the generator's
+// encoding was its only quantization), or when the caller has established that
+// its measuring code sent the stimulus unquantized (stimulusUnquantized).
+//
+// "Lies on a grid" and "equals" use kStampGridMatch on the 0..1 proportion. Two
+// different points of the grids 219, 255, 876 and 1023 differ by at least
+// 1 / ( 1023 * 1023 ), about 9.6e-7, so 1e-7 tells them apart, and it is far
+// above the rounding dust of the two quantizer forms (n / 2.19 / 100 against
+// n / 219, about 1e-16).
+//
+// When the result equals the current setting it is the current setting, bit
+// for bit: the caller passes the same two flags it passed before.
+
+const double kStampGridMatch = 1e-7;
+
+struct StampReferenceGridResult
+{
+	bool b10bit;		// 10-bit grid (876 / 1023), else 8-bit (219 / 255)
+	bool is16_235;		// limited (219 / 876), else full (255 / 1023)
+	bool fromStamp;		// the stamp's grid; false: the current setting
+};
+
+// The rule above on the stamp's facts. pSetup NULL: no stamp. pStimulus NULL:
+// no stimulus. stimulus is RGB percent (0..100).
+StampReferenceGridResult StampReferenceGrid ( const CColorWireSetup * pSetup, const double * pStimulus,
+											  bool currentB10bit, bool currentIs16_235, bool stimulusUnquantized );
+
+// The rule above for one stored reading. pReading NULL: the call refers to no
+// stored reading (an unmeasured slot, a ratio that is no slot).
+StampReferenceGridResult ReadingReferenceGrid ( const CColor * pReading, bool currentB10bit, bool currentIs16_235,
+												bool stimulusUnquantized );
+
+// ---------------------------------------------------------------------------
+// The signal flag: whether a stored reading was measured with a bit depth or
+// range other than the current setting AND is judged as it was measured. Such
+// a reading keeps the reference of the grid it was measured on (the rule
+// above), so the user is shown it: remeasured now, it would be sent on the
+// current grid and could land on a slightly different level.
+//
+//   STAMP_SIGNAL_UNKNOWN  nothing usable says what was on the wire: no stamp,
+//                         a reading HCFR did not display (realDrive false),
+//                         wire bits other than 8 or 10, an unknown encoding
+//                         range, codes not recorded, no stimulus. Never flagged.
+//   STAMP_SIGNAL_DIFFERS  the stamp is known, the rule above takes the stamp's
+//                         grid for this reading (fromStamp), and that grid is
+//                         not the current one.
+//   STAMP_SIGNAL_SAME     everything else: the stamp's grid is the current
+//                         one, or the rule found the stimulus quantized on
+//                         another grid and judges the reading on the current
+//                         setting. That is the case of a generator that sends
+//                         its own depth whatever the setting says (PGenerator
+//                         sending 8-bit codes under a 10-bit setting): the
+//                         patch was quantized under the current setting and a
+//                         new measurement would go out the same way, so the
+//                         stamp's 8 bits are not a reason to flag it. A patch
+//                         the run sends unquantized (stimulusUnquantized) is
+//                         judged on the stamp's grid and is flagged when that
+//                         grid is not the current one.
+enum StampSignalCompare
+{
+	STAMP_SIGNAL_UNKNOWN = 0,
+	STAMP_SIGNAL_SAME    = 1,
+	STAMP_SIGNAL_DIFFERS = 2
+};
+
+// A stamp's signal as data, for the text that names it. known: realDrive,
+// 8 or 10 bits, a full or limited encoding range, codes recorded (the facts
+// StampReferenceGrid needs to trust the wire). bits and limited are set only
+// when known.
+struct StampSignal
+{
+	bool known;
+	int  bits;			// 8 or 10
+	bool limited;		// 16-235 / 64-940, else full
+};
+StampSignal StampSignalOf ( const CColorWireSetup * pSetup );
+
+// The flag for a stamp and a stimulus (RGB percent), the grid taken by
+// StampReferenceGrid with the same arguments. pSetup or pStimulus NULL: unknown.
+StampSignalCompare CompareStampSignal ( const CColorWireSetup * pSetup, const double * pStimulus,
+										bool currentB10bit, bool currentIs16_235, bool stimulusUnquantized );
+// The same for one stored reading (ReadingReferenceGrid).
+StampSignalCompare ReadingSignalCompare ( const CColor * pReading, bool currentB10bit, bool currentIs16_235,
+										  bool stimulusUnquantized );
+// The same for one stored reading whose grid the caller already resolved (a
+// page whose reference resolves its own grid, e.g. the primaries page's).
+StampSignalCompare ReadingSignalOnGrid ( const CColor * pReading, const StampReferenceGridResult & grid,
+										 bool currentB10bit, bool currentIs16_235 );
+
 #endif // STAMPREFERENCE_H_INCLUDED

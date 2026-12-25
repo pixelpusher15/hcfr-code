@@ -104,9 +104,14 @@ BOOL CAppearancePropPage::OnInitDialog()
 	CComboBox* pCombo=(CComboBox*)GetDlgItem(IDC_THEME_COMBO);
 	if(pCombo)
 	{
+		// The names come from the string table only: the dialog templates
+		// carry no list for this dropdown, in any language. Light is index 0.
+		CString sLight, sDark;
+		sLight.LoadString(IDS_THEME_LIGHT);
+		sDark.LoadString(IDS_THEME_DARK);
 		pCombo->ResetContent();
-		pCombo->AddString(_T("Light"));
-		pCombo->AddString(_T("Dark"));
+		pCombo->AddString(sLight);
+		pCombo->AddString(sDark);
 		pCombo->SetCurSel(m_themeComboIndex);
 	}
 	return bRet;

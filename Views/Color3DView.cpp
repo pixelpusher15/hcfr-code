@@ -798,7 +798,7 @@ void C3DColorView::BuildScene()
 		if ( i < 3 )
 		{
 			c    = pMeasure->GetPrimary( i );
-			refC = pMeasure->GetRefPrimary( i );
+			refC = pMeasure->GetRefPrimary( i, c );
 			lbl  = primName[i].c_str();
 			src  = SRC_PRIMARY;
 			srcA = i;
@@ -806,7 +806,7 @@ void C3DColorView::BuildScene()
 		else if ( i < 6 )
 		{
 			c    = pMeasure->GetSecondary( i - 3 );
-			refC = pMeasure->GetRefSecondary( i - 3 );
+			refC = pMeasure->GetRefSecondary( i - 3, c );
 			lbl  = secName[i - 3].c_str();
 			src  = SRC_SECONDARY;
 			srcA = i - 3;
@@ -837,11 +837,13 @@ void C3DColorView::BuildScene()
 			SetGridLuma( nBeforePrim, c, primRows, false );
 			continue;
 		}
-		const PrimaryDENorm pn = pMeasure->GetPrimaryDENorm( yWhite, nCol );
+		// the reading's own diffuse white, on the grid its reference uses
+		const PrimaryDENorm pn = pMeasure->GetPrimaryDENorm( yWhite, nCol, c );
 		// dE ITP in PQ HDR10: no measured white enters (DEItpSpendYWhite)
 		const bool bItpWhiteFree = pMeasure->IsDEWhiteFree( DEITP_REF_PRIMARY, nCol, true );
-		const double dE = c.GetDeltaE( DEItpSpendYWhite ( bItpWhiteFree, pMeasure->GetHDRRefScale(), pn.yWhite ), refC,
-									   DEItpSpendYWhiteRef ( bItpWhiteFree, pMeasure->GetHDRRefScale(), pn.refWhite ), pageDERef, GetConfig()->m_dE_form, false, pn.gwWeight );
+		const double primItpScale = pMeasure->GetPrimaryHDRRefScale( nCol, c );
+		const double dE = c.GetDeltaE( DEItpSpendYWhite ( bItpWhiteFree, primItpScale, pn.yWhite ), refC,
+									   DEItpSpendYWhiteRef ( bItpWhiteFree, primItpScale, pn.refWhite ), pageDERef, GetConfig()->m_dE_form, false, pn.gwWeight );
 		// The same grading in the YWhiteRef = 1.0 form AppendMeasure plots by:
 		// the measurement over pn.yWhite against refDE = refC / refWhite. The
 		// marker is not free (see the saturation block below): an on-target patch

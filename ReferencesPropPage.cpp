@@ -975,8 +975,10 @@ void CReferencesPropPage::BuildRuntimeLayout()
     AddText(this, m_dynAll, NULL, font, M, LS(IDS_REF_STANDARD), 12, 19, 42, 9);
     MoveDlg(this, IDC_COLORREF_COMBO, M, 54, 17, 96, 90);
     {
+        // The names come from GetColorStandardName only: the dialog templates
+        // carry no list for this dropdown, in any language.
         CComboBox* pStd = (CComboBox*)GetDlgItem(IDC_COLORREF_COMBO);
-        if (pStd && pStd->GetCount() == 11)
+        if (pStd)
         {
             int sel = m_colorStandard;
             pStd->ResetContent();

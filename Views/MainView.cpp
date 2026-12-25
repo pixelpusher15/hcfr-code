@@ -3812,7 +3812,8 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 					int satsize=GetDocument()->GetMeasure()->GetSaturationSize();
 					if ( isHDR && m_displayMode == 1 )
 					{
-						PrimaryDENorm pn = GetDocument()->GetMeasure()->GetPrimaryDENorm(YWhite, nCol);
+						// the cell's own reading: its diffuse white on its reference's grid
+						PrimaryDENorm pn = GetDocument()->GetMeasure()->GetPrimaryDENorm(YWhite, nCol, aMeasure);
 						YWhite = pn.yWhite;
 						RefWhite = pn.refWhite;
 					}
@@ -3864,7 +3865,10 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 					// (CMeasure::IsDEWhiteFree, DEItpSpendYWhite); every other
 					// formula and mode: exactly the whites above.
 					const bool bItpWhiteFree = GetDocument()->GetMeasure()->IsDEWhiteFree ( DEItpKindForDisplayMode ( m_displayMode, false ), nCol, true );
-					const double sItp = GetDocument()->GetMeasure()->GetHDRRefScale();
+					// The primaries page pairs the spend with the cell's reading's grid,
+					// as its reference and whites above.
+					const double sItp = ( isHDR && m_displayMode == 1 ) ? GetDocument()->GetMeasure()->GetPrimaryHDRRefScale ( nCol, aMeasure )
+																	  : GetDocument()->GetMeasure()->GetHDRRefScale();
 					str.Format("%.1f",aMeasure.GetDeltaE ( DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight ) );
 					dE=aMeasure.GetDeltaE ( DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight );
 					dL=aMeasure.GetDeltaLCH ( DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight, dC, dH );
@@ -4060,6 +4064,11 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 						RefLuma [ 4 ] = GetDocument()->GetMeasure()->GetRefSecondary(1).GetLuminance();
 						RefLuma [ 5 ] = GetDocument()->GetMeasure()->GetRefSecondary(2).GetLuminance();
 						RefLuma [ 6 ] = 1.0;
+						// The column's own reading (aMeasure) is judged on its stamped grid.
+						if ( nCol >= 1 && nCol <= 3 )
+							RefLuma [ nCol - 1 ] = GetDocument()->GetMeasure()->GetRefPrimary(nCol - 1, aMeasure).GetLuminance();
+						else if ( nCol >= 4 && nCol <= 6 )
+							RefLuma [ nCol - 1 ] = GetDocument()->GetMeasure()->GetRefSecondary(nCol - 4, aMeasure).GetLuminance();
 						break ;
 					// The six saturation sweeps differ only in the GetRefSat hue
 					// index (displayMode 5..10 -> hue 0..5); one arm keeps the HDR
@@ -4115,6 +4124,13 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 				{
 					bool shiftDiffuse=(abs(GetConfig()->m_DiffuseL-94.0)>0.5);
 					double tmWhite = TmDiffuseWhiteNits(White, Black);
+					// The primaries page: the cell's own reading's diffuse white, on
+					// the grid its reference uses (CMeasure::PrimaryColumnGrid).
+					if ( m_displayMode == 1 )
+					{
+						const StampReferenceGridResult g = GetDocument()->GetMeasure()->PrimaryColumnGrid ( nCol, aMeasure );
+						tmWhite = TmDiffuseWhiteNits(White, Black, g.b10bit, g.is16_235);
+					}
 					if (DVD)
 					{
 						tmWhite = getL_EOTF(0.50, White, Black, GetConfig()->m_GammaRel, GetConfig()->m_Split, 5, GetConfig()->m_DiffuseL, GetConfig()->m_MasterMinL, GetConfig()->m_MasterMaxL, GetConfig()->m_TargetMinL, GetConfig()->m_TargetMaxL,GetConfig()->m_useToneMap, FALSE, GetConfig()->m_TargetSysGamma, GetConfig()->m_BT2390_BS, GetConfig()->m_BT2390_WS, GetConfig()->m_BT2390_WS1) * 100.0;
@@ -4424,6 +4440,77 @@ static void FreeMeasureFamilyTints ( int family, COLORREF * pTint1, COLORREF * p
 		*pTint1 = kTint[family][0];
 		*pTint2 = kTint[family][1];
 	}
+}
+
+// The signal flag for column j of the page (0-based) from the reading it
+// shows: " *" after its label when the reading is judged on a grid it was
+// measured with that is not the current setting (StampSignalCompare). The
+// primaries page's colors and white resolve their grid as their reference
+// does (CMeasure::PrimaryColumnGrid); every other reading takes the general
+// rule. The contrast page (12) has no reference and is never flagged.
+void CMainView::MarkSignalColumn ( int j, const CColor & aColor )
+{
+	int code = 0;
+	if ( m_displayMode != 12 )
+	{
+		const bool cur10 = ( GetConfig()->GetUse10bitLevels() != FALSE );
+		const bool curLim = ( GetConfig()->GetRGB16_235() != FALSE );
+		const StampReferenceGridResult grid = ( m_displayMode == 1 && j < 7 )
+											  ? GetDocument()->GetMeasure()->PrimaryColumnGrid ( j + 1, aColor )
+											  : ReadingReferenceGrid ( & aColor, cur10, curLim, false );
+		if ( ReadingSignalOnGrid ( & aColor, grid, cur10, curLim ) == STAMP_SIGNAL_DIFFERS )
+		{
+			const CColorWireSetup setup = aColor.GetWireSetup ();
+			const StampSignal signal = StampSignalOf ( & setup );
+			code = 1 + ( signal.bits == 10 ? 2 : 0 ) + ( signal.limited ? 1 : 0 );
+		}
+	}
+	if ( j >= 0 && j < (int) m_colSignal.size () )
+		m_colSignal [ j ] = code;
+	if ( j + 1 >= m_pGrayScaleGrid->GetColumnCount () )
+		return;
+	const CString mark ( _T(" *") );
+	const CString label = m_pGrayScaleGrid->GetItemText ( 0, j + 1 );
+	const bool marked = ( label.GetLength () >= mark.GetLength () && label.Right ( mark.GetLength () ) == mark );
+	if ( marked && code == 0 )
+		m_pGrayScaleGrid->SetItemText ( 0, j + 1, label.Left ( label.GetLength () - mark.GetLength () ) );
+	else if ( ! marked && code != 0 )
+		m_pGrayScaleGrid->SetItemText ( 0, j + 1, label + mark );
+}
+
+// The page's note for the flagged columns, as one bracketed chip for the stats
+// bar (the bar shows a bracketed group as one chip and does not split it on
+// commas): how many, and the signal they were measured with when it is the
+// same for all, else a wording that names none. Empty when none is flagged.
+CString CMainView::SignalFlagNote () const
+{
+	int count = 0, code = 0;
+	bool mixed = false;
+	for ( size_t k = 0; k < m_colSignal.size (); k++ )
+	{
+		if ( m_colSignal [ k ] == 0 )
+			continue;
+		if ( count > 0 && m_colSignal [ k ] != code )
+			mixed = true;
+		code = m_colSignal [ k ];
+		count ++;
+	}
+	if ( count == 0 )
+		return CString ();
+	CString note;
+	if ( mixed )
+		note.Format ( IDS_SIGNALFLAG_NOTE_MIXED, count );
+	else
+	{
+		CString range, signal;
+		range.LoadString ( ( ( code - 1 ) & 1 ) ? IDS_SIGNALFLAG_LIMITED : IDS_SIGNALFLAG_FULL );
+		signal.Format ( IDS_SIGNALFLAG_SIGNAL, ( ( code - 1 ) & 2 ) ? 10 : 8, (LPCTSTR) range );
+		if ( count == 1 )
+			note.Format ( IDS_SIGNALFLAG_NOTE_ONE, (LPCTSTR) signal );
+		else
+			note.Format ( IDS_SIGNALFLAG_NOTE_MANY, count, (LPCTSTR) signal );
+	}
+	return CString ( _T(" [") ) + note + _T("]");
 }
 
 void CMainView::UpdateGrid()
@@ -4889,6 +4976,10 @@ void CMainView::UpdateGrid()
 				PatchSetPairing::OfDocument ( bUserCC, GetConfig()->m_CCMode, nCount, pDataRef->GetMeasure()->GetActiveUserPatchSet() ) );
 		}
 
+		// The signal flag: a full pass recomputes every column; an incremental
+		// pass keeps the columns it does not visit, as the caches above.
+		if ( ! bIncrPass || (int) m_colSignal.size () != nCount )
+			m_colSignal.assign ( nCount, 0 );
 		for( int j = jFirst ; j <= jLast ; j ++ )
 		{
             int i = GetDocument() -> GetMeasure () -> GetGrayScaleSize ();
@@ -4954,7 +5045,7 @@ void CMainView::UpdateGrid()
 					 {
 						const PrimaryPageColumnRead pageRead = PrimaryPageColumnSource ( j, pageChoice[0], pageChoice[1] );
 						aColor = ( pageRead == PRIMARY_PAGE_DEDICATED ) ? GetDocument()->GetMeasure()->GetPrimary(j) : pageSet[0].entries[j].reading;
-						refColor = ( pageRead == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor : GetDocument()->GetMeasure()->GetRefPrimary(j);
+						refColor = ( pageRead == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor : GetDocument()->GetMeasure()->GetRefPrimary(j, aColor);
 						if ( pDataRef )
 							refDocColor = pDataRef->GetMeasure()->GetPrimary(j);
 					 }
@@ -4962,7 +5053,7 @@ void CMainView::UpdateGrid()
 					 {
 						const PrimaryPageColumnRead pageRead = PrimaryPageColumnSource ( j, pageChoice[0], pageChoice[1] );
 						aColor = ( pageRead == PRIMARY_PAGE_DEDICATED ) ? GetDocument()->GetMeasure()->GetSecondary(j-3) : pageSet[1].entries[j].reading;
-						refColor = ( pageRead == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor : GetDocument()->GetMeasure()->GetRefSecondary(j-3);
+						refColor = ( pageRead == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor : GetDocument()->GetMeasure()->GetRefSecondary(j-3, aColor);
 						if ( pDataRef )
 							refDocColor = pDataRef->GetMeasure()->GetSecondary(j-3);
 					 }
@@ -5242,6 +5333,7 @@ void CMainView::UpdateGrid()
 							 break;
 					 }
 			}
+			MarkSignalColumn ( j, aColor );
 			
 			if ( (isHDR && m_displayMode <=11 && m_displayMode >= 5) )
 			{
@@ -5363,7 +5455,7 @@ void CMainView::UpdateGrid()
 								m_RefWhite = 1.0;
 								m_dE = 0.0;
 								if ( isHDR && m_displayMode == 1 )
-									m_YWhite = GetDocument()->GetMeasure()->GetPrimaryDENorm ( YWhite, j+1 ).yWhite;
+									m_YWhite = GetDocument()->GetMeasure()->GetPrimaryDENorm ( YWhite, j+1, aColor ).yWhite;
 								else if ( isHDR && m_displayMode == 11 && GetConfig()->GetGeneratorType() == CColorHCFRConfig::enumManual )
 								{
 									// GetItemText's manual-generator (DVD) branch for a user list
@@ -5905,6 +5997,17 @@ void CMainView::UpdateGrid()
 				}
 			}
 			m_grayScaleGroup.SetText ( Msg );
+		}
+		// The signal flag's note (SignalFlagNote), last in the stats bar. A page
+		// whose summary is not rebuilt above still shows the last pass's text, so
+		// the note that pass appended is taken off before the new one goes on.
+		{
+			CString statsText = m_statsBar.GetSegmentedText ();
+			if ( ! m_signalNote.IsEmpty () && statsText.GetLength () >= m_signalNote.GetLength ()
+				 && statsText.Right ( m_signalNote.GetLength () ) == m_signalNote )
+				statsText = statsText.Left ( statsText.GetLength () - m_signalNote.GetLength () );
+			m_signalNote = SignalFlagNote ();
+			m_grayScaleGroup.SetText ( statsText + m_signalNote );
 		}
 	}
 		// sRGB overrides m_GammaOffsetType outright (getL_EOTF mode 99), so the

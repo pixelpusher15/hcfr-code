@@ -16072,6 +16072,450 @@ static void RunT72()
 }
 
 //////////////////////////////////////////////////////////////////////////
+// T91: a reference for an existing reading quantizes on the code grid its
+// wire stamp proves (libHCFR/StampReference.h, StampReferenceGrid and
+// ReadingReferenceGrid), never on a bit depth or range selected afterward.
+// Pure assertions, no golden files. Exact: every flag is compared with ==,
+// and every snapped level with == against the stimulus the sweep stores.
+//
+// The stamp's grid: realDrive, wireBits 8 or 10, encodingRange full or
+// limited, every code present, and either the codes carry the stimulus
+// exactly, or the stimulus lies on no other grid, or the caller says the
+// stimulus was sent unquantized. The current grid in every other case: no
+// reading, an invalid one, no stamp, no stimulus, realDrive false, bits or
+// range unknown, a code missing, a stimulus quantized on another grid.
+//////////////////////////////////////////////////////////////////////////
+namespace T91Grid
+{
+    struct Grid { double steps; bool b10; bool lim; int black; int bits; int range; const char* name; };
+    static const Grid kGrids[4] =
+    {
+        {  219.0, false, true,  16,  8, WIRE_RANGE_LIMITED, "8-bit limited" },
+        {  255.0, false, false,  0,  8, WIRE_RANGE_FULL,    "8-bit full" },
+        {  876.0, true,  true,  64, 10, WIRE_RANGE_LIMITED, "10-bit limited" },
+        { 1023.0, true,  false,  0, 10, WIRE_RANGE_FULL,    "10-bit full" }
+    };
+
+    // Step n of a grid as the sweeps store it (GenerateSaturationColors and
+    // GenerateCC24Colors): n / 2.19 on the 8-bit limited grid, n / steps * 100
+    // on the others.
+    static double SweepPercent(const Grid& g, int n)
+    {
+        if (!g.b10 && g.lim)
+            return (double)n / 2.19;
+        return (double)n / g.steps * 100.;
+    }
+
+    // The code a generator on grid g sends for a percent: the nearest step.
+    static int CodeFor(const Grid& g, double percent)
+    {
+        return g.black + (int)floor(percent / 100. * g.steps + 0.5);
+    }
+
+    static CColorWireSetup Stamp(bool realDrive, int bits, int range, int r, int gg, int b)
+    {
+        CColorWireSetup w;
+        w.realDrive = realDrive;
+        w.wireBits = bits;
+        w.encodingRange = range;
+        w.generatorId = WIRE_GENERATOR_GDI;
+        w.outputMode = 6;
+        w.wireCode[0] = r; w.wireCode[1] = gg; w.wireCode[2] = b;
+        return w;
+    }
+
+    // A stamped reading of `stim` sent on grid g with g's codes.
+    static CColorWireSetup StampOn(const Grid& g, const double stim[3])
+    {
+        return Stamp(true, g.bits, g.range, CodeFor(g, stim[0]), CodeFor(g, stim[1]), CodeFor(g, stim[2]));
+    }
+
+    static CColor Reading(const double stim[3], const CColorWireSetup* pStamp)
+    {
+        CColor c;
+        c.SetXYZValue(ColorXYZ(0.3, 0.35, 0.4));
+        c.SetStimulusValue(ColorRGBDisplay(stim[0], stim[1], stim[2]));
+        if (pStamp)
+            c.SetWireSetup(*pStamp);
+        return c;
+    }
+
+    static void Expect(const StampReferenceGridResult& r, bool b10, bool lim, bool fromStamp, const char* what)
+    {
+        if (r.b10bit != b10 || r.is16_235 != lim || r.fromStamp != fromStamp)
+            Fail("T91 %s: grid b10 %d lim %d fromStamp %d, want %d %d %d",
+                 what, (int)r.b10bit, (int)r.is16_235, (int)r.fromStamp, (int)b10, (int)lim, (int)fromStamp);
+    }
+
+    static void ExpectCurrent(const StampReferenceGridResult& r, bool curB10, bool curLim, const char* what)
+    {
+        Expect(r, curB10, curLim, false, what);
+    }
+
+    // The owner's case: a reading measured at 8-bit full, viewed with 8-bit
+    // limited selected, keeps the full grid, and its target snaps back onto
+    // exactly the stimulus it was measured with.
+    static void CheckStampedFullUnderLimited()
+    {
+        const Grid& full = kGrids[1];
+        const double stim[3] = { SweepPercent(full, 200), SweepPercent(full, 37), SweepPercent(full, 37) };
+        const CColorWireSetup w = StampOn(full, stim);
+        const CColor c = Reading(stim, &w);
+        const StampReferenceGridResult r = ReadingReferenceGrid(&c, false, true, false);
+        Expect(r, false, false, true, "8-bit full stamp, current 8-bit limited");
+        // A target a third of a code off the measured level: the stamp's grid
+        // returns the stimulus bit for bit, the current grid does not.
+        const double t = (37.0 + 0.3) / 255.0;
+        if (SnapToVideoGrid(t, r.b10bit, r.is16_235) * 100. != stim[1])
+            Fail("T91 full under limited: snapped %.12f, want the stimulus %.12f",
+                 SnapToVideoGrid(t, r.b10bit, r.is16_235) * 100., stim[1]);
+        if (SnapToVideoGrid(t, false, true) * 100. == stim[1])
+            Fail("T91 full under limited: the current grid also gives the stimulus (the case proves nothing)");
+    }
+
+    // 10-bit against 8-bit, both ways, and range with depth.
+    static void CheckDepth()
+    {
+        {
+            const Grid& g = kGrids[2];
+            const double stim[3] = { SweepPercent(g, 801), SweepPercent(g, 3), SweepPercent(g, 455) };
+            const CColorWireSetup w = StampOn(g, stim);
+            const CColor c = Reading(stim, &w);
+            Expect(ReadingReferenceGrid(&c, false, true, false), true, true, true, "10-bit limited stamp, current 8-bit limited");
+            Expect(ReadingReferenceGrid(&c, false, false, false), true, true, true, "10-bit limited stamp, current 8-bit full");
+        }
+        {
+            const Grid& g = kGrids[1];
+            const double stim[3] = { SweepPercent(g, 254), SweepPercent(g, 1), SweepPercent(g, 128) };
+            const CColorWireSetup w = StampOn(g, stim);
+            const CColor c = Reading(stim, &w);
+            Expect(ReadingReferenceGrid(&c, true, false, false), false, false, true, "8-bit full stamp, current 10-bit full");
+            Expect(ReadingReferenceGrid(&c, true, true, false), false, false, true, "8-bit full stamp, current 10-bit limited");
+        }
+        {
+            const Grid& g = kGrids[3];
+            const double stim[3] = { SweepPercent(g, 1000), SweepPercent(g, 20), SweepPercent(g, 20) };
+            const CColorWireSetup w = StampOn(g, stim);
+            const CColor c = Reading(stim, &w);
+            Expect(ReadingReferenceGrid(&c, false, true, false), true, false, true, "10-bit full stamp, current 8-bit limited");
+        }
+    }
+
+    // Every case that keeps the current grid, under every current grid.
+    static void CheckFallbacks()
+    {
+        const Grid& full8 = kGrids[1];
+        const double stim[3] = { SweepPercent(full8, 200), SweepPercent(full8, 37), SweepPercent(full8, 90) };
+        const CColorWireSetup good = StampOn(full8, stim);
+        for (int k = 0; k < 4; k++)
+        {
+            const bool cb = kGrids[k].b10, cl = kGrids[k].lim;
+            char what[160];
+
+            sprintf(what, "no reading (current %s)", kGrids[k].name);
+            ExpectCurrent(ReadingReferenceGrid(NULL, cb, cl, false), cb, cl, what);
+            ExpectCurrent(ReadingReferenceGrid(NULL, cb, cl, true), cb, cl, what);
+
+            {
+                CColor c = noDataColor;
+                c.SetStimulusValue(ColorRGBDisplay(stim[0], stim[1], stim[2]));
+                c.SetWireSetup(good);
+                sprintf(what, "invalid reading (current %s)", kGrids[k].name);
+                ExpectCurrent(ReadingReferenceGrid(&c, cb, cl, false), cb, cl, what);
+            }
+            {
+                const CColor c = Reading(stim, NULL);
+                sprintf(what, "no stamp, a 4.2 file (current %s)", kGrids[k].name);
+                ExpectCurrent(ReadingReferenceGrid(&c, cb, cl, false), cb, cl, what);
+                ExpectCurrent(ReadingReferenceGrid(&c, cb, cl, true), cb, cl, what);
+            }
+            {
+                CColor c;
+                c.SetXYZValue(ColorXYZ(0.3, 0.35, 0.4));
+                c.SetWireSetup(good);
+                sprintf(what, "no stimulus (current %s)", kGrids[k].name);
+                ExpectCurrent(ReadingReferenceGrid(&c, cb, cl, false), cb, cl, what);
+            }
+
+            struct Bad { CColorWireSetup w; const char* name; };
+            Bad bad[8];
+            bad[0].w = good; bad[0].w.realDrive = false;                          bad[0].name = "realDrive false";
+            bad[1].w = good; bad[1].w.wireBits = 0;                               bad[1].name = "wireBits 0";
+            bad[2].w = good; bad[2].w.wireBits = 12;                              bad[2].name = "wireBits 12";
+            bad[3].w = good; bad[3].w.encodingRange = WIRE_RANGE_UNKNOWN;         bad[3].name = "range unknown";
+            bad[4].w = Stamp(true, 0, WIRE_RANGE_UNKNOWN, -1, -1, -1);            bad[4].name = "madVR / Chromecast (no codes)";
+            bad[5].w = Stamp(true, 0, WIRE_RANGE_FULL, -1, -1, -1);               bad[5].name = "overlay (range, no bits, no codes)";
+            bad[6].w = good; bad[6].w.wireCode[2] = -1;                           bad[6].name = "one code missing";
+            bad[7].w = Stamp(true, 8, WIRE_RANGE_FULL, -1, -1, -1);               bad[7].name = "bits and range, no codes";
+            for (int b = 0; b < 8; b++)
+            {
+                const CColor c = Reading(stim, &bad[b].w);
+                sprintf(what, "%s (current %s)", bad[b].name, kGrids[k].name);
+                ExpectCurrent(ReadingReferenceGrid(&c, cb, cl, false), cb, cl, what);
+                ExpectCurrent(ReadingReferenceGrid(&c, cb, cl, true), cb, cl, what);
+                ExpectCurrent(StampReferenceGrid(&bad[b].w, stim, cb, cl, false), cb, cl, what);
+            }
+
+            sprintf(what, "NULL stamp (current %s)", kGrids[k].name);
+            ExpectCurrent(StampReferenceGrid(NULL, stim, cb, cl, true), cb, cl, what);
+            sprintf(what, "NULL stimulus (current %s)", kGrids[k].name);
+            ExpectCurrent(StampReferenceGrid(&good, NULL, cb, cl, true), cb, cl, what);
+        }
+    }
+
+    // A patch quantized on one grid and sent on another (a PGenerator at 8 bits
+    // while the configuration says 10): the codes do not carry the stimulus, the
+    // stimulus lies on the 10-bit grid, so the current grid is kept - unless the
+    // caller says the stimulus went out unquantized. A stimulus on no grid at
+    // all (a color checker table value, a profile cube step) was quantized by
+    // the generator alone: the stamp's grid.
+    static void CheckQuantizedElsewhere()
+    {
+        const Grid& ten = kGrids[3];
+        const Grid& eight = kGrids[1];
+        const double stim[3] = { SweepPercent(ten, 801), SweepPercent(ten, 3), SweepPercent(ten, 455) };
+        const CColorWireSetup w = StampOn(eight, stim);
+        const CColor c = Reading(stim, &w);
+        Expect(ReadingReferenceGrid(&c, true, false, false), true, false, false, "10-bit stimulus sent at 8 bits, current 10-bit full");
+        Expect(ReadingReferenceGrid(&c, false, true, false), false, true, false, "10-bit stimulus sent at 8 bits, current 8-bit limited");
+        Expect(ReadingReferenceGrid(&c, false, true, true), false, false, true, "10-bit stimulus sent at 8 bits, unquantized by the caller");
+
+        const double table[3] = { 62.1, 73.06, 45.2 };		// on no grid
+        for (int k = 0; k < 4; k++)
+        {
+            const CColorWireSetup wt = StampOn(kGrids[k], table);
+            const CColor ct = Reading(table, &wt);
+            char what[160];
+            sprintf(what, "table value sent on %s, current 8-bit limited", kGrids[k].name);
+            Expect(ReadingReferenceGrid(&ct, false, true, false), kGrids[k].b10, kGrids[k].lim, true, what);
+        }
+    }
+
+    // Stamp grid equal to the current grid: the same two flags as before, so
+    // every snap is bit-identical to today's.
+    static void CheckSameGrid()
+    {
+        for (int k = 0; k < 4; k++)
+        {
+            const Grid& g = kGrids[k];
+            const double stim[3] = { SweepPercent(g, 100), SweepPercent(g, 7), SweepPercent(g, 50) };
+            const CColorWireSetup w = StampOn(g, stim);
+            const CColor c = Reading(stim, &w);
+            const StampReferenceGridResult r = ReadingReferenceGrid(&c, g.b10, g.lim, false);
+            char what[160];
+            sprintf(what, "stamp equals current (%s)", g.name);
+            Expect(r, g.b10, g.lim, true, what);
+            for (int i = 0; i <= 2000; i++)
+            {
+                const double v = i / 2000.0;
+                if (SnapToVideoGrid(v, r.b10bit, r.is16_235) != SnapToVideoGrid(v, g.b10, g.lim))
+                {
+                    Fail("T91 %s: snap of %.6f differs", what, v);
+                    break;
+                }
+            }
+        }
+    }
+
+    // Every step of every grid as a sweep stores it, sent on every grid: the
+    // stamp's grid exactly when the stimulus is a point of it (then the codes
+    // carry it), else the current grid (the stimulus is a point of the grid it
+    // was quantized on). Proves kStampGridMatch takes the stored forms' dust
+    // and tells distinct points apart. 8-bit limited points are all points of
+    // the 10-bit limited grid (4n / 876): such a patch sent at 10 bits is
+    // carried exactly and takes the stamp's grid.
+    static void CheckEveryStep()
+    {
+        for (int a = 0; a < 4; a++)
+        {
+            const Grid& qa = kGrids[a];
+            for (int s = 0; s < 4; s++)
+            {
+                const Grid& st = kGrids[s];
+                int bad = 0;
+                for (int n = 0; n <= (int)qa.steps + 20 && bad < 5; n++)	// + 20: super-white codes
+                {
+                    const double p = SweepPercent(qa, n);
+                    const double stim[3] = { p, p, SweepPercent(qa, (int)qa.steps - (n % ((int)qa.steps + 1))) };
+                    const CColorWireSetup w = StampOn(st, stim);
+                    const StampReferenceGridResult r = StampReferenceGrid(&w, stim, qa.b10, qa.lim, false);
+                    // A point of st when n * st.steps is a multiple of qa.steps
+                    // (both channels' steps checked).
+                    const int m2 = (int)qa.steps - (n % ((int)qa.steps + 1));
+                    const bool onSt = (s == a) ||
+                        (fmod((double)n * st.steps, qa.steps) == 0.0 && fmod((double)m2 * st.steps, qa.steps) == 0.0);
+                    const bool wantB10 = onSt ? st.b10 : qa.b10;
+                    const bool wantLim = onSt ? st.lim : qa.lim;
+                    if (r.b10bit != wantB10 || r.is16_235 != wantLim || r.fromStamp != onSt)
+                    {
+                        Fail("T91 step %d of %s sent on %s: grid %d %d stamp %d, want %d %d %d",
+                             n, qa.name, st.name, (int)r.b10bit, (int)r.is16_235, (int)r.fromStamp,
+                             (int)wantB10, (int)wantLim, (int)onSt);
+                        bad++;
+                    }
+                }
+            }
+        }
+    }
+}
+
+static void RunT91()
+{
+    printf("T91 a reference quantizes on the grid its reading's stamp proves...\n");
+    T91Grid::CheckStampedFullUnderLimited();
+    T91Grid::CheckDepth();
+    T91Grid::CheckFallbacks();
+    T91Grid::CheckQuantizedElsewhere();
+    T91Grid::CheckSameGrid();
+    T91Grid::CheckEveryStep();
+}
+
+// T92: the signal flag (StampReference.h, StampSignalCompare). A reading is
+// flagged DIFFERS only when its stamp is known (realDrive, 8 or 10 bits, a
+// full or limited range, codes recorded) and the grid it is judged on is the
+// stamp's and not the current setting's; a stamp that says nothing usable is
+// UNKNOWN, never flagged. Pure decisions: exact enum comparisons.
+namespace T92Signal
+{
+    using T91Grid::Grid;
+    using T91Grid::kGrids;
+
+    static const char* Name(StampSignalCompare s)
+    {
+        return s == STAMP_SIGNAL_DIFFERS ? "DIFFERS" : (s == STAMP_SIGNAL_SAME ? "SAME" : "UNKNOWN");
+    }
+
+    static void Expect(StampSignalCompare got, StampSignalCompare want, const char* what, const char* stamp, const char* current)
+    {
+        if (got != want)
+            Fail("T92 %s: stamp %s, current %s: got %s, want %s", what, stamp, current, Name(got), Name(want));
+    }
+
+    // Every stamped bit/range pair against every current setting: the wire
+    // carried exactly the stimulus, so the reading is judged on the stamp's
+    // grid and is flagged exactly when that grid is not the current one.
+    static void CheckPairs()
+    {
+        const int steps[3] = { 1, 109, 218 };
+        for (int g = 0; g < 4; g++)
+        {
+            for (int n = 0; n < 3; n++)
+            {
+                const double stim[3] = { T91Grid::SweepPercent(kGrids[g], steps[n]),
+                                         T91Grid::SweepPercent(kGrids[g], steps[n] / 2),
+                                         0.0 };
+                const CColorWireSetup w = T91Grid::StampOn(kGrids[g], stim);
+                const CColor reading = T91Grid::Reading(stim, &w);
+                const StampSignal sig = StampSignalOf(&w);
+                if (!sig.known || sig.bits != kGrids[g].bits || sig.limited != kGrids[g].lim)
+                    Fail("T92 StampSignalOf %s: known %d bits %d limited %d", kGrids[g].name, (int)sig.known, sig.bits, (int)sig.limited);
+                for (int c = 0; c < 4; c++)
+                {
+                    const StampSignalCompare want = (g == c) ? STAMP_SIGNAL_SAME : STAMP_SIGNAL_DIFFERS;
+                    Expect(CompareStampSignal(&w, stim, kGrids[c].b10, kGrids[c].lim, false), want,
+                           "pair", kGrids[g].name, kGrids[c].name);
+                    Expect(CompareStampSignal(&w, stim, kGrids[c].b10, kGrids[c].lim, true), want,
+                           "pair, sent unquantized", kGrids[g].name, kGrids[c].name);
+                    Expect(ReadingSignalCompare(&reading, kGrids[c].b10, kGrids[c].lim, false), want,
+                           "pair, stored reading", kGrids[g].name, kGrids[c].name);
+                }
+            }
+        }
+    }
+
+    // Stamps that say nothing usable about the wire, under every current
+    // setting (three of which differ from the stamp's 8-bit limited).
+    static void CheckUnknown()
+    {
+        const Grid& g = kGrids[0];
+        const double stim[3] = { T91Grid::SweepPercent(g, 109), T91Grid::SweepPercent(g, 54), 0.0 };
+        const CColorWireSetup good = T91Grid::StampOn(g, stim);
+        struct Bad { CColorWireSetup w; const char* name; };
+        Bad bad[8];
+        for (int k = 0; k < 8; k++)
+            bad[k].w = good;
+        bad[0].w.realDrive = false;                     bad[0].name = "realDrive false (not displayed)";
+        bad[1].w.encodingRange = WIRE_RANGE_UNKNOWN;    bad[1].name = "unknown range";
+        bad[2].w.wireBits = 0;                          bad[2].name = "wireBits 0";
+        bad[3].w.wireBits = 9;                          bad[3].name = "wireBits 9";
+        bad[4].w.wireBits = 12;                         bad[4].name = "wireBits 12";
+        bad[5].w.wireBits = 16;                         bad[5].name = "wireBits 16";
+        bad[6].w.wireCode[1] = -1;                      bad[6].name = "codes not recorded";
+        bad[7].w.encodingRange = 2;                     bad[7].name = "range out of the enum";
+        for (int c = 0; c < 4; c++)
+        {
+            const bool b10 = kGrids[c].b10, lim = kGrids[c].lim;
+            Expect(CompareStampSignal(NULL, stim, b10, lim, false), STAMP_SIGNAL_UNKNOWN, "no stamp", "none", kGrids[c].name);
+            Expect(CompareStampSignal(&good, NULL, b10, lim, false), STAMP_SIGNAL_UNKNOWN, "no stimulus", g.name, kGrids[c].name);
+            const CColor unstamped = T91Grid::Reading(stim, NULL);
+            Expect(ReadingSignalCompare(&unstamped, b10, lim, false), STAMP_SIGNAL_UNKNOWN, "unstamped reading", "none", kGrids[c].name);
+            Expect(ReadingSignalCompare(NULL, b10, lim, false), STAMP_SIGNAL_UNKNOWN, "no reading", "none", kGrids[c].name);
+            for (int k = 0; k < 8; k++)
+            {
+                Expect(CompareStampSignal(&bad[k].w, stim, b10, lim, false), STAMP_SIGNAL_UNKNOWN, bad[k].name, g.name, kGrids[c].name);
+                Expect(CompareStampSignal(&bad[k].w, stim, b10, lim, true), STAMP_SIGNAL_UNKNOWN, bad[k].name, g.name, kGrids[c].name);
+                const CColor reading = T91Grid::Reading(stim, &bad[k].w);
+                Expect(ReadingSignalCompare(&reading, b10, lim, false), STAMP_SIGNAL_UNKNOWN, bad[k].name, g.name, kGrids[c].name);
+            }
+        }
+        for (int k = 0; k < 8; k++)
+            if (StampSignalOf(&bad[k].w).known)
+                Fail("T92 StampSignalOf %s: known", bad[k].name);
+        if (StampSignalOf(NULL).known)
+            Fail("T92 StampSignalOf NULL: known");
+    }
+
+    // PGenerator under a 10-bit setting with 8-bit codes on the wire: the run
+    // quantized its patch on the 10-bit limited grid and the generator
+    // re-rounded it to 8 bits. The reading is judged on the current setting
+    // and a new measurement would go out the same way: not flagged. A patch the
+    // run sent unquantized (a primaries run patch) is judged on the stamp's
+    // 8-bit grid: flagged while the setting says 10-bit.
+    static void CheckPGenerator()
+    {
+        const Grid& g8 = kGrids[0];
+        const Grid& g10 = kGrids[2];
+        const double stim[3] = { T91Grid::SweepPercent(g10, 437), T91Grid::SweepPercent(g10, 441), 0.0 };
+        const CColorWireSetup w = T91Grid::StampOn(g8, stim);
+        Expect(CompareStampSignal(&w, stim, true, true, false), STAMP_SIGNAL_SAME,
+               "PGenerator, run quantized on the current grid", g8.name, g10.name);
+        Expect(CompareStampSignal(&w, stim, true, true, true), STAMP_SIGNAL_DIFFERS,
+               "PGenerator, patch sent unquantized", g8.name, g10.name);
+        Expect(CompareStampSignal(&w, stim, false, true, false), STAMP_SIGNAL_SAME,
+               "PGenerator, setting moved to the wire's depth", g8.name, g8.name);
+        Expect(CompareStampSignal(&w, stim, false, true, true), STAMP_SIGNAL_SAME,
+               "PGenerator, setting moved to the wire's depth, unquantized", g8.name, g8.name);
+    }
+
+    // A grid the caller resolved (ReadingSignalOnGrid): the flag follows it.
+    static void CheckGivenGrid()
+    {
+        const Grid& g = kGrids[1];
+        const double stim[3] = { T91Grid::SweepPercent(g, 100), 0.0, 0.0 };
+        const CColorWireSetup w = T91Grid::StampOn(g, stim);
+        const CColor reading = T91Grid::Reading(stim, &w);
+        const CColor unstamped = T91Grid::Reading(stim, NULL);
+        StampReferenceGridResult stampGrid;
+        stampGrid.b10bit = false; stampGrid.is16_235 = false; stampGrid.fromStamp = true;
+        StampReferenceGridResult currentGrid;
+        currentGrid.b10bit = true; currentGrid.is16_235 = true; currentGrid.fromStamp = false;
+        Expect(ReadingSignalOnGrid(&reading, stampGrid, true, true), STAMP_SIGNAL_DIFFERS, "given stamp grid", g.name, "10-bit limited");
+        Expect(ReadingSignalOnGrid(&reading, stampGrid, false, false), STAMP_SIGNAL_SAME, "given stamp grid", g.name, g.name);
+        Expect(ReadingSignalOnGrid(&reading, currentGrid, true, true), STAMP_SIGNAL_SAME, "given current grid", g.name, "10-bit limited");
+        Expect(ReadingSignalOnGrid(&unstamped, stampGrid, true, true), STAMP_SIGNAL_UNKNOWN, "given grid, unstamped", "none", "10-bit limited");
+        Expect(ReadingSignalOnGrid(NULL, stampGrid, true, true), STAMP_SIGNAL_UNKNOWN, "given grid, no reading", "none", "10-bit limited");
+    }
+}
+
+static void RunT92()
+{
+    printf("T92 a reading is flagged when it is judged on a signal other than the current setting...\n");
+    T92Signal::CheckPairs();
+    T92Signal::CheckUnknown();
+    T92Signal::CheckPGenerator();
+    T92Signal::CheckGivenGrid();
+}
+
 // T93 - the meter correction page's rules (libHCFR/MeterCorrectionStep.h).
 // Pure assertion; no golden file; every expectation is an exact int or bool.
 //   (a) Classify: the i1d3 list (two plain entries, refresh 0/1) is the split
@@ -16386,6 +16830,8 @@ int main(int argc, char* argv[])
     RunT65();
     RunT71();
     RunT72();
+    RunT91();
+    RunT92();
     RunT93();
 
     if (g_failures)

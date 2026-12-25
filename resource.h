@@ -1455,6 +1455,8 @@
 #define IDS_UNKNOWNGENERATOR2           41670
 #define IDS_INVALIDFILEFORMAT           41671
 #define IDS_THC_NOT_A_MEASUREMENT       60315
+#define IDS_THEME_LIGHT                 60316
+#define IDS_THEME_DARK                  60317
 #define IDS_MCP_METER_FMT               60324
 #define IDS_MCP_SET_BY_FILE             60325
 #define IDS_MCP_FILE_NO_MODE            60326
@@ -2371,6 +2373,13 @@
 #define IDS_PGEN_ADDR_NOANSWER           60307
 #define IDS_PGEN_LIMITED_RANGE           60308
 #define IDS_PGEN_LIMITED_ROW             60309
+// The signal flag (CMainView::SignalFlagNote):
+#define IDS_SIGNALFLAG_SIGNAL            60318
+#define IDS_SIGNALFLAG_FULL              60319
+#define IDS_SIGNALFLAG_LIMITED           60320
+#define IDS_SIGNALFLAG_NOTE_ONE          60321
+#define IDS_SIGNALFLAG_NOTE_MANY         60322
+#define IDS_SIGNALFLAG_NOTE_MIXED        60323
 #define IDC_PROFILE_PANE                1558
 #define IDC_COMBO_DE_TOLERANCE          1549
 #define IDC_COMBO_UPDATE_RING           1550

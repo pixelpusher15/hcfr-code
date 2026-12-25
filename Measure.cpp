@@ -293,7 +293,17 @@ static CColor PumpedRead(CAsyncMeasurer & am, CSensor * pSensor, const ColorRGBD
 
 double TmDiffuseWhiteNits(const CColor & White, const CColor & Black)
 {
-	return getL_EOTF(SnapToVideoGrid(0.5022283, GetConfig()->GetUse10bitLevels(), GetConfig()->GetRGB16_235()), White, Black, GetConfig()->m_GammaRel, GetConfig()->m_Split, 5, GetConfig()->m_DiffuseL, GetConfig()->m_MasterMinL, GetConfig()->m_MasterMaxL, GetConfig()->m_TargetMinL, GetConfig()->m_TargetMaxL, GetConfig()->m_useToneMap, FALSE, GetConfig()->m_TargetSysGamma, GetConfig()->m_BT2390_BS, GetConfig()->m_BT2390_WS, GetConfig()->m_BT2390_WS1) * 100.0;
+	return TmDiffuseWhiteNits ( White, Black, GetConfig()->GetUse10bitLevels() != FALSE, GetConfig()->GetRGB16_235() != FALSE );
+}
+
+// The PQ diffuse white in cd/m2: the 50.22831% white code, the level the
+// primaries run drives its diffuse-white patches at (PrimaryPatchIRELevel),
+// snapped on the given grid and decoded. The code lands on a different step
+// of each grid, so the anchor of a stored reading is evaluated on the grid of
+// that reading's reference, not on whatever the setting is now.
+double TmDiffuseWhiteNits(const CColor & White, const CColor & Black, bool b10bit, bool is16_235)
+{
+	return getL_EOTF(SnapToVideoGrid(0.5022283, b10bit, is16_235), White, Black, GetConfig()->m_GammaRel, GetConfig()->m_Split, 5, GetConfig()->m_DiffuseL, GetConfig()->m_MasterMinL, GetConfig()->m_MasterMaxL, GetConfig()->m_TargetMinL, GetConfig()->m_TargetMaxL, GetConfig()->m_useToneMap, FALSE, GetConfig()->m_TargetSysGamma, GetConfig()->m_BT2390_BS, GetConfig()->m_BT2390_WS, GetConfig()->m_BT2390_WS1) * 100.0;
 }
 
 // The stimulus MeasurePrimaries drives its primary/secondary patches at: 100% in
@@ -1524,8 +1534,22 @@ void CMeasure::GetRefProfileSat(int i, CColor & ccRef)
 	// (simulated) sensor use, so patch == reference == sensor -> 0 dE. Formerly a
 	// hardcoded floor(v*219+0.5)/219 (8-bit limited only); use SnapToVideoGrid so
 	// 10-bit / full-range configs land on 876 / 1023 / 255 instead of 219.
-	bool b10 = GetConfig()->GetUse10bitLevels();
-	bool lim = GetConfig()->GetRGB16_235();
+	// The grid is the one patch i's reading went out on when its stamp proves
+	// it (ReadingReferenceGrid, StampReference.h), else the current setting.
+	// The capture sends the cube as generated (GenerateProfileColors) unless
+	// RemapProfileToTransport snapped it, so a reading whose stimulus is exactly
+	// the generated patch was not quantized before the generator encoded it.
+	const CColor * pReading = ( i >= 0 && i < m_profileMeasureArray.GetSize() ) ? & m_profileMeasureArray[i] : NULL;
+	bool unquantized = false;
+	if ( pReading != NULL && pReading->HasStimulusValue() )
+	{
+		const ColorRGBDisplay s = pReading->GetStimulusValue();
+		unquantized = ( s[0] == rgbd[0] && s[1] == rgbd[1] && s[2] == rgbd[2] );
+	}
+	const StampReferenceGridResult grid = ReadingReferenceGrid ( pReading, GetConfig()->GetUse10bitLevels() != FALSE,
+																 GetConfig()->GetRGB16_235() != FALSE, unquantized );
+	bool b10 = grid.b10bit;
+	bool lim = grid.is16_235;
 
 	// Linearize the drive percents. The profile is a NON-RECALC set (the cube is
 	// displayed as-is, modulo the pseudo-space remap below): in modes 5/7 the
@@ -9505,11 +9529,18 @@ CColor CMeasure::GetPrimeWhite() const
 // the legacy 105.95640 (= 10000 / 94.37844).
 double CMeasure::GetHDRRefScale() const
 {
+	return GetHDRRefScaleOnGrid ( GetConfig()->GetUse10bitLevels() != FALSE, GetConfig()->GetRGB16_235() != FALSE );
+}
+
+// GetHDRRefScale with the diffuse white on the given grid: the scale a
+// reference built on that grid carries (GetRefPrimaryOnGrid, UHDTV3/UHDTV4).
+double CMeasure::GetHDRRefScaleOnGrid(bool b10bit, bool is16_235) const
+{
 	// mode-5 getL_EOTF is absolute PQ - it ignores White/Black entirely - so
 	// pass noDataColor like the other ~13 tmWhite sites. (Reading
 	// GetGray(GetGrayScaleSize()-1) here would be an unchecked, unguarded
 	// CArray index into a possibly-empty gray array.)
-	double tmWhite = TmDiffuseWhiteNits(noDataColor, noDataColor);
+	double tmWhite = TmDiffuseWhiteNits(noDataColor, noDataColor, b10bit, is16_235);
 	if ( tmWhite <= 0.0 )
 		tmWhite = 94.37844;
 	return 10000. / tmWhite;
@@ -9669,6 +9700,34 @@ ColorDENorm CMeasure::GetColorDENorm(int displayMode, double whiteYOverride) con
 // 50.0% patch) unless the diffuse white was moved.
 PrimaryDENorm CMeasure::GetPrimaryDENorm(double yPrimeWhite, int nCol) const
 {
+	return GetPrimaryDENormOnGrid ( yPrimeWhite, nCol, GetConfig()->GetUse10bitLevels() != FALSE, GetConfig()->GetRGB16_235() != FALSE );
+}
+
+// For one stored reading: its column's patch is the same run's, on the same
+// wire, as the diffuse white the reference is anchored to, so both take the
+// grid of that reading's reference.
+PrimaryDENorm CMeasure::GetPrimaryDENorm(double yPrimeWhite, int nCol, const CColor & reading) const
+{
+	const StampReferenceGridResult g = PrimaryColumnGrid ( nCol, reading );
+	return GetPrimaryDENormOnGrid ( yPrimeWhite, nCol, g.b10bit, g.is16_235 );
+}
+
+double CMeasure::GetPrimaryHDRRefScale(int nCol, const CColor & reading) const
+{
+	const StampReferenceGridResult g = PrimaryColumnGrid ( nCol, reading );
+	return GetHDRRefScaleOnGrid ( g.b10bit, g.is16_235 );
+}
+
+double CMeasure::GetPrimaryReadingDE(int nCol, const CColor & reading, const CColor & ref, double yPrimeWhite, bool itpWhiteFree, const CColorReference & bRef) const
+{
+	const PrimaryDENorm pn = GetPrimaryDENorm ( yPrimeWhite, nCol, reading );
+	const double s = GetPrimaryHDRRefScale ( nCol, reading );
+	return reading.GetDeltaE ( DEItpSpendYWhite ( itpWhiteFree, s, pn.yWhite ), ref, DEItpSpendYWhiteRef ( itpWhiteFree, s, pn.refWhite ),
+							   bRef, GetConfig()->m_dE_form, false, pn.gwWeight );
+}
+
+PrimaryDENorm CMeasure::GetPrimaryDENormOnGrid(double yPrimeWhite, int nCol, bool b10bit, bool is16_235) const
+{
 	CColorHCFRConfig * cfg = GetConfig();
 	PrimaryDENorm n;
 	n.yWhite   = yPrimeWhite;
@@ -9696,7 +9755,7 @@ PrimaryDENorm CMeasure::GetPrimaryDENorm(double yPrimeWhite, int nCol) const
 	}
 	else
 	{
-		tmWhite = TmDiffuseWhiteNits(White, Black);
+		tmWhite = TmDiffuseWhiteNits(White, Black, b10bit, is16_235);
 		if ( bDiffuseAnchored )
 		{
 			n.refWhite = yPrimeWhite / tmWhite;
@@ -9874,7 +9933,7 @@ GridDEFigure CMeasure::GetPrimaryPageDE(int j) const
 	const CColor c = ( read == PRIMARY_PAGE_DEDICATED ) ? ( sec ? GetSecondary ( j - 3 ) : GetPrimary ( j ) )
 														: set[sec ? 1 : 0].entries[j].reading;
 	const CColor ref = ( read == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor
-														   : ( sec ? GetRefSecondary ( j - 3 ) : GetRefPrimary ( j ) );
+														   : ( sec ? GetRefSecondary ( j - 3, c ) : GetRefPrimary ( j, c ) );
 	const int kind = DEItpKindForDisplayMode ( 1, false );
 	const bool bWhiteFree = IsDEWhiteFree ( kind, nCol, true );
 	if ( ! PrimaryPageDEShown ( PrimaryPageColumnSource ( j, choice[0], choice[1], bChosen, bNoWhite ),
@@ -9890,8 +9949,9 @@ GridDEFigure CMeasure::GetPrimaryPageDE(int j) const
 		YWhite = GetConfig()->m_TargetMaxL;
 	if ( bChosen )
 		YWhite = pageWhite [ 1 ];
-	const PrimaryDENorm pn = GetPrimaryDENorm ( YWhite, nCol );
-	const double s = GetHDRRefScale();
+	// the reading's own diffuse white, on the grid its reference uses
+	const PrimaryDENorm pn = GetPrimaryDENorm ( YWhite, nCol, c );
+	const double s = GetPrimaryHDRRefScale ( nCol, c );
 	return GridDEFigureFor ( c, DEItpSpendYWhite ( bWhiteFree, s, pn.yWhite ), ref, DEItpSpendYWhiteRef ( bWhiteFree, s, pn.refWhite ),
 							 GridDEColorReference(), false, pn.gwWeight );
 }
@@ -10079,7 +10139,7 @@ GridDEFigure CMeasure::GetFreeMeasurePageDE(int i, double gammaOffset) const
 // The measures grid's luminance rows for one reading: GetItemText's luminance
 // block (components 5/6, 7/8 with a data reference document) and the rows
 // UpdateGrid blanks, for a view that shows the grid's figure (the 3D viewer).
-GridLumaPage CMeasure::GetGridLumaPage(int displayMode, int nCol) const
+GridLumaPage CMeasure::GetGridLumaPage(int displayMode, int nCol, const CColor * pReading) const
 {
 	GridLumaPage page;
 	CColorHCFRConfig * cfg = GetConfig();
@@ -10144,6 +10204,13 @@ GridLumaPage CMeasure::GetGridLumaPage(int displayMode, int nCol) const
 		const ColorStandard cstd = GetColorReference().m_standard;
 		const bool shiftDiffuse = ( abs ( cfg->m_DiffuseL - 94.0 ) > 0.5 );	// GetItemText's own spelling
 		double tmWhite = TmDiffuseWhiteNits ( White, Black );
+		// The primaries page's white for one reading: its own run's diffuse
+		// white, on the grid its reference uses.
+		if ( displayMode == 1 && pReading )
+		{
+			const StampReferenceGridResult g = PrimaryColumnGrid ( nCol, *pReading );
+			tmWhite = TmDiffuseWhiteNits ( White, Black, g.b10bit, g.is16_235 );
+		}
 		if ( DVD )
 		{
 			tmWhite = getL_EOTF ( 0.50, White, Black, cfg->m_GammaRel, cfg->m_Split, 5, cfg->m_DiffuseL, cfg->m_MasterMinL, cfg->m_MasterMaxL,
@@ -10188,7 +10255,7 @@ GridLumaPage CMeasure::GetGridLumaPage(int displayMode, int nCol) const
 
 GridLumaRows CMeasure::GetGridColorLumaRows(int displayMode, int nCol, const CColor & reading, double refLuma) const
 {
-	return GetGridColorLumaRows ( GetGridLumaPage ( displayMode, nCol ), displayMode, nCol, reading, refLuma );
+	return GetGridColorLumaRows ( GetGridLumaPage ( displayMode, nCol, & reading ), displayMode, nCol, reading, refLuma );
 }
 
 GridLumaRows CMeasure::GetGridColorLumaRows(const GridLumaPage & page, int displayMode, int nCol, const CColor & reading, double refLuma) const
@@ -10279,7 +10346,7 @@ void CMeasure::AppendMeasurements(const CColor & aColor, int isPrimary, int last
 // measure time; legacy behavior). Window Intensity is deliberately NOT
 // modeled - it dims the measured white anchor equally and cancels in the
 // white-relative dE (see the note above TmDiffuseWhiteNits).
-static CColor WireModeledPrimaryReference ( const CMeasure & measure, const ColorXYZ & xyz, const CColorReference & cRef, int idx )
+static CColor WireModeledPrimaryReference ( const CMeasure & measure, const ColorXYZ & xyz, const CColorReference & cRef, int idx, bool b10, bool lim )
 {
 	int mode = GetConfig()->m_GammaOffsetType;
 	if (GetConfig()->m_colorStandard == sRGB) mode = 99;
@@ -10295,8 +10362,6 @@ static CColor WireModeledPrimaryReference ( const CMeasure & measure, const Colo
 		Black = measure.GetGrayScaleBlack();
 	}
 	double gamma = GetConfig()->m_useMeasuredGamma ? GetConfig()->m_GammaAvg : GetConfig()->m_GammaRef;
-	bool b10 = GetConfig()->GetUse10bitLevels();
-	bool lim = GetConfig()->GetRGB16_235();
 
 	const double (*pWire)[3] = ( cRef.m_standard == HDTVa ) ? kHDTVaWireCodes
 							 : ( cRef.m_standard == HDTVb ) ? kHDTVbWireCodes : NULL;
@@ -10350,7 +10415,62 @@ static CColor WireModeledPrimaryReference ( const CMeasure & measure, const Colo
 	return out;
 }
 
+// GetRefPrimary and GetRefSecondary with no reading quantize on the current
+// grid: they serve what belongs to the standard rather than to one reading
+// (the luma weights, detecting a primary, matching a free measure by
+// chromaticity). A caller that judges or draws one stored reading passes it.
 CColor CMeasure::GetRefPrimary(int i) const
+{
+	return GetRefPrimaryOnGrid ( i, GetConfig()->GetUse10bitLevels() != FALSE, GetConfig()->GetRGB16_235() != FALSE );
+}
+
+CColor CMeasure::GetRefSecondary(int i) const
+{
+	return GetRefSecondaryOnGrid ( i, GetConfig()->GetUse10bitLevels() != FALSE, GetConfig()->GetRGB16_235() != FALSE );
+}
+
+// The primaries run does not snap its patches on the configured grid
+// (BuildPrimarySecondaryColors: the fixed HDTVa / HDTVb tables, pure levels,
+// UHDTV3 / UHDTV4 left unquantized), so a reading whose stimulus is exactly
+// that run's patch was quantized by the generator alone, on its stamped wire.
+// Any other reading (a patch-list primary, a free measure kept as a primary)
+// takes the rule's own test. idx 6 is the white patch (the page's white
+// column), driven by the same run. The grid also places HDTVa's 75% white term
+// (WireModeledPrimaryReference): that white is the same run's patch on the
+// same wire.
+StampReferenceGridResult CMeasure::PrimaryReadingGrid(int idx, const CColor & reading) const
+{
+	bool unquantized = false;
+	if ( idx >= 0 && idx < 7 && reading.HasStimulusValue() && reading.HasWireSetup() && reading.GetWireSetup().realDrive )
+	{
+		ColorRGBDisplay run [ 8 ];
+		const_cast<CMeasure *> ( this ) -> BuildPrimarySecondaryColors ( NULL, run );
+		const ColorRGBDisplay s = reading.GetStimulusValue();
+		unquantized = ( s[0] == run[idx][0] && s[1] == run[idx][1] && s[2] == run[idx][2] );
+	}
+	return ReadingReferenceGrid ( & reading, GetConfig()->GetUse10bitLevels() != FALSE, GetConfig()->GetRGB16_235() != FALSE, unquantized );
+}
+
+StampReferenceGridResult CMeasure::PrimaryColumnGrid(int nCol, const CColor & reading) const
+{
+	if ( nCol >= 1 && nCol <= 7 )
+		return PrimaryReadingGrid ( nCol - 1, reading );
+	return ReadingReferenceGrid ( NULL, GetConfig()->GetUse10bitLevels() != FALSE, GetConfig()->GetRGB16_235() != FALSE, false );
+}
+
+CColor CMeasure::GetRefPrimary(int i, const CColor & reading) const
+{
+	const StampReferenceGridResult grid = PrimaryReadingGrid ( i, reading );
+	return GetRefPrimaryOnGrid ( i, grid.b10bit, grid.is16_235 );
+}
+
+CColor CMeasure::GetRefSecondary(int i, const CColor & reading) const
+{
+	const StampReferenceGridResult grid = PrimaryReadingGrid ( i + 3, reading );
+	return GetRefSecondaryOnGrid ( i, grid.b10bit, grid.is16_235 );
+}
+
+CColor CMeasure::GetRefPrimaryOnGrid(int i, bool b10, bool lim) const
 {
 	// UHDTV3/4 pseudo-spaces: the wire carries transport-encoded (BT.2020),
 	// grid-quantized codes; the fully saturated sweep point GetRefSat(i, 1.0)
@@ -10359,7 +10479,7 @@ CColor CMeasure::GetRefPrimary(int i) const
 	// primaries are measured at full level regardless of the bound sweep level.
 	if ( GetColorReference().m_standard == UHDTV3 || GetColorReference().m_standard == UHDTV4 )
 	{
-		CColor ref = GetRefSat(i, 1.0, false, 1.0);
+		CColor ref = GetRefSatOnGrid(i, 1.0, false, 1.0, b10, lim);
 		// HDR-10: GetRefSat returns the sat-grid convention (1.0 = 10000 nits);
 		// primaries consumers expect the diffuse-white-relative convention.
 		// The scale is 10000 / tone-mapped white (= the legacy 105.95640 with
@@ -10367,7 +10487,9 @@ CColor CMeasure::GetRefPrimary(int i) const
 		// RefWhite = YWhite / tmWhite without the sat grid's YWhite rescale.
 		if ( GetConfig()->m_GammaOffsetType == 5 )
 		{
-			double s = GetHDRRefScale();
+			// on this reference's grid, so it pairs with the diffuse white
+			// GetPrimaryDENorm evaluates for the same reading
+			double s = GetHDRRefScaleOnGrid ( b10, lim );
 			ref.SetX(ref.GetX() * s);
 			ref.SetY(ref.GetY() * s);
 			ref.SetZ(ref.GetZ() * s);
@@ -10379,13 +10501,13 @@ CColor CMeasure::GetRefPrimary(int i) const
 	switch ( i )
 	{
 		case 0:	// red
-			return WireModeledPrimaryReference ( *this, ColorXYZ(cRef.GetRed()), cRef, 0 );
+			return WireModeledPrimaryReference ( *this, ColorXYZ(cRef.GetRed()), cRef, 0, b10, lim );
 
 		case 1:	// green
-			return WireModeledPrimaryReference ( *this, ColorXYZ(cRef.GetGreen()), cRef, 1 );
+			return WireModeledPrimaryReference ( *this, ColorXYZ(cRef.GetGreen()), cRef, 1, b10, lim );
 
 		case 2:	// blue
-			return WireModeledPrimaryReference ( *this, ColorXYZ(cRef.GetBlue()), cRef, 2 );
+			return WireModeledPrimaryReference ( *this, ColorXYZ(cRef.GetBlue()), cRef, 2, b10, lim );
 	}
 
 	// Cannot execute this if "i" is OK.
@@ -10393,17 +10515,19 @@ CColor CMeasure::GetRefPrimary(int i) const
 	return noDataColor;
 }
 
-CColor CMeasure::GetRefSecondary(int i) const
+CColor CMeasure::GetRefSecondaryOnGrid(int i, bool b10, bool lim) const
 {
 	// UHDTV3/4: model the wire via the fully saturated sweep point - see
 	// GetRefPrimary.
 	if ( GetColorReference().m_standard == UHDTV3 || GetColorReference().m_standard == UHDTV4 )
 	{
-		CColor ref = GetRefSat(i + 3, 1.0, false, 1.0);
+		CColor ref = GetRefSatOnGrid(i + 3, 1.0, false, 1.0, b10, lim);
 		// HDR-10 convention rescale - see GetRefPrimary.
 		if ( GetConfig()->m_GammaOffsetType == 5 )
 		{
-			double s = GetHDRRefScale();
+			// on this reference's grid, so it pairs with the diffuse white
+			// GetPrimaryDENorm evaluates for the same reading
+			double s = GetHDRRefScaleOnGrid ( b10, lim );
 			ref.SetX(ref.GetX() * s);
 			ref.SetY(ref.GetY() * s);
 			ref.SetZ(ref.GetZ() * s);
@@ -10415,13 +10539,13 @@ CColor CMeasure::GetRefSecondary(int i) const
 	switch ( i )
 	{
 		case 0:	// Yellow
-			return WireModeledPrimaryReference ( *this, ColorXYZ(cRef.GetYellow()), cRef, 3 );
+			return WireModeledPrimaryReference ( *this, ColorXYZ(cRef.GetYellow()), cRef, 3, b10, lim );
 
 		case 1:	// Cyan
-			return WireModeledPrimaryReference ( *this, ColorXYZ(cRef.GetCyan()), cRef, 4 );
+			return WireModeledPrimaryReference ( *this, ColorXYZ(cRef.GetCyan()), cRef, 4, b10, lim );
 
 		case 2:	// Magenta
-			return WireModeledPrimaryReference ( *this, ColorXYZ(cRef.GetMagenta()), cRef, 5 );
+			return WireModeledPrimaryReference ( *this, ColorXYZ(cRef.GetMagenta()), cRef, 5, b10, lim );
 	}
 
 	// Cannot execute this if "i" is OK.
@@ -10537,7 +10661,52 @@ FreeMeasureReference CMeasure::GetFreeMeasureReference ( const CColor & aReading
 	return out;
 }
 
+const CColor * CMeasure::SatRatioReading(int hue, double sat_ratio, double stimLevel) const
+{
+	const int size = GetSaturationSize();
+	if ( hue < 0 || hue > 5 || size < 2 )
+		return NULL;
+	// A slot only when the ratio is exactly slot j's, as every sweep page
+	// computes it; any other ratio names no reading.
+	int slot = -1;
+	for ( int j = 0; j < size; j++ )
+	{
+		if ( (double) j / (double) ( size - 1 ) == sat_ratio )
+		{
+			slot = j;
+			break;
+		}
+	}
+	if ( slot < 0 )
+		return NULL;
+	if ( stimLevel == m_activeSatLevel )
+	{
+		const CArray<CColor,CColor> & a = SatArray ( hue );
+		return ( slot < a.GetSize() ) ? & a [ slot ] : NULL;
+	}
+	for ( size_t k = 0; k < m_satLevelStore.size(); k++ )
+	{
+		if ( m_satLevelStore[k].stimLevel == stimLevel )
+			return ( slot < (int) m_satLevelStore[k].sat[hue].size() ) ? & m_satLevelStore[k].sat[hue][slot] : NULL;
+	}
+	return NULL;
+}
+
+// The reference of saturation step sat_ratio of hue i at stimLevel, quantized
+// on the grid of the reading stored for that step when its stamp proves one
+// (ReadingReferenceGrid, StampReference.h: the sweep snaps every patch on the
+// configured grid, GenerateSaturationColors), else on the current setting.
 CColor CMeasure::GetRefSat(int i, double sat_ratio, bool special, double stimLevel) const
+{
+	if ( stimLevel < 0.0 )
+		stimLevel = m_activeSatLevel;	// default: track the bound sweep level
+	const StampReferenceGridResult grid = ReadingReferenceGrid ( SatRatioReading ( i, sat_ratio, stimLevel ),
+																 GetConfig()->GetUse10bitLevels() != FALSE,
+																 GetConfig()->GetRGB16_235() != FALSE, false );
+	return GetRefSatOnGrid ( i, sat_ratio, special, stimLevel, grid.b10bit, grid.is16_235 );
+}
+
+CColor CMeasure::GetRefSatOnGrid(int i, double sat_ratio, bool special, double stimLevel, bool b10, bool lim) const
 {
 	CColor	refColor;
 
@@ -10610,9 +10779,9 @@ CColor CMeasure::GetRefSat(int i, double sat_ratio, bool special, double stimLev
 		else
 		{
 			if ( i < 3 )
-				refColor = GetRefPrimary(i);
+				refColor = GetRefPrimaryOnGrid(i, b10, lim);
 			else
-				refColor = GetRefSecondary(i-3);
+				refColor = GetRefSecondaryOnGrid(i-3, b10, lim);
 		}
 	}
 	else
@@ -10657,7 +10826,9 @@ CColor CMeasure::GetRefSat(int i, double sat_ratio, bool special, double stimLev
 	CColor Black = CMeasure::GetGrayScaleBlack();
     double gamma=GetConfig()->m_useMeasuredGamma?(GetConfig()->m_GammaAvg):(GetConfig()->m_GammaRef);
 
-	double tmWhite = TmDiffuseWhiteNits(White, Black);
+	// The 100% step's luminance is the primary's share of the diffuse-white
+	// code, which lands on this reference's grid.
+	double tmWhite = TmDiffuseWhiteNits(White, Black, b10, lim);
 
 	// 100%-saturation luma convention for the analog (unquantized) HDR-10
 	// reference. Full-stimulus only: at reduced stimLevel the quantize gate
@@ -10690,8 +10861,6 @@ CColor CMeasure::GetRefSat(int i, double sat_ratio, bool special, double stimLev
 
 	double r=rgb[0],g=rgb[1],b=rgb[2];
 	double qr,qg,qb;
-	bool b10 = GetConfig()->GetUse10bitLevels();
-	bool lim = GetConfig()->GetRGB16_235();
 
 	if (stimLevel < 1.0 || sat_ratio < 1 || (sat_ratio == 1 && (GetConfig()->m_GammaOffsetType != 5 || GetConfig()->m_colorStandard == UHDTV3 || GetConfig()->m_colorStandard == UHDTV4)) ) // adjust references locations for difference between target gamma and 2.2
 	{
@@ -10748,6 +10917,19 @@ CColor CMeasure::GetRefSat(int i, double sat_ratio, bool special, double stimLev
 }
 
 ColorRGB RGB[MAX_USER_CC_PATCH_SIZE];
+
+const CColor * CMeasure::CC24ShownReading(int i) const
+{
+	// GetCC24Sat's choice without its pre-3.3.0 prompt: the live array during a
+	// run and for a pre-3.3.0 file, else the active set's band of the master.
+	// Both are indexed by slot (MCD's display order is undone on store).
+	if ( i < 0 )
+		return NULL;
+	if ( m_binMeasure || m_bpreV10 > 0 )
+		return ( i < m_cc24SatMeasureArray.GetSize() ) ? & m_cc24SatMeasureArray[i] : NULL;
+	const int j = i + CC24MasterBandBase ( GetConfig()->m_CCMode );
+	return ( j < m_cc24SatMeasureArray_master.GetSize() ) ? & m_cc24SatMeasureArray_master[j] : NULL;
+}
 
 void CMeasure::GetRefCC24Sat(int i, CColor& ccRef) const
 {
@@ -11194,8 +11376,12 @@ void CMeasure::GetRefCC24Sat(int i, CColor& ccRef) const
 		if (b < 0.) b = 0.;
 
 		double qr,qg,qb;
-		bool b10 = GetConfig()->GetUse10bitLevels();
-		bool lim = GetConfig()->GetRGB16_235();
+		// The grid slot i's shown reading went out on when its stamp proves it
+		// (ReadingReferenceGrid, StampReference.h), else the current setting.
+		const StampReferenceGridResult grid = ReadingReferenceGrid ( CC24ShownReading ( i ), GetConfig()->GetUse10bitLevels() != FALSE,
+																	 GetConfig()->GetRGB16_235() != FALSE, false );
+		bool b10 = grid.b10bit;
+		bool lim = grid.is16_235;
 		// EXTENDED (whiter-than-white) sets: extrapolate the SDR reference EOTF past
 		// 100% instead of pinning the reference to flat white. Assumes the device
 		// tracks its curve through super-white (LG-style panels); a reference monitor
