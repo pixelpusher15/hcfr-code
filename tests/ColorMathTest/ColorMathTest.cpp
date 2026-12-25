@@ -16370,6 +16370,152 @@ static void RunT91()
     T91Grid::CheckEveryStep();
 }
 
+// T92: the signal flag (StampReference.h, StampSignalCompare). A reading is
+// flagged DIFFERS only when its stamp is known (realDrive, 8 or 10 bits, a
+// full or limited range, codes recorded) and the grid it is judged on is the
+// stamp's and not the current setting's; a stamp that says nothing usable is
+// UNKNOWN, never flagged. Pure decisions: exact enum comparisons.
+namespace T92Signal
+{
+    using T91Grid::Grid;
+    using T91Grid::kGrids;
+
+    static const char* Name(StampSignalCompare s)
+    {
+        return s == STAMP_SIGNAL_DIFFERS ? "DIFFERS" : (s == STAMP_SIGNAL_SAME ? "SAME" : "UNKNOWN");
+    }
+
+    static void Expect(StampSignalCompare got, StampSignalCompare want, const char* what, const char* stamp, const char* current)
+    {
+        if (got != want)
+            Fail("T92 %s: stamp %s, current %s: got %s, want %s", what, stamp, current, Name(got), Name(want));
+    }
+
+    // Every stamped bit/range pair against every current setting: the wire
+    // carried exactly the stimulus, so the reading is judged on the stamp's
+    // grid and is flagged exactly when that grid is not the current one.
+    static void CheckPairs()
+    {
+        const int steps[3] = { 1, 109, 218 };
+        for (int g = 0; g < 4; g++)
+        {
+            for (int n = 0; n < 3; n++)
+            {
+                const double stim[3] = { T91Grid::SweepPercent(kGrids[g], steps[n]),
+                                         T91Grid::SweepPercent(kGrids[g], steps[n] / 2),
+                                         0.0 };
+                const CColorWireSetup w = T91Grid::StampOn(kGrids[g], stim);
+                const CColor reading = T91Grid::Reading(stim, &w);
+                const StampSignal sig = StampSignalOf(&w);
+                if (!sig.known || sig.bits != kGrids[g].bits || sig.limited != kGrids[g].lim)
+                    Fail("T92 StampSignalOf %s: known %d bits %d limited %d", kGrids[g].name, (int)sig.known, sig.bits, (int)sig.limited);
+                for (int c = 0; c < 4; c++)
+                {
+                    const StampSignalCompare want = (g == c) ? STAMP_SIGNAL_SAME : STAMP_SIGNAL_DIFFERS;
+                    Expect(CompareStampSignal(&w, stim, kGrids[c].b10, kGrids[c].lim, false), want,
+                           "pair", kGrids[g].name, kGrids[c].name);
+                    Expect(CompareStampSignal(&w, stim, kGrids[c].b10, kGrids[c].lim, true), want,
+                           "pair, sent unquantized", kGrids[g].name, kGrids[c].name);
+                    Expect(ReadingSignalCompare(&reading, kGrids[c].b10, kGrids[c].lim, false), want,
+                           "pair, stored reading", kGrids[g].name, kGrids[c].name);
+                }
+            }
+        }
+    }
+
+    // Stamps that say nothing usable about the wire, under every current
+    // setting (three of which differ from the stamp's 8-bit limited).
+    static void CheckUnknown()
+    {
+        const Grid& g = kGrids[0];
+        const double stim[3] = { T91Grid::SweepPercent(g, 109), T91Grid::SweepPercent(g, 54), 0.0 };
+        const CColorWireSetup good = T91Grid::StampOn(g, stim);
+        struct Bad { CColorWireSetup w; const char* name; };
+        Bad bad[8];
+        for (int k = 0; k < 8; k++)
+            bad[k].w = good;
+        bad[0].w.realDrive = false;                     bad[0].name = "realDrive false (not displayed)";
+        bad[1].w.encodingRange = WIRE_RANGE_UNKNOWN;    bad[1].name = "unknown range";
+        bad[2].w.wireBits = 0;                          bad[2].name = "wireBits 0";
+        bad[3].w.wireBits = 9;                          bad[3].name = "wireBits 9";
+        bad[4].w.wireBits = 12;                         bad[4].name = "wireBits 12";
+        bad[5].w.wireBits = 16;                         bad[5].name = "wireBits 16";
+        bad[6].w.wireCode[1] = -1;                      bad[6].name = "codes not recorded";
+        bad[7].w.encodingRange = 2;                     bad[7].name = "range out of the enum";
+        for (int c = 0; c < 4; c++)
+        {
+            const bool b10 = kGrids[c].b10, lim = kGrids[c].lim;
+            Expect(CompareStampSignal(NULL, stim, b10, lim, false), STAMP_SIGNAL_UNKNOWN, "no stamp", "none", kGrids[c].name);
+            Expect(CompareStampSignal(&good, NULL, b10, lim, false), STAMP_SIGNAL_UNKNOWN, "no stimulus", g.name, kGrids[c].name);
+            const CColor unstamped = T91Grid::Reading(stim, NULL);
+            Expect(ReadingSignalCompare(&unstamped, b10, lim, false), STAMP_SIGNAL_UNKNOWN, "unstamped reading", "none", kGrids[c].name);
+            Expect(ReadingSignalCompare(NULL, b10, lim, false), STAMP_SIGNAL_UNKNOWN, "no reading", "none", kGrids[c].name);
+            for (int k = 0; k < 8; k++)
+            {
+                Expect(CompareStampSignal(&bad[k].w, stim, b10, lim, false), STAMP_SIGNAL_UNKNOWN, bad[k].name, g.name, kGrids[c].name);
+                Expect(CompareStampSignal(&bad[k].w, stim, b10, lim, true), STAMP_SIGNAL_UNKNOWN, bad[k].name, g.name, kGrids[c].name);
+                const CColor reading = T91Grid::Reading(stim, &bad[k].w);
+                Expect(ReadingSignalCompare(&reading, b10, lim, false), STAMP_SIGNAL_UNKNOWN, bad[k].name, g.name, kGrids[c].name);
+            }
+        }
+        for (int k = 0; k < 8; k++)
+            if (StampSignalOf(&bad[k].w).known)
+                Fail("T92 StampSignalOf %s: known", bad[k].name);
+        if (StampSignalOf(NULL).known)
+            Fail("T92 StampSignalOf NULL: known");
+    }
+
+    // PGenerator under a 10-bit setting with 8-bit codes on the wire: the run
+    // quantized its patch on the 10-bit limited grid and the generator
+    // re-rounded it to 8 bits. The reading is judged on the current setting
+    // and a new measurement would go out the same way: not flagged. A patch the
+    // run sent unquantized (a primaries run patch) is judged on the stamp's
+    // 8-bit grid: flagged while the setting says 10-bit.
+    static void CheckPGenerator()
+    {
+        const Grid& g8 = kGrids[0];
+        const Grid& g10 = kGrids[2];
+        const double stim[3] = { T91Grid::SweepPercent(g10, 437), T91Grid::SweepPercent(g10, 441), 0.0 };
+        const CColorWireSetup w = T91Grid::StampOn(g8, stim);
+        Expect(CompareStampSignal(&w, stim, true, true, false), STAMP_SIGNAL_SAME,
+               "PGenerator, run quantized on the current grid", g8.name, g10.name);
+        Expect(CompareStampSignal(&w, stim, true, true, true), STAMP_SIGNAL_DIFFERS,
+               "PGenerator, patch sent unquantized", g8.name, g10.name);
+        Expect(CompareStampSignal(&w, stim, false, true, false), STAMP_SIGNAL_SAME,
+               "PGenerator, setting moved to the wire's depth", g8.name, g8.name);
+        Expect(CompareStampSignal(&w, stim, false, true, true), STAMP_SIGNAL_SAME,
+               "PGenerator, setting moved to the wire's depth, unquantized", g8.name, g8.name);
+    }
+
+    // A grid the caller resolved (ReadingSignalOnGrid): the flag follows it.
+    static void CheckGivenGrid()
+    {
+        const Grid& g = kGrids[1];
+        const double stim[3] = { T91Grid::SweepPercent(g, 100), 0.0, 0.0 };
+        const CColorWireSetup w = T91Grid::StampOn(g, stim);
+        const CColor reading = T91Grid::Reading(stim, &w);
+        const CColor unstamped = T91Grid::Reading(stim, NULL);
+        StampReferenceGridResult stampGrid;
+        stampGrid.b10bit = false; stampGrid.is16_235 = false; stampGrid.fromStamp = true;
+        StampReferenceGridResult currentGrid;
+        currentGrid.b10bit = true; currentGrid.is16_235 = true; currentGrid.fromStamp = false;
+        Expect(ReadingSignalOnGrid(&reading, stampGrid, true, true), STAMP_SIGNAL_DIFFERS, "given stamp grid", g.name, "10-bit limited");
+        Expect(ReadingSignalOnGrid(&reading, stampGrid, false, false), STAMP_SIGNAL_SAME, "given stamp grid", g.name, g.name);
+        Expect(ReadingSignalOnGrid(&reading, currentGrid, true, true), STAMP_SIGNAL_SAME, "given current grid", g.name, "10-bit limited");
+        Expect(ReadingSignalOnGrid(&unstamped, stampGrid, true, true), STAMP_SIGNAL_UNKNOWN, "given grid, unstamped", "none", "10-bit limited");
+        Expect(ReadingSignalOnGrid(NULL, stampGrid, true, true), STAMP_SIGNAL_UNKNOWN, "given grid, no reading", "none", "10-bit limited");
+    }
+}
+
+static void RunT92()
+{
+    printf("T92 a reading is flagged when it is judged on a signal other than the current setting...\n");
+    T92Signal::CheckPairs();
+    T92Signal::CheckUnknown();
+    T92Signal::CheckPGenerator();
+    T92Signal::CheckGivenGrid();
+}
+
 int main(int argc, char* argv[])
 {
     const char* mode = (argc > 1) ? argv[1] : "verify";
@@ -16434,6 +16580,7 @@ int main(int argc, char* argv[])
     RunT71();
     RunT72();
     RunT91();
+    RunT92();
 
     if (g_failures)
     {

@@ -291,3 +291,61 @@ StampReferenceGridResult ReadingReferenceGrid ( const CColor * pReading, bool cu
 	const double stimulus[3] = { s[0], s[1], s[2] };
 	return StampReferenceGrid ( & setup, stimulus, currentB10bit, currentIs16_235, stimulusUnquantized );
 }
+
+StampSignal StampSignalOf ( const CColorWireSetup * pSetup )
+{
+	StampSignal s;
+	s.known = false;
+	s.bits = 0;
+	s.limited = false;
+	if ( pSetup == NULL || ! pSetup->realDrive )
+		return s;
+	if ( ! ( pSetup->wireBits == 8 || pSetup->wireBits == 10 ) )
+		return s;
+	if ( ! ( pSetup->encodingRange == WIRE_RANGE_FULL || pSetup->encodingRange == WIRE_RANGE_LIMITED ) )
+		return s;
+	if ( pSetup->wireCode[0] < 0 || pSetup->wireCode[1] < 0 || pSetup->wireCode[2] < 0 )
+		return s;
+	s.known = true;
+	s.bits = pSetup->wireBits;
+	s.limited = ( pSetup->encodingRange == WIRE_RANGE_LIMITED );
+	return s;
+}
+
+// The flag from a known signal and the grid the reading is judged on: only a
+// grid taken from the stamp can differ from the current setting.
+static StampSignalCompare SignalCompareOnGrid ( const StampSignal & signal, const StampReferenceGridResult & grid,
+												bool currentB10bit, bool currentIs16_235 )
+{
+	if ( ! signal.known )
+		return STAMP_SIGNAL_UNKNOWN;
+	if ( grid.fromStamp && ( grid.b10bit != currentB10bit || grid.is16_235 != currentIs16_235 ) )
+		return STAMP_SIGNAL_DIFFERS;
+	return STAMP_SIGNAL_SAME;
+}
+
+StampSignalCompare CompareStampSignal ( const CColorWireSetup * pSetup, const double * pStimulus,
+										bool currentB10bit, bool currentIs16_235, bool stimulusUnquantized )
+{
+	if ( pSetup == NULL || pStimulus == NULL )
+		return STAMP_SIGNAL_UNKNOWN;
+	return SignalCompareOnGrid ( StampSignalOf ( pSetup ),
+								 StampReferenceGrid ( pSetup, pStimulus, currentB10bit, currentIs16_235, stimulusUnquantized ),
+								 currentB10bit, currentIs16_235 );
+}
+
+StampSignalCompare ReadingSignalOnGrid ( const CColor * pReading, const StampReferenceGridResult & grid,
+										 bool currentB10bit, bool currentIs16_235 )
+{
+	if ( pReading == NULL || ! pReading->isValid () || ! pReading->HasWireSetup () || ! pReading->HasStimulusValue () )
+		return STAMP_SIGNAL_UNKNOWN;
+	const CColorWireSetup setup = pReading->GetWireSetup ();
+	return SignalCompareOnGrid ( StampSignalOf ( & setup ), grid, currentB10bit, currentIs16_235 );
+}
+
+StampSignalCompare ReadingSignalCompare ( const CColor * pReading, bool currentB10bit, bool currentIs16_235,
+										  bool stimulusUnquantized )
+{
+	return ReadingSignalOnGrid ( pReading, ReadingReferenceGrid ( pReading, currentB10bit, currentIs16_235, stimulusUnquantized ),
+								 currentB10bit, currentIs16_235 );
+}

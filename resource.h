@@ -2328,6 +2328,13 @@
 #define IDS_PGEN_ADDR_NOANSWER           60307
 #define IDS_PGEN_LIMITED_RANGE           60308
 #define IDS_PGEN_LIMITED_ROW             60309
+// The signal flag (CMainView::SignalFlagNote):
+#define IDS_SIGNALFLAG_SIGNAL            60318
+#define IDS_SIGNALFLAG_FULL              60319
+#define IDS_SIGNALFLAG_LIMITED           60320
+#define IDS_SIGNALFLAG_NOTE_ONE          60321
+#define IDS_SIGNALFLAG_NOTE_MANY         60322
+#define IDS_SIGNALFLAG_NOTE_MIXED        60323
 #define IDC_PROFILE_PANE                1558
 #define IDC_COMBO_DE_TOLERANCE          1549
 #define IDC_COMBO_UPDATE_RING           1550

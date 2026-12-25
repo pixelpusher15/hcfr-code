@@ -34,6 +34,8 @@ public:
 public:
 	// Feed the verbose summary string; it is split into display segments.
 	void SetSegmentedText(LPCTSTR lpszText);
+	// The text last fed (SetSegmentedText), as given.
+	CString GetSegmentedText() const { return m_strText; }
 
 	// Height (px) the band needs so the DPI-scaled chip text is not clipped:
 	// the scaled text height plus fixed, modest padding -- so the band tracks
