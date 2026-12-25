@@ -3812,7 +3812,8 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 					int satsize=GetDocument()->GetMeasure()->GetSaturationSize();
 					if ( isHDR && m_displayMode == 1 )
 					{
-						PrimaryDENorm pn = GetDocument()->GetMeasure()->GetPrimaryDENorm(YWhite, nCol);
+						// the cell's own reading: its diffuse white on its reference's grid
+						PrimaryDENorm pn = GetDocument()->GetMeasure()->GetPrimaryDENorm(YWhite, nCol, aMeasure);
 						YWhite = pn.yWhite;
 						RefWhite = pn.refWhite;
 					}
@@ -3864,7 +3865,10 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 					// (CMeasure::IsDEWhiteFree, DEItpSpendYWhite); every other
 					// formula and mode: exactly the whites above.
 					const bool bItpWhiteFree = GetDocument()->GetMeasure()->IsDEWhiteFree ( DEItpKindForDisplayMode ( m_displayMode, false ), nCol, true );
-					const double sItp = GetDocument()->GetMeasure()->GetHDRRefScale();
+					// The primaries page pairs the spend with the cell's reading's grid,
+					// as its reference and whites above.
+					const double sItp = ( isHDR && m_displayMode == 1 ) ? GetDocument()->GetMeasure()->GetPrimaryHDRRefScale ( nCol, aMeasure )
+																	  : GetDocument()->GetMeasure()->GetHDRRefScale();
 					str.Format("%.1f",aMeasure.GetDeltaE ( DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight ) );
 					dE=aMeasure.GetDeltaE ( DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight );
 					dL=aMeasure.GetDeltaLCH ( DEItpSpendYWhite ( bItpWhiteFree, sItp, YWhite ), aReference, DEItpSpendYWhiteRef ( bItpWhiteFree, sItp, RefWhite ), bRef, GetConfig()->m_dE_form, false, GetConfig()->m_GammaOffsetType == 5?3:GetConfig()->gw_Weight, dC, dH );
@@ -4060,6 +4064,11 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 						RefLuma [ 4 ] = GetDocument()->GetMeasure()->GetRefSecondary(1).GetLuminance();
 						RefLuma [ 5 ] = GetDocument()->GetMeasure()->GetRefSecondary(2).GetLuminance();
 						RefLuma [ 6 ] = 1.0;
+						// The column's own reading (aMeasure) is judged on its stamped grid.
+						if ( nCol >= 1 && nCol <= 3 )
+							RefLuma [ nCol - 1 ] = GetDocument()->GetMeasure()->GetRefPrimary(nCol - 1, aMeasure).GetLuminance();
+						else if ( nCol >= 4 && nCol <= 6 )
+							RefLuma [ nCol - 1 ] = GetDocument()->GetMeasure()->GetRefSecondary(nCol - 4, aMeasure).GetLuminance();
 						break ;
 					// The six saturation sweeps differ only in the GetRefSat hue
 					// index (displayMode 5..10 -> hue 0..5); one arm keeps the HDR
@@ -4115,6 +4124,13 @@ CString CMainView::GetItemText(CColor & aMeasure, double YWhite, CColor & aRefer
 				{
 					bool shiftDiffuse=(abs(GetConfig()->m_DiffuseL-94.0)>0.5);
 					double tmWhite = TmDiffuseWhiteNits(White, Black);
+					// The primaries page: the cell's own reading's diffuse white, on
+					// the grid its reference uses (CMeasure::PrimaryColumnGrid).
+					if ( m_displayMode == 1 )
+					{
+						const StampReferenceGridResult g = GetDocument()->GetMeasure()->PrimaryColumnGrid ( nCol, aMeasure );
+						tmWhite = TmDiffuseWhiteNits(White, Black, g.b10bit, g.is16_235);
+					}
 					if (DVD)
 					{
 						tmWhite = getL_EOTF(0.50, White, Black, GetConfig()->m_GammaRel, GetConfig()->m_Split, 5, GetConfig()->m_DiffuseL, GetConfig()->m_MasterMinL, GetConfig()->m_MasterMaxL, GetConfig()->m_TargetMinL, GetConfig()->m_TargetMaxL,GetConfig()->m_useToneMap, FALSE, GetConfig()->m_TargetSysGamma, GetConfig()->m_BT2390_BS, GetConfig()->m_BT2390_WS, GetConfig()->m_BT2390_WS1) * 100.0;
@@ -4954,7 +4970,7 @@ void CMainView::UpdateGrid()
 					 {
 						const PrimaryPageColumnRead pageRead = PrimaryPageColumnSource ( j, pageChoice[0], pageChoice[1] );
 						aColor = ( pageRead == PRIMARY_PAGE_DEDICATED ) ? GetDocument()->GetMeasure()->GetPrimary(j) : pageSet[0].entries[j].reading;
-						refColor = ( pageRead == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor : GetDocument()->GetMeasure()->GetRefPrimary(j);
+						refColor = ( pageRead == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor : GetDocument()->GetMeasure()->GetRefPrimary(j, aColor);
 						if ( pDataRef )
 							refDocColor = pDataRef->GetMeasure()->GetPrimary(j);
 					 }
@@ -4962,7 +4978,7 @@ void CMainView::UpdateGrid()
 					 {
 						const PrimaryPageColumnRead pageRead = PrimaryPageColumnSource ( j, pageChoice[0], pageChoice[1] );
 						aColor = ( pageRead == PRIMARY_PAGE_DEDICATED ) ? GetDocument()->GetMeasure()->GetSecondary(j-3) : pageSet[1].entries[j].reading;
-						refColor = ( pageRead == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor : GetDocument()->GetMeasure()->GetRefSecondary(j-3);
+						refColor = ( pageRead == PRIMARY_PAGE_LIST_NO_REF ) ? noDataColor : GetDocument()->GetMeasure()->GetRefSecondary(j-3, aColor);
 						if ( pDataRef )
 							refDocColor = pDataRef->GetMeasure()->GetSecondary(j-3);
 					 }
@@ -5363,7 +5379,7 @@ void CMainView::UpdateGrid()
 								m_RefWhite = 1.0;
 								m_dE = 0.0;
 								if ( isHDR && m_displayMode == 1 )
-									m_YWhite = GetDocument()->GetMeasure()->GetPrimaryDENorm ( YWhite, j+1 ).yWhite;
+									m_YWhite = GetDocument()->GetMeasure()->GetPrimaryDENorm ( YWhite, j+1, aColor ).yWhite;
 								else if ( isHDR && m_displayMode == 11 && GetConfig()->GetGeneratorType() == CColorHCFRConfig::enumManual )
 								{
 									// GetItemText's manual-generator (DVD) branch for a user list
