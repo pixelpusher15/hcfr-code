@@ -172,7 +172,7 @@ void CMeterCorrectionPage::ShowHeader()
     if ( m_pSensor != NULL && m_pSensor->HasMeter() )
     {
         CString fmt = LoadStr(IDS_MCP_METER_FMT);
-        text.Format(fmt, m_pSensor->MeterNameText().c_str(), (LPCSTR)m_pSensor->m_SpectralType);
+        text.Format(fmt, m_pSensor->MeterNameText().c_str(), MeterCorrectionStep::ObserverDisplayName(m_pSensor->m_SpectralType));
     }
     SetDlgItemText(IDC_MCP_METER_TEXT, text);
 }

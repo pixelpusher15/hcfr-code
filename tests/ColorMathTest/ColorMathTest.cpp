@@ -16758,6 +16758,41 @@ namespace T93Step
         ExpectInt("(b) unavailable choice", o.choice, CHOICE_NONE);
         ExpectOut("unavailable", o, false, false, PRE_HIDDEN, false, MODE_UNSTATED, NOTE_NONE, MSG_UNAVAILABLE, true);
     }
+    // (c) The observer's display name: the two CIE 2015 entries carry the standard,
+    // every other name is shown as stored, and stored -> shown -> stored returns the
+    // stored name for every name of the driver's list (restated from
+    // Tools/spectro/xspect.c standardObserverDescription).
+    static void CheckObserverNames()
+    {
+        if ( strcmp(ObserverDisplayName("CIE 2015 2 degree observer"), "CIE 2015 2\xB0 (CIE 170-2:2015)") != 0 )
+            Fail("T93 (c) CIE 2015 2 degree display name: got '%s'", ObserverDisplayName("CIE 2015 2 degree observer"));
+        if ( strcmp(ObserverDisplayName("CIE 2015 10 degree observer"), "CIE 2015 10\xB0 (CIE 170-2:2015)") != 0 )
+            Fail("T93 (c) CIE 2015 10 degree display name: got '%s'", ObserverDisplayName("CIE 2015 10 degree observer"));
+        static const char* const stored[] =
+        {
+            "Custom observer", "No observer", "Default",
+            "CIE 1931 2 degree observer", "CIE 1964 10 degree observer",
+            "CIE 2015 2 degree observer", "CIE 2015 10 degree observer",
+            "Stiles & Burch 1955 2 degree observer (aligned)",
+            "", "A name of a later driver",
+        };
+        for ( int i = 0; i < (int)(sizeof(stored) / sizeof(stored[0])); ++i )
+        {
+            const char* shown = ObserverDisplayName(stored[i]);
+            const bool isCie2015 = ( i == 5 || i == 6 );
+            if ( !isCie2015 && strcmp(shown, stored[i]) != 0 )
+                Fail("T93 (c) '%s' must be shown as stored: got '%s'", stored[i], shown);
+            if ( isCie2015 && strcmp(shown, stored[i]) == 0 )
+                Fail("T93 (c) '%s' must be shown with its standard", stored[i]);
+            if ( strcmp(ObserverStoredName(shown), stored[i]) != 0 )
+                Fail("T93 (c) '%s' does not round-trip: got '%s'", stored[i], ObserverStoredName(shown));
+            // A stored name is never mistaken for a display name.
+            if ( strcmp(ObserverStoredName(stored[i]), stored[i]) != 0 )
+                Fail("T93 (c) stored name '%s' changed by ObserverStoredName", stored[i]);
+        }
+        if ( ObserverDisplayName(NULL) != NULL || ObserverStoredName(NULL) != NULL )
+            Fail("T93 (c) NULL must pass through");
+    }
 }
 
 static void RunT93()
@@ -16765,6 +16800,7 @@ static void RunT93()
     printf("T93 the meter correction page's rules...\n");
     T93Step::CheckClassify();
     T93Step::CheckEvaluate();
+    T93Step::CheckObserverNames();
 }
 
 int main(int argc, char* argv[])

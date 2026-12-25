@@ -26,6 +26,7 @@
 #include "stdafx.h"
 #include "ColorHCFR.h"
 #include "ArgyllSensor.h"
+#include "MeterCorrectionStep.h"
 #include "ArchiveExtension.h"
 #include "MeterCalibrationRule.h"
 #include "FailedReadingRule.h"
@@ -2226,7 +2227,7 @@ void CArgyllSensor::FillSpectralTypeCombo(CComboBox& comboToFill)
     comboToFill.ResetContent();
     for (int i(0); i < m_meter->getNumberOfObTypes(); ++i)
     {
-        comboToFill.AddString(m_meter->getObTypeText(i));
+        comboToFill.AddString(MeterCorrectionStep::ObserverDisplayName(m_meter->getObTypeText(i)));
     }
 }
 

@@ -26,6 +26,7 @@
 #include "ColorHCFR.h"
 #include "ArgyllSensor.h"
 #include "ArgyllSensorPropPage.h"
+#include "MeterCorrectionStep.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -106,7 +107,11 @@ void CArgyllSensorPropPage::DoDataExchange(CDataExchange* pDX)
     }
 
     DDX_CBIndex(pDX, IDC_ARGYLLSENSOR_DISPLAYTYPE_COMBO, m_DisplayType);
-    DDX_CBString(pDX, IDC_ARGYLLSENSOR_SPECTRALTYPE_COMBO, m_SpectralType);
+    // The list shows display names; m_SpectralType keeps the stored (driver) name.
+    CString shownObserver(MeterCorrectionStep::ObserverDisplayName(m_SpectralType));
+    DDX_CBString(pDX, IDC_ARGYLLSENSOR_SPECTRALTYPE_COMBO, shownObserver);
+    if (pDX->m_bSaveAndValidate)
+        m_SpectralType = MeterCorrectionStep::ObserverStoredName(shownObserver);
     DDX_CBIndex(pDX, IDC_ARGYLLSENSOR_INTTIME_COMBO, m_intTime);
 	DDX_CBIndex(pDX, IDC_ARGYLLSENSOR_READINGTYPE_COMBO, m_ReadingType);
     DDX_Text(pDX, IDC_ARGYLLSENSOR_METER_NAME, m_MeterName);

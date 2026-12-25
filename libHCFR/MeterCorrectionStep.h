@@ -40,6 +40,7 @@
 #ifndef METERCORRECTIONSTEP_H_INCLUDED
 #define METERCORRECTIONSTEP_H_INCLUDED
 
+#include <string.h>
 #include <vector>
 
 namespace MeterCorrectionStep
@@ -309,6 +310,45 @@ namespace MeterCorrectionStep
         else
             o.message = MSG_THC;
         return o;
+    }
+    // The observer's name as the user reads it. The stored value (the meter's INI
+    // key and the document) stays the driver's own text (Tools/spectro/xspect.c,
+    // standardObserverDescription), so an older build and an older file still match
+    // by name; only the two CIE 2015 entries are shown differently, with the
+    // standard that defines them (CIE 170-2:2015). \xB0 is the degree sign in the
+    // ANSI code page of all five languages. A name with no entry is shown as stored.
+    struct ObserverNamePair { const char* stored; const char* shown; };
+    inline const ObserverNamePair* ObserverNamePairs(int& count)
+    {
+        static const ObserverNamePair pairs[] =
+        {
+            { "CIE 2015 2 degree observer",  "CIE 2015 2\xB0 (CIE 170-2:2015)" },
+            { "CIE 2015 10 degree observer", "CIE 2015 10\xB0 (CIE 170-2:2015)" },
+        };
+        count = (int)(sizeof(pairs) / sizeof(pairs[0]));
+        return pairs;
+    }
+    inline const char* ObserverDisplayName(const char* stored)
+    {
+        int n = 0;
+        const ObserverNamePair* pairs = ObserverNamePairs(n);
+        for ( int i = 0; stored != NULL && i < n; ++i )
+        {
+            if ( strcmp(stored, pairs[i].stored) == 0 )
+                return pairs[i].shown;
+        }
+        return stored;
+    }
+    inline const char* ObserverStoredName(const char* shown)
+    {
+        int n = 0;
+        const ObserverNamePair* pairs = ObserverNamePairs(n);
+        for ( int i = 0; shown != NULL && i < n; ++i )
+        {
+            if ( strcmp(shown, pairs[i].shown) == 0 )
+                return pairs[i].stored;
+        }
+        return shown;
     }
 }
 
