@@ -1435,6 +1435,8 @@
 #define IDS_UNKNOWNGENERATOR2           41670
 #define IDS_INVALIDFILEFORMAT           41671
 #define IDS_THC_NOT_A_MEASUREMENT       60315
+#define IDS_THEME_LIGHT                 60316
+#define IDS_THEME_DARK                  60317
 #define IDS_PRESERVESENSORDATA          41672
 #define IDS_SAVECALDATA                 41673
 #define IDS_CONFIRMSENSORCHANGE         41674
