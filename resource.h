@@ -780,6 +780,7 @@
 #define IDC_PGEN_DOVI_COMBO             1542
 #define IDC_PGEN_10BIT_CHECK            1547
 #define IDC_MADVR_10BIT_CHECK           1548
+#define IDC_MURI_10BIT_CHECK            1584
 #define IDC_DISPLAYTYPE_COMBO           1543
 #define IDC_SIZE_PLUS                   1544
 #define IDC_SIZE_MINUS                  1545
@@ -2349,7 +2350,7 @@
 #define _APS_3D_CONTROLS                     1
 #define _APS_NEXT_RESOURCE_VALUE        1404
 #define _APS_NEXT_COMMAND_VALUE         33121
-#define _APS_NEXT_CONTROL_VALUE         1565
+#define _APS_NEXT_CONTROL_VALUE         1585
 #define _APS_NEXT_SYMED_VALUE           143
 #endif
 #endif

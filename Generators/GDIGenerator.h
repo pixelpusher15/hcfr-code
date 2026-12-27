@@ -59,6 +59,7 @@ public:										// public because of callback
 	int		m_offsetx,m_offsety;
 	BOOL	m_b10bitPGen;
 	BOOL	m_b10bitMadvr;
+	BOOL	m_b10bitMuri;		// SEVEN-G pattern levels (Muri10bitLevels)
 	UINT    m_Intensity;
 	// DVDO AVLab TPG (DISPLAY_DVDO) settings, config-backed like the members above.
 	CString	m_dvdoComPort;		// e.g. "COM5"

@@ -77,6 +77,9 @@ public:
 	CButton m_tenBitCheck;
 	BOOL m_b10bitMadvr;
 	CButton m_tenBitMadvrCheck;
+	BOOL m_b10bitMuri;			// SEVEN-G pattern levels (GDIGenerator/Muri10bitLevels)
+	CButton m_tenBitMuriCheck;
+	void SyncMuri10bitCheck();
 
 	HMONITOR	m_monitorHandle [ 16 ];
 	CGoogleCastWrapper m_GCast;
