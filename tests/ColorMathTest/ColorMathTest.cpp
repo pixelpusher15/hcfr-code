@@ -13021,12 +13021,20 @@ namespace T64Itp
             Fail("T64(k) form 6 (dICtCp) on the Annex 4 pair = %.17g, pinned %.17g (tol 1e-9)", dE6, pinned);
     }
 
-    // (l) Forms 0-6 frozen bit for bit. ColorXYZ::GetDeltaE and GetDeltaLCH
+    // (l) Forms 0-6 frozen. ColorXYZ::GetDeltaE and GetDeltaLCH
     // (dE, dL, dC, dH) over a fixed table - 3 color pairs x 3 color standards
     // (HDTV, UHDTV2, HDTVa) x gray-world weight 0..3 x isGS off/on x forms 0..6
     // = 504 rows - were recorded with %.17g on 83b5fc13, BEFORE form 7 was
-    // added to Color.cpp, and are compared here with == (no tolerance): adding
-    // form 7 must not move any of them.
+    // added to Color.cpp: adding form 7 must not move any of them.
+    //
+    // Compared to a relative 1e-12, not with ==. The values go through the C
+    // runtime's math functions, which are not bit-reproducible across processors:
+    // the table was recorded under x86 emulation on an ARM64 machine, and on an
+    // Intel i7-14700 the same executable returns 36 of the 2016 values (all dH,
+    // forms 3 and 5) up to 18 ulp away, a relative 2.3e-15 at most (measured
+    // 2026-12-27 with one binary run on both machines, both ways round). 1e-12
+    // is about 400 times that and far below what any change to a formula moves.
+    // An exact match passes outright, so a recorded zero must stay a zero.
     struct FrozenPair { double m[3]; double r[3]; double yWhite; double yWhiteRef; };
     static const FrozenPair kFrozenPairs[3] = {
         { { 36.0, 15.0, 190.0 }, { 0.36531539890130624, 0.14608682149256083, 1.9244016031704678 }, 100.0, 1.0 },
@@ -13539,6 +13547,14 @@ namespace T64Itp
         121.08585055271728, 37.732659097269007, 114.71681691862609, 8.836376948879451,
         117.21754917578933, 116.54623114146338, 7.8556869829323386, 9.7579723060361481 };
 
+    static bool FrozenSame(double got, double want)
+    {
+        if (got == want)
+            return true;
+        const double scale = fabs(got) > fabs(want) ? fabs(got) : fabs(want);
+        return fabs(got - want) <= 1e-12 * scale;
+    }
+
     static void CheckForms0to6Frozen()
     {
         const int nRows = 3 * 3 * 4 * 2 * 7;
@@ -13566,8 +13582,8 @@ namespace T64Itp
                                 continue;
                             }
                             const double * want = &kFrozen[row * 4];
-                            if (dE != want[0] || dL != want[1] || dC != want[2] || dH != want[3])
-                                Fail("T64(l) pair %d std %d gw %d isGS %d form %d: (%.17g, %.17g, %.17g, %.17g), recorded (%.17g, %.17g, %.17g, %.17g)",
+                            if (!FrozenSame(dE, want[0]) || !FrozenSame(dL, want[1]) || !FrozenSame(dC, want[2]) || !FrozenSame(dH, want[3]))
+                                Fail("T64(l) pair %d std %d gw %d isGS %d form %d: (%.17g, %.17g, %.17g, %.17g), recorded (%.17g, %.17g, %.17g, %.17g), rel tol 1e-12",
                                      p, s, gw, gs, form, dE, dL, dC, dH, want[0], want[1], want[2], want[3]);
                         }
             }
