@@ -281,7 +281,7 @@ ArgyllMeterWrapper::~ArgyllMeterWrapper()
     }
 }
 
-bool ArgyllMeterWrapper::connectAndStartMeter(std::string& errorDescription, eReadingType readingType, CString SpectralType, bool debugmode, double int_time, bool refresh)
+bool ArgyllMeterWrapper::connectAndStartMeter(std::string& errorDescription, eReadingType readingType, CString SpectralType, bool debugmode, double int_time, bool refresh, bool intTimeNotice)
 {
    inst_code instCode;
    // A start sets the driver's mode, successful or not (getStartCount).
@@ -490,7 +490,7 @@ bool ArgyllMeterWrapper::connectAndStartMeter(std::string& errorDescription, eRe
                 errorDescription = "Couldn't set trigger mode";
                 return false;
             }
-            if (i_time != c_it && debugmode)
+            if (i_time != c_it && debugmode && intTimeNotice)
             {
                 char t [50];
                 if (i_time != 0.0)

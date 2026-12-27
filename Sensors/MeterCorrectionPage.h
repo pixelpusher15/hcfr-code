@@ -64,6 +64,7 @@ protected:
     {
         int     entry;      // installed Display Type entry, or -1
         CString file;       // applied as a file (a browsed one, or an installed ccss that states no mode)
+        CString path;       // the file on disk it is ("" for none): an installed entry's, or the browsed one
         CString label;      // as listed
         CString name;       // as the In force line names it
         int     statedMode; // MeterCorrectionStep::MODE_*
@@ -113,6 +114,9 @@ protected:
     void SelectByData(UINT comboId, int data);
     int  AddSpectralItem(const SpectralItem& item);
     int  AddThcItem(const ThcItem& item);
+    int  FindSpectralByPath(const CString& path) const;
+    CString SpectralBrowseFolder() const;
+    void FitDroppedWidth(UINT comboId);
     bool BuildChoice(ArgyllCorrectionChoice& c, bool forSheet);
     bool ApplyChoice(bool forSheet);
     CString InForceText(int message, int effectiveMode);

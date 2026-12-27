@@ -41,6 +41,7 @@
 #define METERCORRECTIONSTEP_H_INCLUDED
 
 #include <string.h>
+#include <string>
 #include <vector>
 
 namespace MeterCorrectionStep
@@ -349,6 +350,81 @@ namespace MeterCorrectionStep
                 return pairs[i].stored;
         }
         return shown;
+    }
+
+    // Whether two file paths name the same file, for the spectral list: a browsed
+    // file that is an installed entry's file (the Display Type list's path,
+    // inst_disptypesel.path) or a file browsed before selects that item instead
+    // of being listed twice. The caller passes paths it has made absolute
+    // (GetFullPathName, GetLongPathName); the key compares them the way Windows
+    // names files: ASCII letters in either case, slash and backslash alike, a run
+    // of separators as one (a leading UNC double backslash kept), "." segments
+    // dropped, ".." segments resolved (never above the root), a trailing
+    // separator ignored. An empty path names no file and matches nothing.
+    inline std::string PathCompareKey(const char* path)
+    {
+        std::string key;
+        if ( path == NULL || *path == '\0' )
+            return key;
+        std::string s(path);
+        for ( size_t i = 0; i < s.size(); ++i )
+        {
+            if ( s[i] == '/' )
+                s[i] = '\\';
+            else if ( s[i] >= 'A' && s[i] <= 'Z' )
+                s[i] = (char)( s[i] - 'A' + 'a' );
+        }
+        size_t pos = 0;
+        bool unc = false;
+        if ( s.size() >= 2 && s[0] == '\\' && s[1] == '\\' )
+        {
+            key = "\\\\";
+            unc = true;
+            pos = 2;
+        }
+        else if ( s.size() >= 2 && s[1] == ':' )
+        {
+            key = s.substr(0, 2);
+            pos = 2;
+        }
+        std::vector<std::string> parts;
+        while ( pos <= s.size() )
+        {
+            size_t end = s.find('\\', pos);
+            if ( end == std::string::npos )
+                end = s.size();
+            const std::string part = s.substr(pos, end - pos);
+            if ( part == ".." )
+            {
+                if ( !parts.empty() )
+                    parts.pop_back();
+            }
+            else if ( !part.empty() && part != "." )
+                parts.push_back(part);
+            pos = end + 1;
+        }
+        for ( size_t i = 0; i < parts.size(); ++i )
+        {
+            if ( i > 0 || !unc )
+                key += '\\';
+            key += parts[i];
+        }
+        return key;
+    }
+    inline bool SameFilePath(const char* a, const char* b)
+    {
+        const std::string ka = PathCompareKey(a);
+        return !ka.empty() && ka == PathCompareKey(b);
+    }
+    // The first of `paths` that names the same file as `path`, else -1.
+    inline int FindSameFilePath(const std::vector<std::string>& paths, const char* path)
+    {
+        for ( size_t i = 0; i < paths.size(); ++i )
+        {
+            if ( SameFilePath(paths[i].c_str(), path) )
+                return (int)i;
+        }
+        return -1;
     }
 }
 

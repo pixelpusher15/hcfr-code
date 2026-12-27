@@ -25,6 +25,7 @@
 #include "MeterCorrectionPage.h"
 #include "MeterCorrectionStep.h"
 #include "SpectralCorrection.h"
+#include <shlobj.h>
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -43,6 +44,7 @@ namespace
     const char kIniChoice[]   = "CorrectionChoice";
     const char kIniEntry[]    = "SpectralEntry";        // an installed entry, by its text
     const char kIniFile[]     = "SpectralFile";         // a browsed spectral file
+    const char kIniFolder[]   = "SpectralFolder";       // the folder Browse last took a file from
     const char kIniThc[]      = "CorrectionFile";
     const char kIniPre[]      = "CorrectionFileSpectralEntry";
     const char kIniMode[]     = "MeasurementMode";
@@ -62,6 +64,29 @@ namespace
         CString s;
         s.LoadString(id);
         return s;
+    }
+
+    // A path made absolute and long (8.3 names expanded), for SameFilePath; as
+    // given when Windows cannot (GetLongPathName needs the file to exist).
+    std::string FullPathForCompare(const CString& path)
+    {
+        if ( path.IsEmpty() )
+            return std::string();
+        CString p = path;
+        char buf[MAX_PATH * 2];
+        DWORD n = ::GetFullPathName(p, sizeof(buf), buf, NULL);
+        if ( n > 0 && n < sizeof(buf) )
+            p = buf;
+        n = ::GetLongPathName(p, buf, sizeof(buf));
+        if ( n > 0 && n < sizeof(buf) )
+            p = buf;
+        return std::string((LPCSTR)p);
+    }
+
+    bool IsFolder(const CString& path)
+    {
+        const DWORD a = path.IsEmpty() ? INVALID_FILE_ATTRIBUTES : ::GetFileAttributes(path);
+        return a != INVALID_FILE_ATTRIBUTES && ( a & FILE_ATTRIBUTE_DIRECTORY ) != 0;
     }
 }
 
@@ -153,6 +178,7 @@ int CMeterCorrectionPage::AddSpectralItem(const SpectralItem& item)
     CComboBox* pCombo = (CComboBox*)GetDlgItem(IDC_MCP_SPECTRAL_COMBO);
     const int pos = pCombo->AddString(item.label);
     pCombo->SetItemData(pos, (DWORD_PTR)ix);
+    FitDroppedWidth(IDC_MCP_SPECTRAL_COMBO);
     return ix;
 }
 
@@ -163,7 +189,67 @@ int CMeterCorrectionPage::AddThcItem(const ThcItem& item)
     CComboBox* pCombo = (CComboBox*)GetDlgItem(IDC_MCP_THC_COMBO);
     const int pos = pCombo->AddString(item.label);
     pCombo->SetItemData(pos, (DWORD_PTR)ix);
+    FitDroppedWidth(IDC_MCP_THC_COMBO);
     return ix;
+}
+
+// The drop-down list as wide as its longest entry (in the combo's font, with the
+// scroll bar and the borders), never narrower than the control.
+void CMeterCorrectionPage::FitDroppedWidth(UINT comboId)
+{
+    CComboBox* pCombo = (CComboBox*)GetDlgItem(comboId);
+    if ( pCombo == NULL )
+        return;
+    CClientDC dc(pCombo);
+    CFont* pFont = pCombo->GetFont();
+    CFont* pOldFont = ( pFont != NULL ) ? dc.SelectObject(pFont) : NULL;
+    int widest = 0;
+    CString text;
+    for ( int i = 0; i < pCombo->GetCount(); ++i )
+    {
+        pCombo->GetLBText(i, text);
+        const CSize ext = dc.GetTextExtent(text);
+        if ( ext.cx > widest )
+            widest = ext.cx;
+    }
+    if ( pOldFont != NULL )
+        dc.SelectObject(pOldFont);
+    CRect rc;
+    pCombo->GetWindowRect(&rc);
+    const int fit = widest + 2 * ::GetSystemMetrics(SM_CXEDGE) + ::GetSystemMetrics(SM_CXVSCROLL) + 8;
+    pCombo->SetDroppedWidth(fit > rc.Width() ? fit : rc.Width());
+}
+
+// The spectral item that is the file at `path` (an installed entry's file or a
+// file browsed before; MeterCorrectionStep::SameFilePath), else -1.
+int CMeterCorrectionPage::FindSpectralByPath(const CString& path) const
+{
+    std::vector<std::string> listed;
+    for ( size_t i = 0; i < m_spectral.size(); ++i )
+        listed.push_back(FullPathForCompare(m_spectral[i].path));
+    return FindSameFilePath(listed, FullPathForCompare(path).c_str());
+}
+
+// Where the spectral Browse opens: the folder it last took a file from (per
+// meter, with the other keys), else the user's Documents folder.
+CString CMeterCorrectionPage::SpectralBrowseFolder() const
+{
+    CString folder;
+    if ( m_pSensor != NULL && m_pSensor->HasMeter() )
+    {
+        const std::string meter = m_pSensor->MeterNameText();
+        folder = GetConfig()->GetProfileString(meter.c_str(), kIniFolder, "");
+    }
+    if ( !IsFolder(folder) )
+    {
+        char docs[MAX_PATH];
+        folder = SUCCEEDED(::SHGetFolderPath(NULL, CSIDL_PERSONAL, NULL, SHGFP_TYPE_CURRENT, docs)) ? docs : "";
+        if ( !IsFolder(folder) )
+            folder.Empty();
+    }
+    if ( !folder.IsEmpty() && folder.Right(1) != "\\" && folder.Right(1) != "/" )
+        folder += "\\";
+    return folder;
 }
 
 void CMeterCorrectionPage::ShowHeader()
@@ -222,6 +308,7 @@ void CMeterCorrectionPage::LoadLists()
                 continue;
             SpectralItem item;
             item.entry = (int)i;
+            item.path = entries[i].path.c_str();
             item.name = text;
             item.statedMode = cls.statedMode[i];
             item.inUse = false;
@@ -289,6 +376,10 @@ void CMeterCorrectionPage::LoadLists()
     GetDlgItem(IDC_MCP_MODE_NOTE)->ShowWindow(( split || single ) ? SW_SHOW : SW_HIDE);
     if ( single )
         SetDlgItemText(IDC_MCP_MODE_GROUP, LoadStr(IDS_MCP_DISPTYPE_GROUP));
+
+    FitDroppedWidth(IDC_MCP_SPECTRAL_COMBO);
+    FitDroppedWidth(IDC_MCP_THC_COMBO);
+    FitDroppedWidth(IDC_MCP_PRE_COMBO);
 }
 
 // The sheet: the page opens on the correction the sensor has.
@@ -324,6 +415,7 @@ void CMeterCorrectionPage::LoadStateFromSensor()
             SpectralItem item;
             item.entry = -1;
             item.file = path;
+            item.path = path;
             item.name = FileNameOf(path);
             item.label.Format(LoadStr(IDS_MCP_BROWSED_FMT), (LPCSTR)item.name);
             CString display, why;
@@ -420,6 +512,8 @@ void CMeterCorrectionPage::LoadStateFromIni()
         if ( m_spectral[i].name == entryText )
             spectral = (int)i;
     if ( spectral < 0 && !file.IsEmpty() )
+        spectral = FindSpectralByPath(file);
+    if ( spectral < 0 && !file.IsEmpty() )
     {
         CString display, why;
         int stated = MODE_UNSTATED;
@@ -428,6 +522,7 @@ void CMeterCorrectionPage::LoadStateFromIni()
             SpectralItem item;
             item.entry = -1;
             item.file = file;
+            item.path = file;
             item.name = FileNameOf(file);
             item.label.Format(LoadStr(IDS_MCP_BROWSED_FMT), (LPCSTR)item.name);
             item.statedMode = stated;
@@ -761,6 +856,7 @@ BOOL CMeterCorrectionPage::OnSetActive()
         // list read below is the one it measures with.
         {
             CWaitCursor wait;
+            CArgyllSensor::QuietStartScope quiet(m_pSensor);
             m_pSensor->BeginConfigure();
             m_begun = true;
             m_finished = false;
@@ -795,6 +891,8 @@ BOOL CMeterCorrectionPage::OnWizardFinish()
     // No meter: the document gets the sensor as it is, as from the meter page.
     if ( m_pSensor->HasMeter() )
     {
+        // The wizard's starts show no "Integration time set" box (QuietStartScope).
+        CArgyllSensor::QuietStartScope quiet(m_pSensor);
         if ( !ApplyChoice(false) )
         {
             // Nothing half done stays: back to the state the page opened on, with the
@@ -887,25 +985,46 @@ void CMeterCorrectionPage::OnSelchangeThc()
 void CMeterCorrectionPage::OnBrowseSpectral()
 {
     CString filter = LoadStr(IDS_SPECTRAL_FILEFILTER);
-    CFileDialog dlg(TRUE, "ccss", NULL, OFN_HIDEREADONLY | OFN_FILEMUSTEXIST, filter, this);
+    // The folder is named in lpstrFile as well as in lpstrInitialDir, as
+    // COneDeviceSensor::SaveCalibrationFile does: lpstrInitialDir alone can lose
+    // to the shell's last visited folder.
+    const CString folder = SpectralBrowseFolder();
+    CFileDialog dlg(TRUE, "ccss", folder.IsEmpty() ? NULL : (LPCSTR)folder, OFN_HIDEREADONLY | OFN_FILEMUSTEXIST, filter, this);
+    if ( !folder.IsEmpty() )
+        dlg.m_ofn.lpstrInitialDir = (LPCSTR)folder;
     if ( dlg.DoModal() != IDOK )
         return;
     const CString path = dlg.GetPathName();
-    CString display, why;
-    int stated = MODE_UNSTATED;
-    if ( !CArgyllSensor::PeekSpectralFile(path, display, stated, why) )
+    // A file already listed (an installed entry's, or one browsed before) is
+    // selected, not listed again.
+    int ix = FindSpectralByPath(path);
+    if ( ix < 0 )
     {
-        AfxMessageBox(why, MB_OK | MB_ICONHAND);
-        return;
+        CString display, why;
+        int stated = MODE_UNSTATED;
+        if ( !CArgyllSensor::PeekSpectralFile(path, display, stated, why) )
+        {
+            AfxMessageBox(why, MB_OK | MB_ICONHAND);
+            return;
+        }
+        SpectralItem item;
+        item.entry = -1;
+        item.file = path;
+        item.path = path;
+        item.name = FileNameOf(path);
+        item.label.Format(LoadStr(IDS_MCP_BROWSED_FMT), (LPCSTR)item.name);
+        item.statedMode = stated;
+        item.inUse = false;
+        ix = AddSpectralItem(item);
     }
-    SpectralItem item;
-    item.entry = -1;
-    item.file = path;
-    item.name = FileNameOf(path);
-    item.label.Format(LoadStr(IDS_MCP_BROWSED_FMT), (LPCSTR)item.name);
-    item.statedMode = stated;
-    item.inUse = false;
-    SelectByData(IDC_MCP_SPECTRAL_COMBO, AddSpectralItem(item));
+    // Browse opens here next time.
+    const int slash = ( path.ReverseFind('\\') > path.ReverseFind('/') ) ? path.ReverseFind('\\') : path.ReverseFind('/');
+    if ( slash > 0 && m_pSensor != NULL && m_pSensor->HasMeter() )
+    {
+        const std::string meter = m_pSensor->MeterNameText();
+        GetConfig()->WriteProfileString(meter.c_str(), kIniFolder, path.Left(slash + 1));
+    }
+    SelectByData(IDC_MCP_SPECTRAL_COMBO, ix);
     m_choice = CHOICE_SPECTRAL;
     UpdateControls();
 }

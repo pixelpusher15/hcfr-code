@@ -59,7 +59,9 @@ public:
 
     /// initialize the meter
     /// returns true on success
-    bool connectAndStartMeter(std::string& errorDescription, eReadingType readingType, CString spectralType, bool debugmode, double intTime, bool refresh);
+    /// intTimeNotice: in debug mode, show the "Integration time set" box when the
+    /// start changes the integration time (false: the new-document wizard's start)
+    bool connectAndStartMeter(std::string& errorDescription, eReadingType readingType, CString spectralType, bool debugmode, double intTime, bool refresh, bool intTimeNotice = true);
 
     /// see if the meter supports calibration
     bool doesMeterSupportCalibration();

@@ -16544,6 +16544,12 @@ static void RunT92()
 //       user's mode; a pre-4.3 file offers the compose list only on a meter
 //       whose matrices HCFR applies, and refuses it elsewhere; the In force
 //       message for every choice; Finish only when the choice is complete.
+//   (c) the observer's display name (see CheckObserverNames).
+//   (d) SameFilePath / FindSameFilePath: a browsed file is the same file as a
+//       listed one by its absolute path, compared without case, slash as
+//       backslash, repeated separators as one, "." and ".." resolved and a
+//       trailing separator ignored; a different name, folder, drive or share is
+//       not; an empty path matches nothing; the first match is the one found.
 // The driver tables restated are Tools/spectro/i1d3.c i1d3_disptypesel,
 // spyd2.c spyd4_disptypesel, spydX.c, dtp92.c dtp94_disptypesel.
 //////////////////////////////////////////////////////////////////////////
@@ -16809,6 +16815,65 @@ namespace T93Step
         if ( ObserverDisplayName(NULL) != NULL || ObserverStoredName(NULL) != NULL )
             Fail("T93 (c) NULL must pass through");
     }
+    // (d) The browsed file that is already listed. The installed path is in the
+    // form Argyll's list gives on Windows (the folder from %APPDATA%, the rest
+    // joined with '/'); the browsed one is the file dialog's.
+    static void CheckSameFilePath()
+    {
+        struct Case { const char* a; const char* b; bool same; };
+        static const Case cases[] =
+        {
+            { "C:\\Users\\u\\AppData\\Roaming/ArgyllCMS/necpa242w_full.ccss",
+              "c:\\users\\U\\appdata\\roaming\\ArgyllCMS\\NECPA242W_FULL.ccss", true },
+            { "C:\\Users\\u\\AppData\\Roaming\\color\\a.ccss",
+              "C:\\Users\\u\\AppData\\Roaming\\color\\a.ccss", true },
+            { "C:\\Users\\u\\AppData\\Roaming\\\\color\\.\\x\\..\\a.ccss",
+              "C:/Users/u/AppData/Roaming/color/a.ccss", true },
+            { "C:\\Users\\u\\a.ccss\\", "C:\\Users\\u\\a.ccss", true },
+            { "\\\\server\\share\\a.ccss", "//SERVER/share/a.ccss", true },
+            { "C:\\..\\a.ccss", "C:\\a.ccss", true },
+            // Not the same file.
+            { "C:\\Users\\u\\AppData\\Roaming\\color\\a.ccss",
+              "C:\\Users\\u\\AppData\\Roaming\\ArgyllCMS\\a.ccss", false },
+            { "C:\\Users\\u\\a.ccss", "C:\\Users\\u\\a.ccss.bak", false },
+            { "C:\\Users\\u\\a.ccss", "C:\\Users\\u\\a.ccs", false },
+            { "C:\\Users\\u\\a.ccss", "D:\\Users\\u\\a.ccss", false },
+            { "\\\\server\\share\\a.ccss", "\\\\other\\share\\a.ccss", false },
+            { "\\\\server\\share\\a.ccss", "C:\\server\\share\\a.ccss", false },
+            { "C:\\Users\\u\\x\\a.ccss", "C:\\Users\\u\\a.ccss", false },
+            // An empty path (an item with no file) names no file.
+            { "", "", false },
+            { "", "C:\\a.ccss", false },
+            { "C:\\a.ccss", "", false },
+        };
+        for ( int i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); ++i )
+        {
+            if ( SameFilePath(cases[i].a, cases[i].b) != cases[i].same )
+                Fail("T93 (d) case %d: SameFilePath('%s', '%s') = %d, want %d", i, cases[i].a, cases[i].b,
+                     (int)SameFilePath(cases[i].a, cases[i].b), (int)cases[i].same);
+            // The rule is symmetric.
+            if ( SameFilePath(cases[i].b, cases[i].a) != cases[i].same )
+                Fail("T93 (d) case %d reversed: SameFilePath('%s', '%s') = %d, want %d", i, cases[i].b, cases[i].a,
+                     (int)SameFilePath(cases[i].b, cases[i].a), (int)cases[i].same);
+        }
+        if ( SameFilePath(NULL, NULL) || SameFilePath(NULL, "C:\\a.ccss") || SameFilePath("C:\\a.ccss", NULL) )
+            Fail("T93 (d) NULL must match nothing");
+
+        // The list as the page holds it: installed entries (an item with no file
+        // has ""), then a file browsed before, then a duplicate of entry 1.
+        std::vector<std::string> listed;
+        listed.push_back("");
+        listed.push_back("C:\\Users\\u\\AppData\\Roaming/ArgyllCMS/necpa242w_full.ccss");
+        listed.push_back("C:\\Users\\u\\AppData\\Roaming/color/b.ccss");
+        listed.push_back("D:\\cal\\mine.ccss");
+        listed.push_back("c:\\users\\u\\appdata\\roaming\\argyllcms\\NECPA242W_FULL.CCSS");
+        ExpectInt("(d) installed file browsed", FindSameFilePath(listed, "C:\\Users\\u\\AppData\\Roaming\\ArgyllCMS\\necpa242w_full.ccss"), 1);
+        ExpectInt("(d) second installed file browsed", FindSameFilePath(listed, "C:\\Users\\u\\AppData\\Roaming\\color\\B.ccss"), 2);
+        ExpectInt("(d) earlier browsed file browsed again", FindSameFilePath(listed, "d:/CAL/mine.ccss"), 3);
+        ExpectInt("(d) a file not listed", FindSameFilePath(listed, "D:\\cal\\other.ccss"), -1);
+        ExpectInt("(d) empty path", FindSameFilePath(listed, ""), -1);
+        ExpectInt("(d) empty list", FindSameFilePath(std::vector<std::string>(), "D:\\cal\\mine.ccss"), -1);
+    }
 }
 
 static void RunT93()
@@ -16817,6 +16882,7 @@ static void RunT93()
     T93Step::CheckClassify();
     T93Step::CheckEvaluate();
     T93Step::CheckObserverNames();
+    T93Step::CheckSameFilePath();
 }
 
 int main(int argc, char* argv[])

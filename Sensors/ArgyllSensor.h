@@ -171,6 +171,8 @@ private:
     // The Init at the last BeginConfigure (Configure says why it refuses the sheet
     // unless that Init already did).
     InitResult  m_beginInit;
+    // A QuietStartScope is in force (not copied, not stored).
+    bool        m_quietStart;
 
 public:
     CArgyllSensor();
@@ -246,6 +248,31 @@ public:
 
     virtual void GetUniqueIdentifier( CString & strId );
     static bool isInDebugMode() {return m_debugMode;}
+    // While one is in scope, a start (Init) of this sensor does not show Debug
+    // mode's "Integration time set" box (connectAndStartMeter's intTimeNotice):
+    // the new-document wizard's Correction page holds one around its own starts.
+    class QuietStartScope
+    {
+    public:
+        explicit QuietStartScope(CArgyllSensor* sensor) : m_sensor(sensor), m_was(false)
+        {
+            if ( m_sensor != NULL )
+            {
+                m_was = m_sensor->m_quietStart;
+                m_sensor->m_quietStart = true;
+            }
+        }
+        ~QuietStartScope()
+        {
+            if ( m_sensor != NULL )
+                m_sensor->m_quietStart = m_was;
+        }
+    private:
+        CArgyllSensor* m_sensor;
+        bool m_was;
+        QuietStartScope(const QuietStartScope&);
+        QuietStartScope& operator=(const QuietStartScope&);
+    };
     virtual bool isValid() const {return (m_meter != 0);}
     virtual int ReadingType() const {return m_ReadingType;}
     virtual CString SpectralType() const {return m_SpectralType;}

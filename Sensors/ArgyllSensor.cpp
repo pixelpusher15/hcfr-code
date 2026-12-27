@@ -255,6 +255,7 @@ CArgyllSensor::CArgyllSensor() :
     m_spectralCacheHash = 0;
     m_pathDropPending = false;
     m_beginInit = INIT_OK;
+    m_quietStart = false;
     m_meterStartAtInit = 0;
     m_meterStartKnown = false;
     m_ArgyllSensorPropertiesPage.m_pSensor = this;
@@ -306,6 +307,7 @@ CArgyllSensor::CArgyllSensor(ArgyllMeterWrapper* meter) :
     m_spectralCacheHash = 0;
     m_pathDropPending = false;
     m_beginInit = INIT_OK;
+    m_quietStart = false;
     m_meterStartAtInit = 0;
     m_meterStartKnown = false;
 
@@ -819,7 +821,7 @@ BOOL CArgyllSensor::InitBody( BOOL bForSimultaneousMeasures )
             break;
     }
 
-    if(!m_meter->connectAndStartMeter(errorDescription, (ArgyllMeterWrapper::eReadingType)m_ReadingType, m_SpectralType, CArgyllSensor::isInDebugMode(), i_time, ((m_DisplayType == 1) || CArgyllSensor::isRefresh()) && !(m_DisplayType == 0)  ) )
+    if(!m_meter->connectAndStartMeter(errorDescription, (ArgyllMeterWrapper::eReadingType)m_ReadingType, m_SpectralType, CArgyllSensor::isInDebugMode(), i_time, ((m_DisplayType == 1) || CArgyllSensor::isRefresh()) && !(m_DisplayType == 0), !m_quietStart ) )
     {
         ShowUnlessWrapperDid(m_meter, LocalizedFailure(errorDescription.c_str(), IDS_ARGYLL_START_FAILED), "Argyll Meter");
         // Every failure path of the start deletes the wrapper's driver.
