@@ -26,6 +26,7 @@
 #include "GDIGenerator.h"
 #include "PGenProtocol.h"
 #include "../libHCFR/DolbyVisionTunnel.h"	// Murideo settings: which Dolby Vision choices engage
+#include "../libHCFR/PatternLevels.h"
 #include <uxtheme.h>
 #include <vsstyle.h>
 #pragma comment(lib, "uxtheme.lib")
@@ -94,6 +95,11 @@ static char THIS_FILE[] = __FILE__;
 // PGenerator settings dialog: the address field and its Refresh (free on every local branch, 2026-12-05).
 #define IDC_PGEN_ADDR_EDIT        1766
 #define IDC_PGEN_ADDR_REFRESH_BTN 1767
+
+// PatternLevels.h keeps its own copy of the output modes (it has no MFC); they must agree.
+static_assert(PatternLevels::MODE_MADVR == DISPLAY_madVR && PatternLevels::MODE_PGEN == DISPLAY_rPI &&
+	PatternLevels::MODE_SEVENG == DISPLAY_MURIDEO && PatternLevels::MODE_SIXG == DISPLAY_SIXG,
+	"PatternLevels output modes must match DISPLAY_*");
 
 // Implemented in GDIGenerator.cpp: open the port, run output setup, then close.
 extern bool CGDIGenerator_DvdoTestConnection(const CString& comPort, CString& fwOut);
@@ -187,6 +193,7 @@ CGDIGenePropPage::CGDIGenePropPage() : CPropertyPageWithHelp(CGDIGenePropPage::I
 	m_brPi_user = FALSE;
 	m_b10bitPGen = FALSE;
 	m_b10bitMadvr = FALSE;
+	m_b10bitMuri = FALSE;
 	m_bLinear = FALSE;
 	m_bHdr10 = GetConfig()->GetProfileInt("GDIGenerator","EnableHDR10",0);
 	m_castHasDevice = false;
@@ -552,6 +559,10 @@ void CGDIGenePropPage::BuildRuntimeLayout()
 	m_tenBitMadvrCheck.Create(LS(IDS_GEN_10BIT_PGEN), WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX, CRect(0, 0, M.w(140), M.ht(10)), this, IDC_MADVR_10BIT_CHECK);
 	m_tenBitMadvrCheck.SetFont(font);
 	m_tenBitMadvrCheck.SetCheck(m_b10bitMadvr ? BST_CHECKED : BST_UNCHECKED);
+	if (m_tenBitMuriCheck.GetSafeHwnd()) m_tenBitMuriCheck.DestroyWindow();
+	m_tenBitMuriCheck.Create(LS(IDS_GEN_10BIT_PGEN), WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX, CRect(0, 0, M.w(140), M.ht(10)), this, IDC_MURI_10BIT_CHECK);
+	m_tenBitMuriCheck.SetFont(font);
+	m_tenBitMuriCheck.SetCheck(m_b10bitMuri ? BST_CHECKED : BST_UNCHECKED);
 	}
 	{
 		CPoint rfp = M.at(LBL_X, 130);
@@ -672,6 +683,7 @@ void CGDIGenePropPage::Relayout()
 	if (m_pgenSettingsBtn.GetSafeHwnd()) m_pgenSettingsBtn.ShowWindow(SW_HIDE);
 	if (m_tenBitCheck.GetSafeHwnd()) m_tenBitCheck.ShowWindow(SW_HIDE);
 	if (m_tenBitMadvrCheck.GetSafeHwnd()) m_tenBitMadvrCheck.ShowWindow(SW_HIDE);
+	if (m_tenBitMuriCheck.GetSafeHwnd()) m_tenBitMuriCheck.ShowWindow(SW_HIDE);
 	if (m_pgenRefreshBtn.GetSafeHwnd()) m_pgenRefreshBtn.ShowWindow(SW_HIDE);
 	{ CWnd* dv[] = { &m_dvdoStatus, &m_dvdoPatCatCombo, &m_dvdoPatCombo, &m_dvdoShowBtn, &m_dvdoOffBtn, &m_dvdoReadout, &m_dvdoRefreshBtn, &m_dvdoSettingsBtn };
 	  for (int i = 0; i < (int)(sizeof(dv)/sizeof(dv[0])); i++) if (dv[i]->GetSafeHwnd()) dv[i]->ShowWindow(SW_HIDE); }
@@ -801,14 +813,26 @@ void CGDIGenePropPage::Relayout()
 		// 70 dlu holds the readout's eight 8-dlu lines (it scrolls past that). It was 86: the 16
 		// returned here, and the 4 below, pay for the status row at the bottom of this group,
 		// which otherwise pushed the Blanking frame past the 340-dlu page (338 now; DVDO 337).
-		{ CPoint rp = M.at(LBL_X, cy); int rw = grpRightPx - M.w(4) - rp.x; m_muriReadout.MoveWindow(rp.x, rp.y, rw, M.ht(70)); m_muriReadout.ShowWindow(SW_SHOW); }
-		cy += 74;
+		// The SEVEN-G's readout is 56 dlu (seven lines, it scrolls past that): the 14 pay for
+		// its "Use 10-bit levels" row under the EDID button (Blanking frame at 339).
+		const int muriReadoutH = (model == 0) ? 56 : 70;
+		{ CPoint rp = M.at(LBL_X, cy); int rw = grpRightPx - M.w(4) - rp.x; m_muriReadout.MoveWindow(rp.x, rp.y, rw, M.ht(muriReadoutH)); m_muriReadout.ShowWindow(SW_SHOW); }
+		cy += muriReadoutH + 4;
 		{ CPoint p = M.at(LBL_X, cy); m_muriSettingsBtn.MoveWindow(p.x, p.y, M.w(100), M.ht(14)); m_muriSettingsBtn.ShowWindow(SW_SHOW); }
 		{ CPoint p = M.at(LBL_X, cy); m_muriRefreshBtn.MoveWindow(grpRightPx - M.w(4) - M.w(44), p.y, M.w(44), M.ht(14)); m_muriRefreshBtn.ShowWindow(SW_SHOW); }
 		cy += ROW_F;
 		{ CPoint p = M.at(LBL_X, cy); m_muriEdidBtn.MoveWindow(p.x, p.y, M.w(80), M.ht(14)); m_muriEdidBtn.ShowWindow(SW_SHOW); }
 		if (model == 1) { CPoint p = M.at(LBL_X + 86, cy); m_sixgSurveyBtn.MoveWindow(p.x, p.y, M.w(90), M.ht(14)); m_sixgSurveyBtn.ShowWindow(SW_SHOW); }
 		cy += ROW_F;
+		// SEVEN-G pattern levels (the SIX-G is always 8-bit, so it has no box).
+		// It was created before the panel's other controls; tab to it right after the EDID button.
+		if (model == 0)
+		{
+			PlaceChk(&m_tenBitMuriCheck, M, cy);
+			if (m_muriEdidBtn.GetSafeHwnd()) m_tenBitMuriCheck.SetWindowPos(&m_muriEdidBtn, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+			SyncMuri10bitCheck();
+			cy += ROW_C;
+		}
 		// Pattern picker: group -> pattern -> Show.
 		MoveWnd(m_lblMuriPatGrp, M, LBL_X, cy + 2, 60, 9); m_lblMuriPatGrp->ShowWindow(SW_SHOW);
 		{ CPoint p = M.at(72, cy); m_muriPatGrpCombo.MoveWindow(p.x, p.y, M.w(90), M.ht(120)); m_muriPatGrpCombo.ShowWindow(SW_SHOW); }
@@ -948,6 +972,19 @@ void CGDIGenePropPage::OnSelchangeOutput()
 void CGDIGenePropPage::OnUserPatternClick()
 {
 	Relayout();
+}
+
+// The SEVEN-G's "Use 10-bit levels" box. Until the SEVEN-G is independent of its output
+// depth (PatternLevels::SevenGLevelsIndependentOfOutput) it is disabled and shows that
+// depth (MuriBitDepth == 1), the value RefreshUse10bitLevels keeps stored; afterwards
+// it is enabled and holds the user's own value.
+void CGDIGenePropPage::SyncMuri10bitCheck()
+{
+	if (!m_tenBitMuriCheck.GetSafeHwnd()) return;
+	const bool independent = PatternLevels::SevenGLevelsIndependentOfOutput();
+	if (!independent)
+		m_tenBitMuriCheck.SetCheck(PatternLevels::SevenGOutputIs10(GetConfig()->GetProfileInt("GDIGenerator","MuriBitDepth",0)) ? BST_CHECKED : BST_UNCHECKED);
+	m_tenBitMuriCheck.EnableWindow(independent ? TRUE : FALSE);
 }
 
 void CGDIGenePropPage::On10bitClick()
@@ -2477,6 +2514,7 @@ void CGDIGenePropPage::OnOK()
 	m_doScreenBlanking = (m_blankCheck.GetSafeHwnd() && m_blankCheck.GetCheck() == BST_CHECKED) ? TRUE : FALSE;
 	m_b10bitPGen = (m_tenBitCheck.GetSafeHwnd() && m_tenBitCheck.GetCheck() == BST_CHECKED) ? TRUE : FALSE;
 	m_b10bitMadvr = (m_tenBitMadvrCheck.GetSafeHwnd() && m_tenBitMadvrCheck.GetCheck() == BST_CHECKED) ? TRUE : FALSE;
+	m_b10bitMuri = (m_tenBitMuriCheck.GetSafeHwnd() && m_tenBitMuriCheck.GetCheck() == BST_CHECKED) ? TRUE : FALSE;
 
 	int sel = m_outputCombo.GetSafeHwnd() ? m_outputCombo.GetCurSel() : ModeToCombo(m_nDisplayMode);
 	if (sel < 0) sel = 0;
@@ -2750,6 +2788,7 @@ void CGDIGenePropPage::OnMuriSettings()
 		// Bit-depth may have changed: recompute the page's 10-bit-levels flag so the
 		// reference grid matches what we'll send (see RefreshUse10bitLevels).
 		GetConfig()->RefreshUse10bitLevels();
+		SyncMuri10bitCheck();
 		RefreshMuriStatus();
 	}
 }
@@ -3100,6 +3139,7 @@ BOOL CGDIGenePropPage::OnKillActive()
 	m_doScreenBlanking = (m_blankCheck.GetSafeHwnd() && m_blankCheck.GetCheck() == BST_CHECKED) ? TRUE : FALSE;
 	m_b10bitPGen = (m_tenBitCheck.GetSafeHwnd() && m_tenBitCheck.GetCheck() == BST_CHECKED) ? TRUE : FALSE;
 	m_b10bitMadvr = (m_tenBitMadvrCheck.GetSafeHwnd() && m_tenBitMadvrCheck.GetCheck() == BST_CHECKED) ? TRUE : FALSE;
+	m_b10bitMuri = (m_tenBitMuriCheck.GetSafeHwnd() && m_tenBitMuriCheck.GetCheck() == BST_CHECKED) ? TRUE : FALSE;
 
 	return CPropertyPageWithHelp::OnKillActive();
 }

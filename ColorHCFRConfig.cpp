@@ -30,6 +30,7 @@
 #include "LangSelection.h"
 #include "HtmlHelp.h"
 #include "MainFrm.h"
+#include "libHCFR/PatternLevels.h"
 #include <io.h>
 #include <sstream>
 
@@ -589,6 +590,23 @@ BOOL CColorHCFRConfig::LoadSettings()
 	m_bDisableHighDPI=GetProfileInt("References","High DPI",0);
 	m_bUseRoundDown=GetProfileInt("References","SatUseMeasuredRef",0);
 	m_bUse10bit=GetProfileInt("References","Use10bit",0);
+	// One-time move to one pattern-levels value per output (libHCFR/PatternLevels.h,
+	// Migrate). The marker keeps it from running twice. References/Use10bit is left
+	// as it was: it stays the manual value, and 4.3.0.0 still reads its own keys
+	// after a downgrade. TenBitPGen is never touched here.
+	if ( GetProfileInt("References","PatternLevelsPerOutput",0) == 0 )
+	{
+		PatternLevels::OldSettings o;
+		o.use10bit     = ( m_bUse10bit != 0 );
+		o.tenBitPGen   = ( GetProfileInt("GDIGenerator","TenBitPGen",0) != 0 );
+		o.tenBitMadvr  = ( GetProfileInt("GDIGenerator","TenBitMadvr",0) != 0 );
+		o.muriBitDepth = GetProfileInt("GDIGenerator","MuriBitDepth",0);
+		const PatternLevels::Stored s = PatternLevels::Migrate(o);
+		if ( s.madvr10 != o.tenBitMadvr )
+			WriteProfileInt("GDIGenerator","TenBitMadvr",s.madvr10 ? 1 : 0);
+		WriteProfileInt("GDIGenerator","Muri10bitLevels",s.sevenG10 ? 1 : 0);
+		WriteProfileInt("References","PatternLevelsPerOutput",1);
+	}
 	m_GammaRef=GetProfileDouble("References","GammaRefValue",2.2);
 	m_GammaAvg=GetProfileDouble("References","GammaAvgValue",2.2);
 	m_MasterMinL=GetProfileDouble("References","MasterMinLValue",0.0);
@@ -1019,21 +1037,30 @@ void CColorHCFRConfig::RefreshUse10bitLevels()
 		m_bRGB16_235 = TRUE;
 		return;
 	}
-	// GDI-family generator. The plain/no-background/hidden window modes render
-	// through 8-bit GDI and Chromecast streams 8-bit video, so a 10-bit
-	// reference grid can never match that wire: the global 10-bit checkbox
-	// only takes effect on the 10-bit-capable outputs (madVR 2, PGenerator 6),
-	// alongside their dedicated per-output flags.
-	// 10-bit-capable outputs: madVR (2), PGenerator (6), Murideo Seven-G (9). Each has a
-	// dedicated per-output flag (TenBitPGen / TenBitMadvr / MuriBitDepth 1=10bit) so the
-	// page's reference grid matches exactly what that generator puts on the wire.
+	// GDI-family generator: the selected output's own pattern-levels value and
+	// nothing else (libHCFR/PatternLevels.h). madVR (2), PGenerator (6) and the
+	// SEVEN-G (9) each have one stored value; the plain/no-background/hidden
+	// window modes render through 8-bit GDI, Chromecast streams 8-bit video and
+	// the SIX-G takes 8-bit triplets, so those are always 8-bit. The global
+	// References/Use10bit is the manual value only and reaches none of them.
+	const bool independent = PatternLevels::SevenGLevelsIndependentOfOutput();
+	PatternLevels::Stored s;
+	s.manual10     = ( m_bUse10bit != 0 );
+	s.pgen10       = ( GetProfileInt("GDIGenerator","TenBitPGen",0) != 0 );
+	s.madvr10      = ( GetProfileInt("GDIGenerator","TenBitMadvr",0) != 0 );
+	s.sevenG10     = ( GetProfileInt("GDIGenerator","Muri10bitLevels",0) != 0 );
+	s.muriBitDepth = GetProfileInt("GDIGenerator","MuriBitDepth",0);
+	// While the SEVEN-G is not independent of its output depth, keep its stored
+	// value equal to that depth, so what its box shows is what the file holds.
+	// Written only on a change: this runs on every settings apply.
+	const bool sevenGWant = PatternLevels::SevenGStoredValue(independent, s.sevenG10, s.muriBitDepth);
+	if ( sevenGWant != s.sevenG10 )
+	{
+		WriteProfileInt("GDIGenerator","Muri10bitLevels",sevenGWant ? 1 : 0);
+		s.sevenG10 = sevenGWant;
+	}
 	int genMode = GetProfileInt("GDIGenerator","DisplayMode",0);
-	bool tenBitCapable = ( genMode == 2 || genMode == 6 || genMode == 9 );
-	m_bUse10bitLevels = ( ( m_bUse10bit && tenBitCapable ) ||
-		( genMode == 6 && GetProfileInt("GDIGenerator","TenBitPGen",0) ) ||
-		( genMode == 2 && GetProfileInt("GDIGenerator","TenBitMadvr",0) ) ||
-		( genMode == 9 && GetProfileInt("GDIGenerator","MuriBitDepth",0) == 1 ) )
-		? TRUE : FALSE;
+	m_bUse10bitLevels = PatternLevels::Resolve(false, genMode, s, independent) ? TRUE : FALSE;
 	m_bRGB16_235 = GetProfileInt("GDIGenerator","RGB_16_235",1) ? TRUE : FALSE;
 }
 

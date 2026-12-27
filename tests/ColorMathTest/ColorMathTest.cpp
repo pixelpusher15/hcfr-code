@@ -16516,6 +16516,205 @@ static void RunT92()
     T92Signal::CheckGivenGrid();
 }
 
+// ===========================================================================
+// T94: one pattern-levels value per output (libHCFR/PatternLevels.h).
+// Pure assertions, exact compares, no golden files. Covers every output mode
+// (manual plus display modes 0..10) against every combination of stored
+// values, the SEVEN-G's stored-value rule on both sides of its independence
+// switch, and the one-time migration: for every old-setting combination the
+// migrated values resolve to the grid the OLD formula gave (restated below as
+// the reference), except exactly the two deliberate exception states:
+//   PGenerator  Use10bit=1, TenBitPGen=0            10-bit -> 8-bit
+//   SEVEN-G     Use10bit=1, MuriBitDepth != 1       10-bit -> 8-bit
+// ===========================================================================
+#include "../../libHCFR/PatternLevels.h"
+
+namespace T94Levels
+{
+    using namespace PatternLevels;
+
+    static const int kFirstMode = 0, kLastMode = 10;	// DISPLAY_GDI .. DISPLAY_SIXG
+    static const int kDepths[] = { -1, 0, 1, 2, 3 };	// unknown, 8, 10, 12 bit, out of range
+    static const int kNumDepths = (int)(sizeof(kDepths) / sizeof(kDepths[0]));
+
+    // The pre-migration rule, restated from ColorHCFRConfig.cpp as it was
+    // (RefreshUse10bitLevels before this change): the global flag was ORed into
+    // modes 2, 6 and 9; each also had its own flag, the SEVEN-G's being its
+    // output bit depth.
+    static bool OldFormula(bool manual, int mode, bool use10bit, bool tenBitPGen, bool tenBitMadvr, int muriBitDepth)
+    {
+        if (manual)
+            return use10bit;
+        const bool capable = (mode == 2 || mode == 6 || mode == 9);
+        return (use10bit && capable) || (mode == 6 && tenBitPGen) || (mode == 2 && tenBitMadvr)
+            || (mode == 9 && muriBitDepth == 1);
+    }
+
+    // The new rule as the maintainer stated it (2026-12-27), written out
+    // independently of PatternLevels::Resolve.
+    static bool Spec(bool manual, int mode, const Stored& s, bool independent)
+    {
+        if (manual) return s.manual10;
+        if (mode == 6) return s.pgen10;
+        if (mode == 2) return s.madvr10;
+        if (mode == 9) return independent ? s.sevenG10 : (s.muriBitDepth == 1);
+        return false;
+    }
+
+    static const char* ModeName(bool manual, int mode)
+    {
+        static char buf[32];
+        if (manual) return "manual";
+        sprintf(buf, "mode %d", mode);
+        return buf;
+    }
+
+    static void CheckResolve()
+    {
+        int checked = 0;
+        for (int m = 0; m < 2; ++m)
+        for (int mode = kFirstMode; mode <= kLastMode; ++mode)
+        for (int bits = 0; bits < 16; ++bits)
+        for (int d = 0; d < kNumDepths; ++d)
+        for (int ind = 0; ind < 2; ++ind)
+        {
+            const bool manual = (m == 1);
+            Stored s;
+            s.manual10 = (bits & 1) != 0;
+            s.pgen10   = (bits & 2) != 0;
+            s.madvr10  = (bits & 4) != 0;
+            s.sevenG10 = (bits & 8) != 0;
+            s.muriBitDepth = kDepths[d];
+            const bool got = Resolve(manual, mode, s, ind != 0);
+            const bool want = Spec(manual, mode, s, ind != 0);
+            if (got != want)
+                Fail("T94 resolve %s stored(manual=%d pgen=%d madvr=%d sevenG=%d depth=%d) independent=%d: got %d want %d",
+                     ModeName(manual, mode), s.manual10, s.pgen10, s.madvr10, s.sevenG10, s.muriBitDepth, ind, got, want);
+            // An output that cannot have 10-bit levels never resolves to them.
+            if (!OutputHas10bitLevels(manual, mode) && got)
+                Fail("T94 %s is 8-bit only but resolved 10-bit", ModeName(manual, mode));
+            ++checked;
+        }
+        if (checked != 2 * 11 * 16 * kNumDepths * 2)
+            Fail("T94 resolve: checked %d combinations, expected %d", checked, 2 * 11 * 16 * kNumDepths * 2);
+
+        // The capable set, exactly: manual, madVR, PGenerator, SEVEN-G.
+        for (int mode = kFirstMode; mode <= kLastMode; ++mode)
+        {
+            const bool want = (mode == 2 || mode == 6 || mode == 9);
+            if (OutputHas10bitLevels(false, mode) != want)
+                Fail("T94 OutputHas10bitLevels(mode %d) = %d, want %d", mode, OutputHas10bitLevels(false, mode), want);
+            if (!OutputHas10bitLevels(true, mode))
+                Fail("T94 OutputHas10bitLevels(manual, mode %d) = 0, want 1", mode);
+        }
+
+        // Named cases. The SIX-G (10) with everything set is still 8-bit; the
+        // SEVEN-G follows its output depth while not independent and its own
+        // key once independent; the global no longer reaches any automatic output.
+        Stored all; all.manual10 = all.pgen10 = all.madvr10 = all.sevenG10 = true; all.muriBitDepth = 1;
+        if (Resolve(false, MODE_SIXG, all, false) || Resolve(false, MODE_SIXG, all, true))
+            Fail("T94 SIX-G resolved 10-bit levels");
+        Stored sg; sg.manual10 = true; sg.pgen10 = false; sg.madvr10 = false; sg.sevenG10 = true; sg.muriBitDepth = 0;
+        if (Resolve(false, MODE_SEVENG, sg, false))
+            Fail("T94 SEVEN-G (not independent, output 8-bit, stored 1) resolved 10-bit");
+        if (!Resolve(false, MODE_SEVENG, sg, true))
+            Fail("T94 SEVEN-G (independent, stored 1) resolved 8-bit");
+        if (Resolve(false, MODE_PGEN, sg, false) || Resolve(false, MODE_MADVR, sg, false))
+            Fail("T94 the manual value leaked into an automatic output");
+        if (!Resolve(true, MODE_PGEN, sg, false))
+            Fail("T94 manual generator ignored the manual value");
+    }
+
+    static void CheckSevenGStored()
+    {
+        for (int d = 0; d < kNumDepths; ++d)
+        for (int st = 0; st < 2; ++st)
+        {
+            const int depth = kDepths[d];
+            if (SevenGStoredValue(false, st != 0, depth) != (depth == 1))
+                Fail("T94 SEVEN-G stored value (not independent, stored %d, depth %d) must equal the output depth", st, depth);
+            if (SevenGStoredValue(true, st != 0, depth) != (st != 0))
+                Fail("T94 SEVEN-G stored value (independent, stored %d, depth %d) must be the stored value", st, depth);
+        }
+    }
+
+    static void CheckMigration()
+    {
+        int combos = 0, diffs = 0, exceptions = 0;
+        for (int u = 0; u < 2; ++u)
+        for (int p = 0; p < 2; ++p)
+        for (int v = 0; v < 2; ++v)
+        for (int d = 0; d < kNumDepths; ++d)
+        {
+            OldSettings o;
+            o.use10bit = (u != 0); o.tenBitPGen = (p != 0); o.tenBitMadvr = (v != 0); o.muriBitDepth = kDepths[d];
+            const Stored s = Migrate(o);
+            ++combos;
+
+            // The migrated values themselves.
+            if (s.manual10 != o.use10bit)
+                Fail("T94 migrate (u%d p%d v%d d%d): manual10 %d, want %d", u, p, v, o.muriBitDepth, s.manual10, o.use10bit);
+            if (s.pgen10 != o.tenBitPGen)
+                Fail("T94 migrate (u%d p%d v%d d%d): TenBitPGen changed to %d", u, p, v, o.muriBitDepth, s.pgen10);
+            if (s.madvr10 != (o.tenBitMadvr || o.use10bit))
+                Fail("T94 migrate (u%d p%d v%d d%d): TenBitMadvr %d, want %d", u, p, v, o.muriBitDepth, s.madvr10, o.tenBitMadvr || o.use10bit);
+            if (s.sevenG10 != (o.muriBitDepth == 1))
+                Fail("T94 migrate (u%d p%d v%d d%d): Muri10bitLevels %d, want %d", u, p, v, o.muriBitDepth, s.sevenG10, o.muriBitDepth == 1);
+            if (s.muriBitDepth != o.muriBitDepth)
+                Fail("T94 migrate (u%d p%d v%d d%d): MuriBitDepth changed to %d", u, p, v, o.muriBitDepth, s.muriBitDepth);
+            // Right after migration the SEVEN-G sync has nothing to write.
+            if (SevenGStoredValue(false, s.sevenG10, s.muriBitDepth) != s.sevenG10)
+                Fail("T94 migrate (u%d p%d v%d d%d): SEVEN-G stored value not in sync with its output depth", u, p, v, o.muriBitDepth);
+
+            for (int m = 0; m < 2; ++m)
+            for (int mode = kFirstMode; mode <= kLastMode; ++mode)
+            {
+                const bool manual = (m == 1);
+                if (manual && mode != kFirstMode) continue;	// the manual generator ignores the mode
+                const bool oldGrid = OldFormula(manual, mode, o.use10bit, o.tenBitPGen, o.tenBitMadvr, o.muriBitDepth);
+                if (ResolveOld(manual, mode, o) != oldGrid)
+                    Fail("T94 PatternLevels::ResolveOld disagrees with the restated old formula at %s (u%d p%d v%d d%d)",
+                         ModeName(manual, mode), u, p, v, o.muriBitDepth);
+                const bool newGrid = Resolve(manual, mode, s, false);
+                // Flipping the SEVEN-G independent right after migration changes nothing.
+                if (Resolve(manual, mode, s, true) != newGrid)
+                    Fail("T94 %s (u%d p%d v%d d%d): migrated grid depends on the SEVEN-G switch", ModeName(manual, mode), u, p, v, o.muriBitDepth);
+
+                const bool pgenException  = !manual && mode == 6 && o.use10bit && !o.tenBitPGen;
+                const bool sevenGException = !manual && mode == 9 && o.use10bit && o.muriBitDepth != 1;
+                const bool exception = pgenException || sevenGException;
+                if (exception)
+                {
+                    ++exceptions;
+                    if (!oldGrid || newGrid)
+                        Fail("T94 exception %s (u%d p%d v%d d%d): old %d new %d, want old 1 new 0 (10-bit -> 8-bit)",
+                             ModeName(manual, mode), u, p, v, o.muriBitDepth, oldGrid, newGrid);
+                }
+                else if (newGrid != oldGrid)
+                    Fail("T94 %s (u%d p%d v%d d%d): migrated grid %d differs from the old grid %d",
+                         ModeName(manual, mode), u, p, v, o.muriBitDepth, newGrid, oldGrid);
+                if (newGrid != oldGrid) ++diffs;
+            }
+        }
+        // 40 old combinations; the PGenerator exception covers u1 p0 (x2 madVR x5 depths) = 10,
+        // the SEVEN-G one u1 with depth != 1 (x2 x2 x4) = 16. Those 26, and nothing else, move.
+        if (combos != 40)
+            Fail("T94 migrate: %d old combinations, expected 40", combos);
+        if (exceptions != 26)
+            Fail("T94 migrate: %d exception states, expected 26", exceptions);
+        if (diffs != exceptions)
+            Fail("T94 migrate: %d grids moved, but only the %d exception states may", diffs, exceptions);
+    }
+}
+
+static void RunT94()
+{
+    printf("T94 one pattern-levels value per output, and its one-time migration...\n");
+    T94Levels::CheckResolve();
+    T94Levels::CheckSevenGStored();
+    T94Levels::CheckMigration();
+}
+
 int main(int argc, char* argv[])
 {
     const char* mode = (argc > 1) ? argv[1] : "verify";
@@ -16581,6 +16780,7 @@ int main(int argc, char* argv[])
     RunT72();
     RunT91();
     RunT92();
+    RunT94();
 
     if (g_failures)
     {

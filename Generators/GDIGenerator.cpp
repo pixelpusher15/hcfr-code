@@ -43,6 +43,7 @@
 #include <ws2tcpip.h>				// InetPtonA - inet_addr is deprecated and cannot report failure
 #pragma comment(lib, "ws2_32.lib")	// (stdafx defines VC_EXTRALEAN, so windows.h skips winsock.h - no conflict)
 #include "../MeasurePerf.h"
+#include "../libHCFR/PatternLevels.h"
 #include "../libHCFR/DolbyVisionTunnel.h"	// Murideo Dolby Vision: packet, VSIF, tunnel pixels, frames (T55)
 
 #include <string>
@@ -117,6 +118,7 @@ CGDIGenerator::CGDIGenerator()
 	m_brPi_user = GetConfig()->GetProfileInt("GDIGenerator","DISPLAYRPIUSER",0);
 	m_b10bitPGen = GetConfig()->GetProfileInt("GDIGenerator","TenBitPGen",0);
 	m_b10bitMadvr = GetConfig()->GetProfileInt("GDIGenerator","TenBitMadvr",0);
+	m_b10bitMuri = GetConfig()->GetProfileInt("GDIGenerator","Muri10bitLevels",0);
 	m_dvdoComPort = GetConfig()->GetProfileString("GDIGenerator","DvdoComPort","");
 	m_dvdoColorSpace = GetConfig()->GetProfileInt("GDIGenerator","DvdoColorSpace",0);
 	m_dvdoOutputFormat = GetConfig()->GetProfileInt("GDIGenerator","DvdoOutputFormat",0);
@@ -174,6 +176,7 @@ CGDIGenerator::CGDIGenerator(int nDisplayMode, BOOL b16_235)
 	m_b16_235 = b16_235;
 	m_b10bitPGen = GetConfig()->GetProfileInt("GDIGenerator","TenBitPGen",0);
 	m_b10bitMadvr = GetConfig()->GetProfileInt("GDIGenerator","TenBitMadvr",0);
+	m_b10bitMuri = GetConfig()->GetProfileInt("GDIGenerator","Muri10bitLevels",0);
 	m_dvdoComPort = GetConfig()->GetProfileString("GDIGenerator","DvdoComPort","");
 	m_dvdoColorSpace = GetConfig()->GetProfileInt("GDIGenerator","DvdoColorSpace",0);
 	m_dvdoOutputFormat = GetConfig()->GetProfileInt("GDIGenerator","DvdoOutputFormat",0);
@@ -432,6 +435,7 @@ void CGDIGenerator::SetPropertiesSheetValues()
 	m_GDIGenePropertiesPage.m_brPi_user=m_brPi_user;
 	m_GDIGenePropertiesPage.m_b10bitPGen=m_b10bitPGen;
 	m_GDIGenePropertiesPage.m_b10bitMadvr=m_b10bitMadvr;
+	m_GDIGenePropertiesPage.m_b10bitMuri=m_b10bitMuri;
 	m_GDIGenePropertiesPage.m_madVR_3d=m_madVR_3d;
 	m_GDIGenePropertiesPage.m_madVR_vLUT=m_madVR_vLUT;
 	m_GDIGenePropertiesPage.m_madVR_HDR=m_madVR_HDR;
@@ -574,6 +578,16 @@ void CGDIGenerator::GetPropertiesSheetValues()
 	{
 		m_b10bitMadvr=m_GDIGenePropertiesPage.m_b10bitMadvr;
 		GetConfig()->WriteProfileInt("GDIGenerator","TenBitMadvr",m_b10bitMadvr);
+		SetModifiedFlag(TRUE);
+	}
+
+	// SEVEN-G pattern levels: the box is the user's only once the SEVEN-G is independent of
+	// its output depth; until then RefreshUse10bitLevels keeps Muri10bitLevels equal to
+	// MuriBitDepth and the box only shows it (libHCFR/PatternLevels.h).
+	if ( PatternLevels::SevenGLevelsIndependentOfOutput() && m_b10bitMuri!=m_GDIGenePropertiesPage.m_b10bitMuri )
+	{
+		m_b10bitMuri=m_GDIGenePropertiesPage.m_b10bitMuri;
+		GetConfig()->WriteProfileInt("GDIGenerator","Muri10bitLevels",m_b10bitMuri);
 		SetModifiedFlag(TRUE);
 	}
 
