@@ -103,11 +103,12 @@ void CGeneralPropPage::DoDataExchange(CDataExchange* pDX)
 	DDX_Check(pDX, IDC_CHECK_USE_HSV, m_useHSV);
 	DDX_Control(pDX, IDC_CHECK_USE_ROUNDDOWN, m_bUseRoundDownCtrl);
 	DDX_Control(pDX, IDC_CHECK_USE_10bit, m_bUse10bitCtrl);
-	DDX_Check(pDX, IDC_CHECK_USE_10bit, m_bUse10bit);
 	DDX_Check(pDX, IDC_CHECK_USE_ROUNDDOWN, m_bUseRoundDown);
 	bool DVD = (GetConfig()->GetGeneratorType() == CColorHCFRConfig::enumManual);
 	if (DVD)
 	{
+		// Manual (disc) generator: the box is the manual pattern-levels value.
+		DDX_Check(pDX, IDC_CHECK_USE_10bit, m_bUse10bit);
 		if (GetConfig()->m_GammaOffsetType == 5)
 		{
 			m_bUse10bitCtrl.EnableWindow(TRUE);
@@ -123,6 +124,12 @@ void CGeneralPropPage::DoDataExchange(CDataExchange* pDX)
 	}
 	else
 	{
+		// Automatic generator: the box only SHOWS the selected output's pattern levels
+		// (libHCFR/PatternLevels.h); the generator page is the one place to set them.
+		// The shown state is never read back, so it cannot reach m_bUse10bit or
+		// References/Use10bit; the manual value is cleared here exactly as before.
+		if (!pDX->m_bSaveAndValidate)
+			CheckDlgButton(IDC_CHECK_USE_10bit, GetConfig()->GetUse10bitLevels() ? BST_CHECKED : BST_UNCHECKED);
 		m_bUse10bitCtrl.EnableWindow(FALSE);
 		m_bUseRoundDownCtrl.EnableWindow(FALSE);
 		m_bUse10bit = FALSE;
