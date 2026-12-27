@@ -4326,6 +4326,16 @@ bool CGDIGenerator_MuriDvSelectionCommitted(CString& msgOut)
 	return MuriDvCommitRestore(MuriDvKeepSelected, sel, msgOut);
 }
 
+// The generator page's OK (its idle-black re-send, libHCFR/MurideoIdleBlack.h): true when HCFR
+// holds Dolby Vision engaged on the device the live transport addresses, or on the configured
+// output's device (the one "Patterns off" would reach when nothing is live). HCFR's own record:
+// no traffic.
+bool CGDIGenerator_MuriDvEngagedAny()
+{
+	CSingleLock lock ( &s_genSerialLock, TRUE );
+	return MuriDvIsEngaged() || MuriDvIsEngagedKey(MuriDvSelectedKey());
+}
+
 // The Murideo dialog adopted a transport (Detect or Apply on a new address or port): a
 // device of this model with Dolby Vision state at ANOTHER address gets back what was found
 // on it (see MuriDvCommitRestore).
