@@ -10275,9 +10275,24 @@ void CMainView::OnSelchangeInfoDisplay()
 
 				if (pActiveFrame)
 				{
-					c1 = pActiveFrame->m_nTabbedViewIndex[1];
-					c2 = pActiveFrame->m_nTabbedViewIndex[2];
-					c3 = pActiveFrame->m_nTabbedViewIndex[3];
+					// Take the first three open tabs this pane can show, in tab order.
+					// A tab it has no pane for (the 3D viewer, the Measures view itself)
+					// is skipped, so it no longer hides the tabs that follow it.
+					static const int autoPaneViews[] = { IDS_LUMINANCE, IDS_GAMMA, IDS_NEARBLACK, IDS_NEARWHITE,
+						IDS_RGBLEVELS, IDS_COLORTEMP, IDS_SATLUM, IDS_SATLUMSHIFT, IDS_FREEMEASURES, IDS_CIECHARTVIEW_NAME };
+					int * pSlot[3] = { &c1, &c2, &c3 };
+					int nFound = 0;
+					for ( int t = 0; t < pActiveFrame->m_NbTabbedViews && nFound < 3; t++ )
+					{
+						for ( int k = 0; k < (int) ( sizeof ( autoPaneViews ) / sizeof ( autoPaneViews[0] ) ); k++ )
+						{
+							if ( pActiveFrame->m_nTabbedViewIndex[t] == autoPaneViews[k] )
+							{
+								* pSlot[nFound++] = autoPaneViews[k];
+								break;
+							}
+						}
+					}
 				}
 				bool g1 = false;
 				bool g2 = false;
