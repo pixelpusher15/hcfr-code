@@ -39,24 +39,24 @@ installed — every `.vcxproj` uses `PlatformToolset v143`). Installer/MSI: `Col
 ## Before merging any PR
 Run all of these and report the results in the PR:
 1. **Full-solution build** (above), 0 errors.
-2. **Accuracy harness**, at the level the change calls for. Say in the PR which level ran, or
-   that none was needed and why.
+2. **Accuracy harness**: one **full** run on the combined tree, not one per PR. Say in the PR
+   which run covers it (the commit that ran and its counts), or that none was needed and why.
    - **Full:** from Git Bash, `./Debug/ColorHCFR.exe -accuracytest` (from cmd:
      `Debug\ColorHCFR.exe -accuracytest`) — pass = **834 combos, 0 FAIL, exit code 0**.
-   - **Quick:** the same command with `quick` added (`./Debug/ColorHCFR.exe -accuracytest quick`)
-     — pass = **0 FAIL, exit code 0**, in a report marked `[QUICK subset]`. Quick skips the DCI
-     white and both 10-bit grids; it is a pre-flight and never replaces a full run.
-   - **Which level:**
-     - A change that cannot reach the color math the harness covers (UI, sensor drivers, view
-       logic, new modules nothing in the harness calls) needs no accuracy run of its own.
-     - A change to targets, grids, dE, the reference code in `Measure.cpp`, `AccuracyTest.cpp`
-       or a generator's code path needs a **quick** run on its final commit.
-     - A change to 10-bit handling, signal range or the DCI white needs a **full** run on its
-       final commit, because those are the rows quick skips.
-     - When in doubt about reach, run quick.
-   - **A full run is always required twice:** on the tip of a stack of PRs before the first of
-     them merges, and on the merged `main` a release is built from. A single PR that is not part
-     of a stack counts as a stack of one, so nothing merges without a full run on its tip.
+   - **When it runs:**
+     - A single PR or branch gets the other checks in this list and no accuracy run of its own.
+     - When the set of PRs ready to merge is known, merge them together locally on top of `main`
+       and run the full harness once on that commit. Its result covers every PR in the set.
+     - The set then merges together, with nothing else going into `main` in between, so `main`
+       ends on the tree that was tested. A set that is split, or gains a PR, needs a new run.
+     - A set in which no change can reach the color math the harness covers (UI, sensor drivers,
+       view logic, new modules nothing in the harness calls) needs no run.
+     - A full run is also required on the merged `main` a release is built from, unless its tree
+       is identical to one that already passed.
+     - If the combined run fails, bisect within the set.
+   - **Quick** (the same command with `quick` added, report marked `[QUICK subset]`, pass =
+     **0 FAIL, exit code 0**) is not part of the gate. It skips the DCI white and both 10-bit
+     grids; use it for a bisect or as a pre-flight, never in place of a full run.
    - **A result belongs to the exact tree it ran on.** An identical tree (for example a merge
      commit equal to the gated tip) is not re-run; any code change after the run voids it.
    - Use the `-accuracytest` form in Git Bash: MSYS rewrites a leading `/` into a path, which
