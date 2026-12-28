@@ -2112,8 +2112,7 @@ BEGIN
         MENUITEM "Mostrar la referencia",           IDM_RGB_GRAPH_REFERENCE
         MENUITEM "Mostrar la medida de referencia",   IDM_RGB_GRAPH_DATAREF
         MENUITEM "Curva Delta E",               IDM_RGB_GRAPH_DELTAE
-        MENUITEM "Balance",                     IDM_RGB_GRAPH_BALANCE
-        MENUITEM "Error de luminancia",         IDM_RGB_GRAPH_LUMERROR
+        MENUITEM "Incluir error de luminancia", IDM_RGB_GRAPH_LUMERROR
         MENUITEM SEPARATOR
         MENUITEM "Guardar...",                     IDM_GRAPH_SAVE
         POPUP "Escala"
@@ -4569,8 +4568,8 @@ BEGIN
     IDS_SATSHIFT_TBL_AVG        "media 0-%d:"
     IDS_SATSHIFT_TBL_AT100      "en 100:"
     IDS_SATSHIFT_TBL_MAX        "m\xE1x"
-    IDS_GRAPH_GSBALNOGAMMA      "Balance de la escala de grises"
-    IDS_GRAPH_GSLUMERROR        "Niveles de gris, error de luminancia"
+    IDS_GRAPH_GSBALNOGAMMA      "Niveles RGB"
+    IDS_GRAPH_GSLUMERROR        "Niveles RGB, con error de luminancia"
     IDM_RGB_GRAPH_LUMERROR      "Mostrar cada canal como un error porcentual con signo respecto a su luminancia objetivo"
     IDS_GRAPH_EOTFGAMMA         "EOTF (Gamma)"
     IDS_GRAPH_REFMEASGAMMA      "Gamma de la medida de referencia"

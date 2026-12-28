@@ -531,7 +531,6 @@ BEGIN_MESSAGE_MAP(CRGBHistoView, CSavingView)
 	ON_WM_CONTEXTMENU()
 	ON_COMMAND(IDM_RGB_GRAPH_REFERENCE, OnRgbGraphReference)
 	ON_COMMAND(IDM_RGB_GRAPH_DELTAE, OnRgbGraphDeltaE)
-	ON_COMMAND(IDM_RGB_GRAPH_BALANCE, OnRgbGraphBalance)
 	ON_COMMAND(IDM_RGB_GRAPH_LUMERROR, OnRgbGraphLumError)
 	ON_COMMAND(IDM_RGB_GRAPH_DATAREF, OnRgbGraphDataRef)	//Ki
 	ON_COMMAND(IDM_GRAPH_SETTINGS, OnGraphSettings)
@@ -697,7 +696,6 @@ void CRGBHistoView::OnContextMenu(CWnd* pWnd, CPoint point)
 
     pPopup->CheckMenuItem(IDM_RGB_GRAPH_REFERENCE, m_Grapher.m_showReference ? MF_CHECKED : MF_UNCHECKED | MF_BYCOMMAND);
     pPopup->CheckMenuItem(IDM_RGB_GRAPH_DELTAE, m_Grapher.m_showDeltaE ? MF_CHECKED : MF_UNCHECKED | MF_BYCOMMAND);
-	pPopup->CheckMenuItem(IDM_RGB_GRAPH_BALANCE, !m_Grapher.m_showLumError ? MF_CHECKED : MF_UNCHECKED | MF_BYCOMMAND);
 	pPopup->CheckMenuItem(IDM_RGB_GRAPH_LUMERROR, m_Grapher.m_showLumError ? MF_CHECKED : MF_UNCHECKED | MF_BYCOMMAND);
 	pPopup->CheckMenuItem(IDM_RGB_GRAPH_DATAREF, m_Grapher.m_showDataRef ? MF_CHECKED : MF_UNCHECKED | MF_BYCOMMAND); //Ki
 
@@ -724,14 +722,10 @@ void CRGBHistoView::OnRgbGraphDeltaE()
 	OnUpdate(NULL,NULL,NULL);
 }
 
-void CRGBHistoView::OnRgbGraphBalance()
-{
-	SelectLumError ( FALSE );
-}
-
+// "Include luminance error": one checkable item that flips the mode.
 void CRGBHistoView::OnRgbGraphLumError()
 {
-	SelectLumError ( TRUE );
+	SelectLumError ( !m_Grapher.m_showLumError );
 }
 
 // Balance or Luminance error: one choice of what the top chart plots. This
