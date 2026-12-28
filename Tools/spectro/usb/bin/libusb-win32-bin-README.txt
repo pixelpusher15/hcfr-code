@@ -1,12 +1,18 @@
-libusb-win32-bin v1.2.6.0 (01/17/2012) - [Package Information]
+
+This is libusb-win32 (http://libusb-win32.sourceforge.net) version 1.2.7.3.
+Libusb-win32 is a library that allows userspace application to access USB
+devices on Windows operation systems (Win2k, WinXP, Vista, Win7).
+It is derived from and fully API compatible to libusb available at
+http://libusb.sourceforge.net.
+
+For more information visit the project's web site at:
+
+http://libusb-win32.sourceforge.net
+http://sourceforge.net/projects/libusb-win32
+
 
 ALL ARCHITECTURES:
-  x86\libusb0_x86.dll: x86 32-bit library. Must be renamed to libusb0.dll
-    On 64 bit, Installs to Windows\syswow64\libusb0.dll.
-    On 32 bit, Installs to Windows\system32\libusb0.dll.
-
-  x86\inf-wizard.exe: inf-wizard application with embedded libusb-win32
-    v1.2.6.0 binaries.
+    v1.2.7.3 binaries.
 
 X86 ONLY ARCHITECTURES:
   x86\libusb0.sys: x86 32-bit driver.
@@ -16,12 +22,3 @@ AMD64-INTEL64 ONLY ARCHITECTURES:
   amd64\libusb0.sys: x64 64-bit driver.
     Installs to Windows\system32\drivers\libusb0.sys
 
-  amd64\libusb0.dll: x64 64-bit library.
-    Installs to Windows\system32\libusb0.dll
-
-IA64 ONLY ARCHITECTURES:
-  ia64\libusb0.sys: IA64 64-bit driver.
-    Installs to Windows\system32\drivers\libusb0.sys
-
-  ia64\libusb0.dll: IA64 64-bit library.
-    Installs to Windows\system32\libusb0.dll
