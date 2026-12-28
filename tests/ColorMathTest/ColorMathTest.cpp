@@ -17084,6 +17084,55 @@ static void RunT94()
     T94Levels::CheckMigration();
 }
 
+// ===========================================================================
+// T95: the Murideo idle black at the generator page's OK (libHCFR/MurideoIdleBlack.h).
+// Pure assertions, no golden files. Every combination of the five inputs across
+// display modes -1..11 (DISPLAY_GDI..DISPLAY_SIXG plus one out of range on each
+// side) is checked against the rule restated below, and the count of "send"
+// answers must be exactly two (SEVEN-G and SIX-G, all conditions met).
+// ===========================================================================
+#include "../../libHCFR/MurideoIdleBlack.h"
+
+namespace T95IdleBlack
+{
+    // The rule, restated: re-send only when the range changed, the output is
+    // the SEVEN-G (9) or the SIX-G (10), the page's readout answered for it,
+    // Dolby Vision is not engaged, and no built-in pattern shown from the page
+    // is known to be up.
+    static bool Expected(bool rangeChanged, int mode, bool answered, bool dv, bool shown)
+    {
+        const bool murideo = (mode == 9 || mode == 10);
+        return rangeChanged && murideo && answered && !dv && !shown;
+    }
+
+    static void CheckAll()
+    {
+        int sends = 0, checked = 0;
+        for (int mode = -1; mode <= 11; ++mode)
+            for (int bits = 0; bits < 16; ++bits)
+            {
+                const bool rc = (bits & 1) != 0, an = (bits & 2) != 0, dv = (bits & 4) != 0, sh = (bits & 8) != 0;
+                const bool got = MurideoIdleBlack::ShouldResend(rc, mode, an, dv, sh);
+                const bool want = Expected(rc, mode, an, dv, sh);
+                ++checked;
+                if (got) ++sends;
+                if (got != want)
+                    Fail("T95: mode %d rangeChanged %d answered %d dv %d shown %d: got %d, want %d",
+                         mode, (int)rc, (int)an, (int)dv, (int)sh, (int)got, (int)want);
+            }
+        if (checked != 13 * 16) Fail("T95: checked %d combinations, want %d", checked, 13 * 16);
+        if (sends != 2) Fail("T95: %d combinations send, want exactly 2", sends);
+        if (MurideoIdleBlack::MODE_SEVENG != 9 || MurideoIdleBlack::MODE_SIXG != 10)
+            Fail("T95: mode constants %d / %d, want 9 / 10", (int)MurideoIdleBlack::MODE_SEVENG, (int)MurideoIdleBlack::MODE_SIXG);
+    }
+}
+
+static void RunT95()
+{
+    printf("T95 Murideo idle black at the generator page's OK...\n");
+    T95IdleBlack::CheckAll();
+}
+
 int main(int argc, char* argv[])
 {
     const char* mode = (argc > 1) ? argv[1] : "verify";
@@ -17151,6 +17200,7 @@ int main(int argc, char* argv[])
     RunT92();
     RunT93();
     RunT94();
+    RunT95();
 
     if (g_failures)
     {
