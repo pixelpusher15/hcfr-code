@@ -48,6 +48,7 @@
 #include "spyd2.h"
 //#undef SALONEINSTLIB
 #include "libHCFR/MeterCalibrationRule.h"
+#include "libHCFR/MeterCorrectionStep.h"
 // HCFR's resource ids (the language DLL's strings), included after the driver
 // headers so its macros cannot reach them.
 #include "resource.h"
@@ -57,6 +58,13 @@ static_assert(MeterCalibrationRule::NonDeferrableMask == (unsigned int)inst_calt
               "MeterCalibrationRule::NonDeferrableMask must equal inst_calt_n_dfrble_mask");
 static_assert(MeterCalibrationRule::EmissiveDark == (unsigned int)inst_calt_em_dark,
               "MeterCalibrationRule::EmissiveDark must equal inst_calt_em_dark");
+// MeterCorrectionStep restates three Display Type flags without the driver types.
+static_assert(MeterCorrectionStep::kFlagMtx == (unsigned int)inst_dtflags_mtx,
+              "MeterCorrectionStep::kFlagMtx must equal inst_dtflags_mtx");
+static_assert(MeterCorrectionStep::kFlagCcss == (unsigned int)inst_dtflags_ccss,
+              "MeterCorrectionStep::kFlagCcss must equal inst_dtflags_ccss");
+static_assert(MeterCorrectionStep::kFlagCcmx == (unsigned int)inst_dtflags_ccmx,
+              "MeterCorrectionStep::kFlagCcmx must equal inst_dtflags_ccmx");
 
 
 namespace
@@ -273,7 +281,7 @@ ArgyllMeterWrapper::~ArgyllMeterWrapper()
     }
 }
 
-bool ArgyllMeterWrapper::connectAndStartMeter(std::string& errorDescription, eReadingType readingType, CString SpectralType, bool debugmode, double int_time, bool refresh)
+bool ArgyllMeterWrapper::connectAndStartMeter(std::string& errorDescription, eReadingType readingType, CString SpectralType, bool debugmode, double int_time, bool refresh, bool intTimeNotice)
 {
    inst_code instCode;
    // A start sets the driver's mode, successful or not (getStartCount).
@@ -482,7 +490,7 @@ bool ArgyllMeterWrapper::connectAndStartMeter(std::string& errorDescription, eRe
                 errorDescription = "Couldn't set trigger mode";
                 return false;
             }
-            if (i_time != c_it && debugmode)
+            if (i_time != c_it && debugmode && intTimeNotice)
             {
                 char t [50];
                 if (i_time != 0.0)
@@ -1179,6 +1187,41 @@ bool ArgyllMeterWrapper::isDisplayTypeCorrected(int index)
         return false;
     }
     return (displayTypes[index].flags & (inst_dtflags_ccss | inst_dtflags_ccmx)) != 0;
+}
+
+bool ArgyllMeterWrapper::getDisplayTypeInfo(int index, unsigned int& flags, int& refr, int& cbid, int& ccCbid, std::string& path)
+{
+    path.clear();
+    if (m_meter == NULL || index < 0)
+    {
+        return false;
+    }
+    inst_disptypesel* displayTypes;
+    int numItems;
+    if (m_meter->get_disptypesel(m_meter, &numItems, &displayTypes, 0, 0) != inst_ok || index >= numItems)
+    {
+        return false;
+    }
+    flags = (unsigned int)displayTypes[index].flags;
+    refr = displayTypes[index].refr;
+    cbid = displayTypes[index].cbid;
+    ccCbid = displayTypes[index].cc_cbid;
+    if ((displayTypes[index].flags & (inst_dtflags_ccss | inst_dtflags_ccmx)) != 0 && displayTypes[index].path != NULL)
+    {
+        path = displayTypes[index].path;
+    }
+    return true;
+}
+
+void ArgyllMeterWrapper::refreshDisplayTypeList()
+{
+    checkMeterIsInitialized();
+    inst_disptypesel* displayTypes;
+    int numItems;
+    // The driver frees its list and lists the installed files again; the built-in
+    // entries come first either way (inst_creat_disptype_list), so their indices
+    // do not move.
+    m_meter->get_disptypesel(m_meter, &numItems, &displayTypes, 0, 1);
 }
 
 bool ArgyllMeterWrapper::deriveDisplayTypeCalibration(int displayTypeIndex, int& baseIndex, Matrix& nativeCal, Matrix& currentCal, std::string& why)

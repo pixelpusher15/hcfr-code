@@ -439,6 +439,11 @@ int SpectralSample::getNumSamples() const
     return m_ccss ? m_ccss->no_samp : 0;
 }
 
+int SpectralSample::getRefreshMode() const
+{
+    return m_ccss ? m_ccss->refrmode : -1;
+}
+
 
 const char* SpectralSample::getDescription() const
 {

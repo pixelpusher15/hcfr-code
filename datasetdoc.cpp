@@ -80,10 +80,12 @@ static char THIS_FILE[] = __FILE__;
 #endif
 
 // Defined below (near the calibration entry points); used by the new-document
-// wizard's Argyll branch as well.
+// wizard's Argyll branch as well. The last two are also the meter correction
+// page's (CArgyllSensor::ApplyCorrectionChoice), as is PeekCorrectionFile.
 static bool ConfirmMatrixCalOverSpectral(CSensor* pSensor, LPCSTR fileToLoad = NULL);
-static bool RefuseMatrixCalOverDriverSpectral(CSensor* pSensor);
-static BOOL LoadCalibrationFileKeepingSpectral(CSensor* pSensor, CString & fileName);
+bool RefuseMatrixCalOverDriverSpectral(CSensor* pSensor);
+BOOL LoadCalibrationFileKeepingSpectral(CSensor* pSensor, CString & fileName);
+CSensor * CreateSensorObject(int aID);	// below CreateSensor
 
 /////////////////////////////////////////////////////////////////////////////
 // Current file format version. 
@@ -784,57 +786,67 @@ void CDataSetDoc::UpdateFrameCounts()
 
 void CDataSetDoc::CreateSensor(int aID)
 {
-	CString	Msg, Title;
-
 	if(m_pSensor != NULL)
 		delete m_pSensor;
+
+	m_pSensor = CreateSensorObject(aID);
+}
+
+// The one map from a sensor ID (the new-document wizard's list) to a sensor object.
+// Also the wizard's: it creates the chosen sensor before Finish (NewDocWizard.cpp).
+// No constructor here touches a device.
+CSensor * CreateSensorObject(int aID)
+{
+	CString	Msg, Title;
+	CSensor * pSensor = NULL;
 
 	switch(aID)
 	{
 		case 0:
-				m_pSensor=new CKiSensor();
+				pSensor=new CKiSensor();
 				break;
 		case 1:
-				m_pSensor=new CSimulatedSensor();
+				pSensor=new CSimulatedSensor();
 				break;
 #ifdef USE_NON_FREE_CODE
 		case 2:
-				m_pSensor=new CSpyderIISensor();
+				pSensor=new CSpyderIISensor();
 				break;
 #endif
 		case 3:
-				m_pSensor=new CDTPSensor();
+				pSensor=new CDTPSensor();
 				break;
 #ifdef USE_NON_FREE_CODE
 		case 4:
-				m_pSensor=new CEyeOneSensor();
+				pSensor=new CEyeOneSensor();
 				break;
 		case 5:
-				m_pSensor=new CMTCSSensor();
+				pSensor=new CMTCSSensor();
 				break;
 		case 6:
-				m_pSensor=new CSpyder3Sensor();
+				pSensor=new CSpyder3Sensor();
 				break;
 #endif
 		case 7:		// 7 and 8 must be matched here: default reads aID >= 7 as an Argyll meter pointer
-				m_pSensor=new CCRISensor();
+				pSensor=new CCRISensor();
 				break;
 		case 8:
-				m_pSensor=new CAdmesySensor();
+				pSensor=new CAdmesySensor();
 				break;
 		default:
             if(aID >= 7 || aID < 0)
             {
-				m_pSensor=new CArgyllSensor((ArgyllMeterWrapper*)aID);
+				pSensor=new CArgyllSensor((ArgyllMeterWrapper*)aID);
             }
             else
             {
 				Msg.LoadString ( IDS_UNKNOWNSENSOR1 );
 				Title.LoadString ( IDS_ERROR );
 				GetColorApp()->InMeasureMessageBox(Msg,Title,MB_ICONERROR | MB_OK);
-				m_pSensor=new CSimulatedSensor();
+				pSensor=new CSimulatedSensor();
             }
 	}
+	return pSensor;
 }
 
 void CDataSetDoc::CreateGenerator(int aID)
@@ -977,11 +989,26 @@ BOOL CDataSetDoc::OnNewDocument()
 						m_pGenerator->Configure();
 				}
 
-				CreateSensor(propSheet.m_Page2.GetCurrentID());
+				if ( propSheet.CorrectionStepFinished() )
+				{
+					// The meter's corrections were chosen on the wizard's Correction
+					// step: the wizard started the meter and applied the choice its In
+					// force line stated, so the document takes that sensor as it is. No
+					// sheet and no question follow.
+					if ( m_pSensor != NULL )
+						delete m_pSensor;
+					m_pSensor = propSheet.TakeCandidate();
+				}
+				else
+					CreateSensor(propSheet.m_Page2.GetCurrentID());
 				if(m_pSensor==NULL || m_pGenerator==NULL)
 					return FALSE;	// Something went wrong during creation
 
-				if ( propSheet.m_Page2.GetCurrentID() < 2)
+				if ( propSheet.CorrectionStepFinished() )
+				{
+					// Done on the Correction step (see above).
+				}
+				else if ( propSheet.m_Page2.GetCurrentID() < 2)
 				{
 					// HCFR sensor or simulated sensor,
 					if(propSheet.m_Page2.m_sensorTrainingMode == 1)
@@ -2061,7 +2088,7 @@ void CDataSetDoc::OnCalibrationExisting()
 // ConfirmMatrixCalOverSpectral, and again after its sensor Init), the simultaneous
 // and existing-reference fits (before measuring, and in ComputeAdjustmentMatrix),
 // and the correction file loads (through ConfirmMatrixCalOverSpectral).
-static bool RefuseMatrixCalOverDriverSpectral(CSensor* pSensor)
+bool RefuseMatrixCalOverDriverSpectral(CSensor* pSensor)
 {
 	if ( pSensor == NULL || MatrixCalibrationAllowed(pSensor->GetSpectralRecord()) )
 		return false;
@@ -2084,6 +2111,7 @@ static bool RefuseMatrixCalOverDriverSpectral(CSensor* pSensor)
 //     correction (GetEffectiveMatrix, as HCFR 4.1 did), so the correction keeps
 //     affecting the values shown, and the warning says that instead.
 static bool PeekCalibrationFile(LPCSTR fileName, int& method, int& basis);
+bool PeekCorrectionFile(LPCSTR fileName, int& method, int& basis, SpectralCorrectionRecord& rec);
 static bool ConfirmMatrixCalOverSpectral(CSensor* pSensor, LPCSTR fileToLoad)
 {
 	if ( RefuseMatrixCalOverDriverSpectral(pSensor) )
@@ -2118,6 +2146,14 @@ static bool ConfirmMatrixCalOverSpectral(CSensor* pSensor, LPCSTR fileToLoad)
 // itself then refuses the file and changes nothing.
 static bool PeekCalibrationFile(LPCSTR fileName, int& method, int& basis)
 {
+	SpectralCorrectionRecord	rec;
+	return PeekCorrectionFile(fileName, method, basis, rec);
+}
+
+// The same, with the spectral correction record the file carries (none: not
+// present). The meter correction page reads a file this way before it is chosen.
+bool PeekCorrectionFile(LPCSTR fileName, int& method, int& basis, SpectralCorrectionRecord& rec)
+{
 	CSensor	peek;
 	bool	bRead = false;
 	TRY
@@ -2127,6 +2163,7 @@ static bool PeekCalibrationFile(LPCSTR fileName, int& method, int& basis)
 		peek.CSensor::Serialize(ar);
 		method = peek.GetCalibrationMethod();
 		basis = peek.GetFitBasis();
+		rec = peek.GetSpectralRecord();
 		bRead = true;
 	}
 	CATCH_ALL ( e )
@@ -2159,7 +2196,7 @@ static int FitBasisOfReadings(CSensor* pSensor)
 // the file installs a matrix method, that sample is dropped here through the
 // sensor's ClearSpectralCorrection (sample and path with it), and the file's
 // record is kept unless it, too, relies on the driver applying a sample.
-static BOOL LoadCalibrationFileKeepingSpectral(CSensor* pSensor, CString & fileName)
+BOOL LoadCalibrationFileKeepingSpectral(CSensor* pSensor, CString & fileName)
 {
 	SpectralCorrectionRecord prev = pSensor->GetSpectralRecord();
 	if ( !pSensor->LoadCalibrationFile(fileName) )

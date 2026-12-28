@@ -81,6 +81,9 @@ public:
     // Number of spectral samples currently held (0 if none). Lets callers/tests
     // query the set size without pulling in the Argyll ccss struct definition.
     int getNumSamples() const;
+    // The refresh mode the sample states (DISPLAY_TYPE_REFRESH): 1 refresh, 0 not,
+    // -1 when it does not say (a correlation CSV never does).
+    int getRefreshMode() const;
 
     // ArgyllMeterWrapper may access this member functions. It needs to be able to retrieve
     // a ccss structure in order to load it into the meter.

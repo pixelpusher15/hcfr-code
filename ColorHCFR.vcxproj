@@ -772,6 +772,7 @@
     </ClCompile>
     <ClCompile Include="Sensors\ArgyllSensor.cpp" />
     <ClCompile Include="Sensors\Argyllsensorproppage.cpp" />
+    <ClCompile Include="Sensors\MeterCorrectionPage.cpp" />
     <ClCompile Include="Sensors\DTPSensor.cpp">
       <AdditionalIncludeDirectories Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -1022,6 +1023,7 @@
     <ClInclude Include="Generators\ManualDVDGenerator.h" />
     <ClInclude Include="Sensors\ArgyllSensor.h" />
     <ClInclude Include="Sensors\Argyllsensorproppage.h" />
+    <ClInclude Include="Sensors\MeterCorrectionPage.h" />
     <ClInclude Include="Sensors\DTPSensor.h" />
     <ClInclude Include="Sensors\CRISensor.h" />
     <ClInclude Include="Sensors\AdmesySensor.h" />

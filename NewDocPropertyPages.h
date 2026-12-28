@@ -53,6 +53,10 @@ public:
 	int GetCurrentID() { return m_currentID; }
 	LPCSTR	GetFileSubDir () { return GetThcFileSubDir ( m_currentID ); }
 
+	// The new-document wizard's meter page (CNewDocWizard sets it): a meter with a
+	// correction step shows only the meter list, and Next leads to that step.
+	BOOL	m_bInWizard;
+
 	virtual UINT GetHelpId ( LPSTR lpszTopic );
 
 // Overrides
@@ -61,6 +65,7 @@ public:
 	public:
 	virtual BOOL OnSetActive();
 	virtual BOOL OnWizardFinish();
+	virtual LRESULT OnWizardNext();
 	virtual void OnOK();
     virtual BOOL OnInitDialog();
 	protected:
@@ -76,6 +81,8 @@ protected:
 	DECLARE_MESSAGE_MAP()
 private:
     void AddSensor(LPCTSTR name, int id);
+	void UpdateWizardStep();
+	CStatic	m_wizardNote;		// the wizard: what this page chooses and what follows
 
 };
 
