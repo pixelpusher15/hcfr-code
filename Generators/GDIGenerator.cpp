@@ -1271,11 +1271,13 @@ namespace {
 	std::string	s_dvdoOwedBlack;
 	CString		s_dvdoOwedPort;
 	// The Murideo's run-end black is owed the same way on the serial transport: the port, and
-	// the model, depth and color-space byte the black was to carry. The next successful open
+	// the model, depth and color-space byte the black was to carry, and the pattern range of the
+	// run it closes (its code, DolbyVisionTunnel::MurideoBlackCode). The next successful open
 	// of that port sends it (MuriSerialOpen).
 	bool		s_muriOwedBlack = false;
 	CString		s_muriOwedPort;
 	int			s_muriOwedModel = 0, s_muriOwedDepth = 0, s_muriOwedCs = 0;
+	bool		s_muriOwedLim = true;		// the run's range: true = 16 - 235, false = 0 - 255
 	bool MuriDvOwedBlackAtOpen();	// defined below: the Dolby Vision run-end black, owed the same way
 	bool MuriCmdRgbTriplet(int r, int g, int b, int bgR, int bgG, int bgB, int size, int depth, int csId);	// defined below
 	bool SixGCmdRgbTriplet(int r, int g, int b, int bgR, int bgG, int bgB, int size);						// defined below
@@ -2239,14 +2241,16 @@ namespace {
 		s_muriDiag.Format(LS(IDS_GEN_MURI_OPENED), (LPCTSTR)comPort, (unsigned long)MURI_BAUD);
 		// A run-end black owed to this port (see s_muriOwedBlack): send it now, as DvdoOpen does.
 		// It is the frame the run's own closing black would have been - same model, depth and
-		// color-space byte - so it changes nothing about the device's format. A frame goes out
-		// on the serial transport only when s_muriUseNet is off, which is how every caller
-		// arrives here (MuriConnect).
+		// color-space byte, and the black of that run's pattern range - so it changes nothing
+		// about the device's format. A frame goes out on the serial transport only when
+		// s_muriUseNet is off, which is how every caller arrives here (MuriConnect).
 		if (s_muriOwedBlack && !s_muriUseNet && s_muriOwedModel == s_muriModel && s_muriOwedPort.CompareNoCase(comPort) == 0)
 		{
 			s_muriOwedBlack = false; s_muriOwedPort.Empty();	// one attempt per failure, never a loop
-			const bool shown = (s_muriModel == 1) ? SixGCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100)
-												  : MuriCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100, s_muriOwedDepth, s_muriOwedCs);
+			const int k8 = DolbyVisionTunnel::MurideoBlackCode(s_muriOwedLim, 0);
+			const int k  = DolbyVisionTunnel::MurideoBlackCode(s_muriOwedLim, s_muriOwedDepth);
+			const bool shown = (s_muriModel == 1) ? SixGCmdRgbTriplet(k8, k8, k8, k8, k8, k8, 100)
+												  : MuriCmdRgbTriplet(k, k, k, k, k, k, 100, s_muriOwedDepth, s_muriOwedCs);
 			if (!s_muriOpen) return false;		// the write failed and released the port
 			if (shown) s_muriPatchUp = false;
 			s_muriDiag.Format(LS(IDS_GEN_MURI_OPENED), (LPCTSTR)comPort, (unsigned long)MURI_BAUD);
@@ -4326,6 +4330,16 @@ bool CGDIGenerator_MuriDvSelectionCommitted(CString& msgOut)
 	return MuriDvCommitRestore(MuriDvKeepSelected, sel, msgOut);
 }
 
+// The generator page's OK (its idle-black re-send, libHCFR/MurideoIdleBlack.h): true when HCFR
+// holds Dolby Vision engaged on the device the live transport addresses, or on the configured
+// output's device (the one "Patterns off" would reach when nothing is live). HCFR's own record:
+// no traffic.
+bool CGDIGenerator_MuriDvEngagedAny()
+{
+	CSingleLock lock ( &s_genSerialLock, TRUE );
+	return MuriDvIsEngaged() || MuriDvIsEngagedKey(MuriDvSelectedKey());
+}
+
 // The Murideo dialog adopted a transport (Detect or Apply on a new address or port): a
 // device of this model with Dolby Vision state at ANOTHER address gets back what was found
 // on it (see MuriDvCommitRestore).
@@ -6182,10 +6196,13 @@ static bool DvdoRunEndBlack(const CString& comPort, int colorSpace, int outputRa
 	return false;
 }
 
-// Murideo: a 0x008C patch of code 0 at full size over a code-0 surround - the black PGenerator
-// gets outside Dolby Vision (PGenBlackCode). The colour-space byte rewrites the device's cat-99
-// register (see MuriCmdRgbTriplet), so it carries the session's id, exactly as the sweep's own
-// patches did, and the depth byte the sweep's depth.
+// Murideo: a full-size 0x008C black over a black surround, in the pattern range of the run that
+// ends (lim: the generator's m_b16_235, every patch of the run was encoded with it) - code 16 (64
+// at 10 bits) for 16 - 235, code 0 for 0 - 255 (DolbyVisionTunnel::MurideoBlackCode). It is the
+// same black a settings Apply and "Patterns off" leave up, so the idle screen is one black whatever
+// put it there. It used to be code 0 whatever the range. The colour-space byte rewrites the
+// device's cat-99 register (see MuriCmdRgbTriplet), so it carries the session's id, exactly as the
+// sweep's own patches did, and the depth byte the sweep's depth.
 // The SIX-G gets its own 0x006C black (8-bit, no color-space byte; see SixGCmdRgbTriplet).
 // Returns false only when a patch HCFR sent may still be on the screen (s_muriPatchUp) and the
 // black could not be sent - the same contract as DvdoRunEndBlack, and the caller reports it the
@@ -6193,7 +6210,7 @@ static bool DvdoRunEndBlack(const CString& comPort, int colorSpace, int outputRa
 // stale while no patch was being sent (cable pulled and put back during continuous measures on
 // one color) still counts as open, exactly as on the DVDO. A SIX-G that acknowledged the black
 // with a refusal status answered, so its port is not stale: no reopen, the black is not shown.
-static bool MuriRunEndBlack(bool useNet, const CString& ip, const CString& comPort, int tcpPort, int csId, int depth)
+static bool MuriRunEndBlack(bool useNet, const CString& ip, const CString& comPort, int tcpPort, int csId, int depth, bool lim)
 {
 	CSingleLock lock ( &s_genSerialLock, TRUE );
 	MuriSetTcpPort((tcpPort > 0) ? tcpPort : 23);
@@ -6209,11 +6226,15 @@ static bool MuriRunEndBlack(bool useNet, const CString& ip, const CString& comPo
 		}
 		if (!MuriConnect(useNet, ip, comPort)) continue;
 		if (s_muriModel == 1)
-			sent = SixGCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100);
+		{
+			const int k8 = DolbyVisionTunnel::MurideoBlackCode(lim, 0);		// 8-bit triplet
+			sent = SixGCmdRgbTriplet(k8, k8, k8, k8, k8, k8, 100);
+		}
 		else
 		{
 			if (csId < 0 || csId > 4) csId = MuriSessionColorSpace();	// never learned this session: as Init does
-			sent = MuriCmdRgbTriplet(0, 0, 0, 0, 0, 0, 100, depth, csId);
+			const int k = DolbyVisionTunnel::MurideoBlackCode(lim, depth);
+			sent = MuriCmdRgbTriplet(k, k, k, k, k, k, 100, depth, csId);
 		}
 	}
 	if (sent) { s_muriPatchUp = false; s_muriOwedBlack = false; s_muriOwedPort.Empty(); return true; }
@@ -6223,7 +6244,7 @@ static bool MuriRunEndBlack(bool useNet, const CString& ip, const CString& comPo
 	if (s_muriPatchUp && !s_muriUseNet && !comPort.IsEmpty() && !(s_muriModel == 1 && s_muriOpen && s_sixgLastAck > 0))
 	{
 		s_muriOwedBlack = true; s_muriOwedPort = comPort;
-		s_muriOwedModel = s_muriModel; s_muriOwedDepth = depth; s_muriOwedCs = csId;
+		s_muriOwedModel = s_muriModel; s_muriOwedDepth = depth; s_muriOwedCs = csId; s_muriOwedLim = lim;
 	}
 	return !s_muriPatchUp;
 }
@@ -6267,7 +6288,7 @@ BOOL CGDIGenerator::Release(INT nbNext)
 		&& !dvBlack)
 	{
 		if (!MuriRunEndBlack(m_muriUseNetwork != 0, m_muriIp, m_muriComPort, m_muriTcpPort, m_muriColorSpaceId,
-				GetConfig()->GetUse10bitLevels() ? 1 : 0))
+				GetConfig()->GetUse10bitLevels() ? 1 : 0, m_b16_235 != 0))
 			PostEndBlackNotSent(CGDIGenerator_MuriModelName());
 	}
 	// Unconditional: Show and Apply deliberately leave the port open, so a session that

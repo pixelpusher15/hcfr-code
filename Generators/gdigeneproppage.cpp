@@ -27,6 +27,7 @@
 #include "PGenProtocol.h"
 #include "../libHCFR/DolbyVisionTunnel.h"	// Murideo settings: which Dolby Vision choices engage
 #include "../libHCFR/PatternLevels.h"
+#include "../libHCFR/MurideoIdleBlack.h"	// the generator page's OK: re-send the Murideo idle black?
 #include <uxtheme.h>
 #include <vsstyle.h>
 #pragma comment(lib, "uxtheme.lib")
@@ -100,6 +101,8 @@ static char THIS_FILE[] = __FILE__;
 static_assert(PatternLevels::MODE_MADVR == DISPLAY_madVR && PatternLevels::MODE_PGEN == DISPLAY_rPI &&
 	PatternLevels::MODE_SEVENG == DISPLAY_MURIDEO && PatternLevels::MODE_SIXG == DISPLAY_SIXG,
 	"PatternLevels output modes must match DISPLAY_*");
+static_assert(MurideoIdleBlack::MODE_SEVENG == DISPLAY_MURIDEO && MurideoIdleBlack::MODE_SIXG == DISPLAY_SIXG,
+	"MurideoIdleBlack output modes must match DISPLAY_*");
 
 // Implemented in GDIGenerator.cpp: open the port, run output setup, then close.
 extern bool CGDIGenerator_DvdoTestConnection(const CString& comPort, CString& fwOut);
@@ -159,6 +162,7 @@ extern bool        CGDIGenerator_MuriDvFullRangeNote(int dvSetting, BOOL b16_235
 extern bool        CGDIGenerator_MuriDvRefusesReference(int dvSetting, CString& msgOut);
 extern CString     CGDIGenerator_MuriDvContainerLine();
 extern bool        CGDIGenerator_MuriDvTransportCommitted(bool useNet, const CString& ip, const CString& comPort, CString& msgOut);
+extern bool        CGDIGenerator_MuriDvEngagedAny();	// HCFR holds Dolby Vision engaged on the live or configured device
 extern bool        CGDIGenerator_MuriQueryState(bool useNet, const CString& ip, const CString& comPort, int& timingId, int& csId, int& bt2020, int& hdrMode, int& bitDepth);
 
 IMPLEMENT_DYNCREATE(CGDIGenePropPage, CPropertyPageWithHelp)
@@ -174,6 +178,10 @@ CGDIGenePropPage::CGDIGenePropPage() : CPropertyPageWithHelp(CGDIGenePropPage::I
 	m_muriQuerying = FALSE;
 	m_pgenQuerySettle = FALSE;
 	m_pgenLastOk = FALSE;
+	m_muriReadoutOk = FALSE;
+	m_muriReadoutModel = -1;
+	m_muriReadoutNet = false;
+	m_muriPatternShown = FALSE;
 	m_pgenReadoutDovi = FALSE;
 	m_offsety =0;
 	m_bgStimPercent = 0;
@@ -460,6 +468,11 @@ int CGDIGenePropPage::ModeToCombo(int mode)
 BOOL CGDIGenePropPage::OnInitDialog()
 {
 	CPropertyPageWithHelp::OnInitDialog();
+	// The page object lives as long as the generator, its window only while the sheet is open: the
+	// Murideo idle-black evidence (see OnOK) belongs to this opening of the page alone.
+	m_muriReadoutOk = FALSE;
+	m_muriReadoutModel = -1;
+	m_muriPatternShown = FALSE;
 	BuildRuntimeLayout();
 	Relayout();
 	return TRUE;
@@ -964,6 +977,7 @@ void CGDIGenePropPage::OnSelchangeOutput()
 	m_nDisplayMode = ComboToMode(s);
 	if (m_nDisplayMode == DISPLAY_ccast)
 		m_b16_235 = FALSE;
+	m_muriReadoutOk = FALSE;	// another output (or model): the last readout was not of it
 	Relayout();
 	if (m_nDisplayMode == DISPLAY_rPI)
 		QueryPGenerator();
@@ -2592,6 +2606,38 @@ void CGDIGenePropPage::OnOK()
 		GetConfig()->WriteProfileInt("GDIGenerator",MURIKEY("MuriPatternBer"), CGDIGenerator_MuriPatBer(pg, pi));	// bank, so restore/Show pick the right one (ids collide across banks)
 	}
 
+	// Murideo SEVEN-G / SIX-G: the black on screen between measurements is one HCFR sent ("Patterns
+	// off", a settings Apply), in the stored pattern range. A range changed here leaves it in the old
+	// range (a raised floor on a full-range display) until something redraws it, so it is sent again
+	// in the new one - after RGB_16_235 is written above, which MuriSendBlackKnown reads. The rule is
+	// libHCFR/MurideoIdleBlack.h (T95):
+	//  - only when the page's status readout ANSWERED during this page's life for this model and
+	//    transport (m_muriReadoutOk): OK never opens a connection that has not worked. Accepted
+	//    trade-off: a unit that answered while the page was open and was switched off before OK
+	//    costs this send's timeouts once. Without a readout in this page session nothing is sent.
+	//  - never while HCFR holds Dolby Vision engaged: that black's range belongs to the packet sent
+	//    at the engage, and the note above says the range takes effect at the next engage.
+	//  - not over a built-in pattern this page's "Show pattern" put up (m_muriPatternShown). A
+	//    pattern shown in an earlier page session, or from the device itself, is not known here and
+	//    is replaced by black.
+	// A failed send is silent: a device-transcript note, and OK still closes the page.
+	{
+		const bool rangeChanged = (m_b16_235 ? TRUE : FALSE) != oldRange;
+		const bool isMuri = (m_nDisplayMode == DISPLAY_MURIDEO || m_nDisplayMode == DISPLAY_SIXG);
+		const bool answered = isMuri && MuriReadoutAnsweredFor(m_nDisplayMode == DISPLAY_SIXG ? 1 : 0);
+		// The lock-taking Dolby Vision check only when it can change the answer.
+		const bool dv = rangeChanged && answered && CGDIGenerator_MuriDvEngagedAny();
+		if (MurideoIdleBlack::ShouldResend(rangeChanged, m_nDisplayMode, answered, dv, m_muriPatternShown != FALSE))
+		{
+			bool net; CString ip, com; MuriXport(net, ip, com);
+			CString msg;
+			bool ok;
+			{ CWaitCursor wait; ok = CGDIGenerator_MuriPatternsOff(net, ip, com, msg); }
+			CGDIGenerator_MuriTraceNote(ok ? CString(_T("generator page OK: pattern range changed; idle black re-sent in the new range"))
+			                               : _T("generator page OK: pattern range changed; the idle black could not be re-sent (") + msg + _T(")"));
+		}
+	}
+
 	if (GetConfig()->m_GammaOffsetType == 5 || GetConfig()->m_GammaOffsetType == 8 || GetConfig()->m_GammaOffsetType == 9)
 		m_Intensity = 100;
 
@@ -2781,7 +2827,13 @@ void CGDIGenePropPage::MuriXport(bool& useNet, CString& ip, CString& com)
 void CGDIGenePropPage::OnMuriSettings()
 {
 	CMuriSettingsDlg dlg(this);
-	dlg.DoModal();
+	// IDOK only from an Apply that succeeded; it may have ended on a black. The page cannot tell
+	// whether anything landed, so a built-in pattern shown from here is no longer taken as up.
+	if (dlg.DoModal() == IDOK)
+		m_muriPatternShown = FALSE;
+	// Detect or Apply may have adopted another transport or address: the last readout was not of it.
+	if (!MuriReadoutAnsweredFor(CGDIGenerator_MuriModel()))
+		m_muriReadoutOk = FALSE;
 	if (dlg.m_applied)		// see CGDIGenePropPage::OnDvdoSettings
 	{
 		// No RGB_16_235 sync - see CGDIGenePropPage::OnDvdoSettings.
@@ -3016,7 +3068,7 @@ void CSixGSurveyDlg::EndOnBlack(int result)
 // Threaded Murideo status query (mirrors QueryPGenerator) so the HTTP round-trip (up to a
 // multi-second timeout) never freezes the UI. Serial mode has no HTTP readback, so it stays
 // synchronous/instant. AWAITING HW VALIDATION next session (network path unchanged in effect).
-struct MuriQueryCtx { HWND hwnd; bool net; CString ip; CString com; CString text; };
+struct MuriQueryCtx { HWND hwnd; bool net; CString ip; CString com; CString text; bool ok; int model; };
 
 static UINT AFX_CDECL MuriQueryThread(LPVOID p)
 {
@@ -3025,6 +3077,7 @@ static UINT AFX_CDECL MuriQueryThread(LPVOID p)
 	if (c->net)
 	{
 		BOOL ok = CGDIGenerator_MuriQueryReadout(c->ip, ro) && !ro.IsEmpty();
+		c->ok = ok != FALSE;
 		// Report the address actually in use: a settings dialog that was only Closed records an
 		// intention, and the session is still on the previous address.
 		CString live = CGDIGenerator_MuriActiveIp(); if (live.IsEmpty()) live = c->ip;
@@ -3034,6 +3087,7 @@ static UINT AFX_CDECL MuriQueryThread(LPVOID p)
 	else
 	{
 		BOOL ok = CGDIGenerator_MuriQueryReadoutSerial(c->com, ro) && !ro.IsEmpty();
+		c->ok = ok != FALSE;
 		// See the network branch above - show the port actually in use.
 		CString live = CGDIGenerator_MuriActivePort(); if (live.IsEmpty()) live = c->com;
 		c->text = ok ? (LS(IDS_GEN_COM_PORT) + _T("\t") + live + _T("\r\n") + ro)
@@ -3051,13 +3105,15 @@ void CGDIGenePropPage::RefreshMuriStatus()
 	// Tab stop so the value column aligns (matches the PGenerator readout).
 	int tabs = 80; m_muriReadout.SendMessage(EM_SETTABSTOPS, 1, (LPARAM)&tabs);
 	bool net; CString ip, com; MuriXport(net, ip, com);
-	if (net && ip.IsEmpty())  { m_muriReadout.SetWindowText(LS(IDS_GEN_MURI_IP_HINT)); return; }
-	if (!net && com.IsEmpty()) { m_muriReadout.SetWindowText(LS(IDS_GEN_MURI_COM_HINT)); return; }
+	if (net && ip.IsEmpty())  { m_muriReadoutOk = FALSE; m_muriReadout.SetWindowText(LS(IDS_GEN_MURI_IP_HINT)); return; }
+	if (!net && com.IsEmpty()) { m_muriReadoutOk = FALSE; m_muriReadout.SetWindowText(LS(IDS_GEN_MURI_COM_HINT)); return; }
 	MuriQueryCtx* c = new MuriQueryCtx;
 	c->hwnd = GetSafeHwnd();
 	c->net  = net;
 	c->ip   = ip;
 	c->com  = com;
+	c->ok   = false;
+	c->model = CGDIGenerator_MuriModel();
 	m_muriQuerying = TRUE;
 	m_muriReadout.SetWindowText(LS(IDS_GEN_QUERYING));
 	// If the worker never starts, clear the guard and free the ctx here - otherwise
@@ -3083,6 +3139,12 @@ LRESULT CGDIGenePropPage::OnMuriQueryDone(WPARAM, LPARAM lp)
 {
 	MuriQueryCtx* c = (MuriQueryCtx*)lp;
 	m_muriQuerying = FALSE;
+	// What the idle black at OK goes on (see OnOK): answered or not, for this model and transport.
+	m_muriReadoutOk = c->ok ? TRUE : FALSE;
+	m_muriReadoutModel = c->model;
+	m_muriReadoutNet = c->net;
+	m_muriReadoutIp = c->ip;
+	m_muriReadoutCom = c->com;
 	if (m_muriShowBtn.GetSafeHwnd())     m_muriShowBtn.EnableWindow(TRUE);		// re-enable the port-sharing controls
 	if (m_muriOffBtn.GetSafeHwnd())      m_muriOffBtn.EnableWindow(TRUE);
 	if (m_muriSettingsBtn.GetSafeHwnd()) m_muriSettingsBtn.EnableWindow(TRUE);
@@ -3093,6 +3155,16 @@ LRESULT CGDIGenePropPage::OnMuriQueryDone(WPARAM, LPARAM lp)
 }
 
 void CGDIGenePropPage::OnMuriRefresh() { RefreshMuriStatus(); }
+
+// The last readout answered, and it was of this model and of the transport and address the
+// settings now name (MuriXport) - the ones "Patterns off" uses.
+bool CGDIGenePropPage::MuriReadoutAnsweredFor(int model)
+{
+	if (!m_muriReadoutOk || m_muriReadoutModel != model) return false;
+	bool net; CString ip, com; MuriXport(net, ip, com);
+	if (net != m_muriReadoutNet) return false;
+	return net ? (ip.CompareNoCase(m_muriReadoutIp) == 0) : (com.CompareNoCase(m_muriReadoutCom) == 0);
+}
 
 void CGDIGenePropPage::OnMuriShow()
 {
@@ -3107,6 +3179,7 @@ void CGDIGenePropPage::OnMuriShow()
 	bool ok = CGDIGenerator_MuriShowPattern(net, ip, com, patternId, patternBer, msg);
 	if (ok) { CString pn; m_muriPatCombo.GetLBText(pi, pn); m_muriStatus.SetWindowText(LS(IDS_GEN_SHOWING) + pn); }
 	else m_muriStatus.SetWindowText(msg);		// show the HTTP diagnostic only on failure
+	if (ok) m_muriPatternShown = TRUE;		// OnOK does not replace it with black
 }
 
 // Take the screen back from a built-in pattern: a full black patch, since the device has no
@@ -3121,6 +3194,7 @@ void CGDIGenePropPage::OnMuriOff()
 	{ CWaitCursor wait; ok = CGDIGenerator_MuriPatternsOff(net, ip, com, msg); }
 	if (ok) m_muriStatus.SetWindowText(LS(IDS_GEN_PATTERNS_OFF) + LS(IDS_GEN_TEST_OFF_BLACK));	// "Patterns off (off = full black)"
 	else m_muriStatus.SetWindowText(msg);
+	if (ok) m_muriPatternShown = FALSE;
 }
 
 BOOL CGDIGenePropPage::OnKillActive()

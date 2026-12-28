@@ -119,6 +119,15 @@ public:
 	BOOL m_muriQuerying;
 	BOOL m_pgenQuerySettle;		// post-Apply query: settle + retry through the daemon restart
 	BOOL m_pgenLastOk;			// the last status query reached a PGenerator
+	// Murideo idle black at OK (libHCFR/MurideoIdleBlack.h). m_muriReadoutOk: the panel readout
+	// last ANSWERED since this page's window opened (reset in OnInitDialog), for the model and
+	// transport recorded beside it.
+	BOOL m_muriReadoutOk;
+	int m_muriReadoutModel;
+	bool m_muriReadoutNet;
+	CString m_muriReadoutIp, m_muriReadoutCom;
+	BOOL m_muriPatternShown;	// this page's Show pattern put a built-in pattern up (see OnOK)
+	bool MuriReadoutAnsweredFor(int model);
 	CBrush m_roBrush;
 	afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor);
 
