@@ -1989,8 +1989,7 @@ BEGIN
         MENUITEM "Display reference",           IDM_RGB_GRAPH_REFERENCE
         MENUITEM "Display reference measure",   IDM_RGB_GRAPH_DATAREF
         MENUITEM "Delta E curve",               IDM_RGB_GRAPH_DELTAE
-        MENUITEM "Balance",                     IDM_RGB_GRAPH_BALANCE
-        MENUITEM "Luminance error",             IDM_RGB_GRAPH_LUMERROR
+        MENUITEM "Include luminance error", IDM_RGB_GRAPH_LUMERROR
         MENUITEM SEPARATOR
         MENUITEM "Save...",                     IDM_GRAPH_SAVE
         POPUP "Scale"
@@ -4451,8 +4450,8 @@ BEGIN
     IDS_SATSHIFT_TBL_AVG        "avg 0-%d:"
     IDS_SATSHIFT_TBL_AT100      "at 100:"
     IDS_SATSHIFT_TBL_MAX        "max"
-    IDS_GRAPH_GSBALNOGAMMA      "Gray Scale Balance"
-    IDS_GRAPH_GSLUMERROR        "Gray Scale Levels, luminance error"
+    IDS_GRAPH_GSBALNOGAMMA      "RGB Levels"
+    IDS_GRAPH_GSLUMERROR        "RGB Levels, including luminance error"
     IDM_RGB_GRAPH_LUMERROR      "Show each channel as a signed percent error against its target luminance"
     IDS_GRAPH_EOTFGAMMA         "EOTF(Gamma)"
     IDS_GRAPH_REFMEASGAMMA      "Reference Measure Gamma"

@@ -1216,7 +1216,6 @@
 #define ID_GRAPH_W                      33103
 #define IDM_RGB_GRAPH_GAMMA             33104
 #define IDM_RGB_GRAPH_LUMERROR          33510
-#define IDM_RGB_GRAPH_BALANCE           33518
 #define IDM_EXPORT_TI3                  33560
 #define ID_GRAPH_W33105                 33105
 #define ID_Menu33106                    33106
