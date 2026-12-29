@@ -233,6 +233,9 @@
     <ClInclude Include="usbio.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="usbio_wu.c">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="xdg_bds.h">
       <Filter>Header Files</Filter>
     </ClInclude>

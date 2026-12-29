@@ -5,8 +5,19 @@
 #ifndef SALONEINSTLIB
 #define SALONEINSTLIB
 #endif
+#ifndef ENABLE_USB
+#define ENABLE_USB
+#endif
+#ifndef ENABLE_FAST_SERIAL
+#define ENABLE_FAST_SERIAL
+#endif
 #if defined(_WIN32) && !defined(NT)
 #define NT
+#endif
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable:4200)
+#include <winsock.h>
 #endif
 #include <numsup.h>
 #include <cgats.h>
@@ -16,6 +27,9 @@
 #include <icoms.h>
 #include <inst.h>
 #include <spydX2.h>
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 #define THIS_TEST_CASE SpectroTestCase
 
@@ -25,6 +39,7 @@ class THIS_TEST_CASE : public CPPUNIT_NS::TestFixture
     CPPUNIT_TEST( floatConversion );
     CPPUNIT_TEST( spyd2024CalInfoBounds );
     CPPUNIT_TEST( spyder2024InstEnumRoundTrip );
+    CPPUNIT_TEST( winusbDiscoverySmokeTest );
     CPPUNIT_TEST_SUITE_END();
 
 public:
@@ -55,6 +70,17 @@ protected:
         CPPUNIT_ASSERT_EQUAL( instSpyder2024, inst_enum((char *)"Datacolor Spyder 2024") );
         CPPUNIT_ASSERT_EQUAL( instSpyder2024, inst_enum((char *)"GretagMacbeth Spyder 2024") );
         CPPUNIT_ASSERT_EQUAL( instSpyder2024, inst_enum(inst_name(instSpyder2024)) );
+    }
+
+    void winusbDiscoverySmokeTest()
+    {
+        a1log *log = new_a1log(NULL, 0, 0, NULL, NULL, NULL, NULL);
+        CPPUNIT_ASSERT( log != NULL );
+        icompaths *paths = new_icompaths_sel(log, icomt_usb);
+        CPPUNIT_ASSERT( paths != NULL );
+        CPPUNIT_ASSERT( paths->ndpaths[dtix_combined] >= 0 );
+        paths->del(paths);
+        del_a1log(log);
     }
 };
 
