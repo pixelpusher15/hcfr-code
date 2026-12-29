@@ -5821,7 +5821,7 @@
             "{1FB2D0AE-D3B9-43D4-B9DD-F88EC61E35DE}:_A350D0C5B1E04C2F9A7D3E5F60718204"
             {
             "SourcePath" = "8:Tools\\spectro\\usb\\bin\\amd64\\ArgyllCMS_install_USB.exe"
-            "TargetName" = "8:ArgyllCMS_install_USB.exe"
+            "TargetName" = "8:ArgyllCMS_install_USB_x64.exe"
             "Tag" = "8:"
             "Folder" = "8:_91D1DE1980A348D9923B9B21DD3FE51B"
             "Condition" = "8:"
